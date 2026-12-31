@@ -8,13 +8,14 @@ import {
   inventoryPublicationHeadsMatch,
   inventoryStorageSupportsKeyedCatalog,
 } from "./scoped-catalog-context.js";
-import type { InventoryHistoricalSource } from "./historical-replay.js";
+import { replayInventoryHistoricalBalances } from "./historical-balance.js";
+import type { InventoryHistoricalChange, InventoryHistoricalSource } from "./historical-replay.js";
 import type { InventoryWorldState } from "./world.js";
 import type { InventoryEventDraft, InventoryCommittedEvent } from "./events.js";
 import {
   inventoryEventDependencyKeys,
 } from "./event-query.js";
-import type { InventoryProjectionState } from "./projection.js";
+import type { InventoryDeficitPolicy, InventoryProjectionState } from "./projection.js";
 import {
   inventoryStorageSupportsEventQuery,
   type InventoryDurableStorage,
@@ -26,6 +27,8 @@ interface InventoryHistoricalReader {
   readonly storage: InventoryDurableStorage;
   /** Only an empty publication may use application-provided bootstrap definitions. */
   readonly configuredCatalog?: InventoryCatalog;
+  /** Whether a newly exposed shortage may become current truth. */
+  readonly deficitPolicy: InventoryDeficitPolicy;
 }
 
 /** Exact authoring definitions bound to one publication. */
@@ -36,7 +39,7 @@ interface InventoryHistoricalContext extends InventoryScopedCatalogContext {
 
 /** History and definitions that may be used together for one preview or fenced publication. */
 export interface InventoryHistoricalPlanningContext extends Omit<InventoryHistoricalContext, "projection"> {
-  /** Either the complete published history or its transitive indexed component. */
+  /** Complete published history, its transitive indexed component, or an already compared plain edit. */
   readonly history: InventoryHistoricalSource;
 }
 
@@ -44,13 +47,15 @@ export interface InventoryHistoricalPlanningContext extends Omit<InventoryHistor
 export type InventoryHistoricalDependencies = Omit<LoadInventoryHistoricalDependenciesInput, "storage" | "projection"> & {
   /** Active defaults and package owners selected by the author's typed plans. */
   readonly catalogKeys: readonly InventoryCatalogKey[];
+  /** Exact proposal, compared through its own balances whenever nothing else can depend on it. */
+  readonly change: InventoryHistoricalChange;
   /** Reuse the initial lookup until the published head changes. */
   readonly authored?: InventoryScopedCatalogContext;
 };
 
 /** Preserve the coordinator's exact world through every step of a canonical planning attempt. */
 export function inventoryHistoricalContextFromWorld(
-  reader: InventoryHistoricalReader,
+  reader: Pick<InventoryHistoricalReader, "configuredCatalog">,
   world: InventoryWorldState
 ): InventoryHistoricalContext {
   const catalog = inventoryCatalogForCapturedWorld(world, reader.configuredCatalog);
@@ -64,7 +69,9 @@ export function inventoryHistoricalContextFromWorld(
 }
 
 /** Resolve synchronous callback definitions without replaying unrelated journal or stock rows. */
-export async function captureInventoryHistoricalContext(reader: InventoryHistoricalReader): Promise<InventoryHistoricalContext> {
+export async function captureInventoryHistoricalContext(
+  reader: Pick<InventoryHistoricalReader, "storage" | "configuredCatalog">
+): Promise<InventoryHistoricalContext> {
   const { storage, configuredCatalog } = reader;
   if (inventoryStorageSupportsKeyedCatalog(storage) && inventoryStorageSupportsEventQuery(storage))
     return captureInventoryScopedCatalog({
@@ -85,7 +92,10 @@ export async function prepareInventoryHistoricalReplay(
     const context: InventoryHistoricalContext = (attempt === 0 ? captured ?? dependencies.authored : undefined) ??
       await captureInventoryHistoricalContext(reader);
     const { head, projection } = context;
-    const retainedEvents = await loadInventoryHistoricalDependencies({
+    const balances = await replayInventoryHistoricalBalances({
+      storage, head, change: dependencies.change, deficitPolicy: reader.deficitPolicy,
+    });
+    const retainedEvents = balances?.historyEvents ?? await loadInventoryHistoricalDependencies({
       storage, projection: { lastRecordSequence: head.recordSequence }, ...dependencies,
     });
     if (retainedEvents === undefined) {
@@ -99,7 +109,10 @@ export async function prepareInventoryHistoricalReplay(
       ]);
       if (!projection && (!inventoryStorageSupportsKeyedCatalog(storage) ||
           !inventoryPublicationHeadsMatch(head, await storage.readSegmentedStockHead()))) continue;
-      return { ...context, catalog, history: { projection: { lastRecordSequence: head.recordSequence }, historyEvents: retainedEvents } };
+      return { ...context, catalog, history: {
+        projection: { lastRecordSequence: head.recordSequence }, historyEvents: retainedEvents,
+        ...(balances === undefined ? {} : { replayed: balances.replayed }),
+      } };
     } catch (error) {
       if (!(error instanceof InventoryCatalogRevisionConflictError)) throw error;
     }

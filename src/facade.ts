@@ -2378,6 +2378,7 @@ function inventoryRepairDependencies(
 ): InventoryHistoricalDependencies {
   return {
     ...inventoryReplacementCatalogDependencies(plans),
+    change: { assertions, omittedAssertionIds },
     seedEvents: assertions.map(
       /** Seed the component with every new physical assertion. */
       (assertion) => assertion.event
@@ -2399,6 +2400,7 @@ function inventoryCorrectionDependencies(
 ): InventoryHistoricalDependencies {
   return {
     ...inventoryReplacementCatalogDependencies([plan]),
+    change: { rootReplacement: { rootEventId: correctsEventId, ...(replacement === undefined ? {} : { replacement }) } },
     seedEvents: replacement === undefined ? [] : [replacement],
     reverseAnchorEventIds: [correctsEventId],
   };

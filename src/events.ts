@@ -264,7 +264,7 @@ export interface InventoryHistoricalDeficitInterval {
 export interface InventoryHistoricalImpact {
   /** Nonzero balances whose exact decimal scales cannot be represented by the net movement alone. */
   readonly restatedPositions?: readonly InventoryStockPosition[];
-  /** Effective retained/asserted events whose meaning participated in this replay. */
+  /** Changed assertions plus movements whose available stock or recorded shortage changed around them. */
   readonly affectedEventIds: readonly string[];
   /** Whereabouts cohorts whose retained lifecycle evidence changed. */
   readonly whereaboutsIds: readonly string[];

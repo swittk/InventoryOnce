@@ -8,7 +8,7 @@ InventoryOnce is intended for very large retained ledgers and warehouses. Histor
 2. Normal operation cost must not grow with the number of unrelated historical repairs or unrelated retained events.
 3. Current whereabouts queries discover unresolved positions by item, cohort or last placement. History queries use retained lifecycle postings.
 4. Indexed event queries scale with matching index rows plus page size. A deliberately broad unfiltered history query may scan its requested durable sequence range.
-5. Correction/historical-repair planning loads a transitive **resource dependency component**, not the complete ledger, when the adapter exposes the optional event-query capability.
+5. Correction/historical-repair planning compares the edited balances when that is sufficient, and otherwise loads a transitive **resource dependency component**, not the complete ledger, when the adapter exposes the optional read capabilities.
 6. A state-dependent plan is fenced by exact published world revision and event-journal head before adapter-native publication.
 7. Unsupported indexed shapes retain the canonical coordinator. Stale indexed plans retry against the current head; neither route weakens validation.
 
@@ -44,9 +44,19 @@ A dependency walk keeps the sequences already decoded at this cut. When further 
 
 Without the event-query capability, pure/kernel planning uses the complete retained-history fallback. A production adapter claiming giant-scale historical planning should implement the optional capability and pass the same conformance and scale tests.
 
+## Plain quantity edits
+
+Most corrections and late entries only change fungible quantities. Another balance can depend on such an edit only through conserved stock age, placement admission or an explicit anchor. The planner therefore compares the old and new history of the edited balances first.
+
+An exact position posting carries its event's signed change, time and age routes. The planner starts from the published balance and reads only movements after the longest journal prefix that occurred before the edit. Correcting the newest receipt reads no other receipts. An older edit reads one compact row for each later movement of the same balance, because any of them could have become short. Only the edited event and later corrections or repairs of that balance load their complete bodies.
+
+The planner reads earlier movements when the published balance cannot settle a decimal scale, a stock age or shortage evidence. It uses the dependency closure below when an edit has serials, transfers, topology, traceability or anchors, changes a lot master, uses a closed or embodied placement, or changes an age that moved elsewhere. Late entries beside out-of-order receipts also use it.
+
+`affectedEventIds` names the edited facts and movements whose stock coverage changed. A receipt which merely shares a shelf is not affected.
+
 ## Dependency closure
 
-The planner starts from the corrected root/replacement or new/omitted historical assertions. It asks the adapter for events sharing narrow dependency keys, then expands until no newly loaded event contributes a new key.
+For every other edit the planner starts from the corrected root/replacement or new/omitted historical assertions. It asks the adapter for events sharing narrow dependency keys, then expands until no newly loaded event contributes a new key.
 
 The key design deliberately avoids item-wide coupling for serialized stock. Fungible stock is coupled at the item-revision/direct-placement/whereabouts pool because those events can affect deficit and quantity feasibility. Metadata/topology providers are joined separately so a serial at a busy location does not pull every co-located stock event.
 
@@ -82,6 +92,8 @@ The current reference run at implementation time observed approximately:
 - exact retained-event read: ~0.03 ms at both 1,000 and 10,000 events;
 - correction planning: ~0.5 ms with a one-event dependency component at both scales; and
 - 10,000-event first correction publication: ~1.4 ms through segmented publication.
+
+`test/historical-balance.test.ts` compares selected-balance results with complete replay across mixed histories. It also bounds the bodies and postings read when the newest or oldest of many shared receipts is corrected.
 
 These numbers are diagnostic, not universal production promises. Structural no-scan/no-coordinator assertions are the primary regression guards; wall-clock ratios catch accidental algorithmic regressions.
 

@@ -83,6 +83,11 @@ import {
   type InventorySegmentedPlacementReader,
   type InventorySegmentedPlacementResult,
 } from "./segmented-placement.js";
+import type {
+  InventoryPositionHistoryPage,
+  InventoryPositionHistoryQuery,
+  InventoryPositionHistoryStorageCapability,
+} from "./position-history.js";
 import { inventoryPlacementDestinationWithinSource } from "./segmented-placement-admission.js";
 import { createInventoryPlacementEvent, type InventoryCommandHeader } from "./commands.js";
 import { inventoryLotIdentity, inventorySerialIdentity, inventoryStockPositionIdentity, type InventoryStockPosition } from "./model.js";
@@ -882,6 +887,7 @@ export class InMemoryInventoryDurableStorage
     InventorySegmentedStockPlanningCapability,
     InventorySegmentedMetadataStorageCapability,
     InventorySegmentedReservationStorageCapability,
+    InventoryPositionHistoryStorageCapability,
     InventoryEventQueryStorageCapability
 {
   /** Advertised publication guarantee. */
@@ -1917,6 +1923,11 @@ export class InMemoryInventoryDurableStorage
     input: InventorySegmentedEventResourceQuery
   ): Promise<InventorySegmentedResourceEventPage> {
     return this.eventJournal.queryEventsByResourceKeys(input);
+  }
+
+  /** Read one exact balance's movements without scanning other positions. */
+  queryInventoryPositionHistory(input: InventoryPositionHistoryQuery): InventoryPositionHistoryPage {
+    return this.eventJournal.queryPositionHistory(input);
   }
 
   /** Read the latest deeply immutable published world, materializing deferred segmented commits on demand. */

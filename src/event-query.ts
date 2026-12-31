@@ -18,6 +18,7 @@ import {
   type InventoryStockPositionKey,
   type InventoryTraceabilityNodeRef,
 } from "./model.js";
+import { inventoryPositionHistoryKey } from "./position-history.js";
 import { inventoryTraceabilityRelationIdentity } from "./traceability.js";
 import type { InventoryProjectionState } from "./projection.js";
 
@@ -812,7 +813,7 @@ function addInventoryStockPositionDependencyKeys(
   position: InventoryStockPositionKey,
   mode: "query" | "index"
 ): void {
-  keys.add("dep:position:" + inventoryStockPositionIdentity(position));
+  keys.add(inventoryPositionHistoryKey(inventoryStockPositionIdentity(position)));
   if (position.serialId !== undefined) {
     keys.add(
       "dep:serial:" +

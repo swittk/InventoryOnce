@@ -1,5 +1,7 @@
 /** Retained-event resource and dependency postings shared by native journals and scoped readers. */
 export { inventoryEventResourceKeys, inventoryEventDependencyIndexKeys, inventoryWhereaboutsItemEventKey, inventoryOutgoingGenealogyEventKey, inventoryOutgoingLotEventKey } from "./event-query.js";
+/** Compact movements of one exact balance, persisted with its existing journal posting. */
+export * from "./position-history.js";
 export * from "./keyed-catalog-contract.js";
 export {
   prepareInventoryCatalogDelta, inventoryCatalogRecordDigest, inventoryCatalogKeyIdentity,

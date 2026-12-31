@@ -1,4 +1,11 @@
 import { extendInventoryOccurrenceBound } from "./stock-age.js";
+import {
+  inventoryEventPositionMovements,
+  inventoryPositionHistoryKey,
+  type InventoryPositionHistoryEntry,
+  type InventoryPositionHistoryPage,
+  type InventoryPositionHistoryQuery,
+} from "./position-history.js";
 import { inventoryEventWhereaboutsMembership } from "./whereabouts-membership.js";
 import { inventoryIntentFingerprint } from "./canonical.js";
 import { inventorySha256 } from "./digest.js";
@@ -488,6 +495,26 @@ export class InMemoryInventorySegmentedEventJournal
               events[events.length - 1]!.recordSequence,
           }
         : {}),
+    };
+  }
+
+  /** Read compact movements from the same posting list as historical replay. */
+  queryPositionHistory({
+    positionId, afterRecordSequence, throughRecordSequence = this.lastSequence,
+  }: InventoryPositionHistoryQuery): InventoryPositionHistoryPage {
+    const page = this.queryEventsByResourceKeys({
+      resourceKeys: [inventoryPositionHistoryKey(positionId)], afterRecordSequence,
+    });
+    const entries: InventoryPositionHistoryEntry[] = [];
+    for (const event of page.events) {
+      const { recordSequence } = event;
+      if (recordSequence > throughRecordSequence) return { publishedRecordSequence: this.lastSequence, entries };
+      const movement = inventoryEventPositionMovements(event).get(positionId);
+      entries.push(movement === undefined ? { recordSequence, event } : { recordSequence, movement });
+    }
+    return {
+      publishedRecordSequence: this.lastSequence, entries,
+      ...(page.nextAfterRecordSequence === undefined ? {} : { nextAfterRecordSequence: page.nextAfterRecordSequence }),
     };
   }
 

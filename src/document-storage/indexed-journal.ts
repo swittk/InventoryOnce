@@ -26,6 +26,14 @@ import type {
   InventoryOnceIndexedJournalPort,
 } from './document-port.js';
 import { inventoryOnceDurableDigest, inventoryOnceDurableObjectId } from './immutable-blob-store.js';
+import {
+  inventoryEventPositionMovements,
+  inventoryPositionHistoryKey,
+  type InventoryPositionHistoryEntry,
+  type InventoryPositionHistoryPage,
+  type InventoryPositionHistoryQuery,
+  type InventoryPositionMovement,
+} from '../position-history.js';
 
 /** Document family containing immutable committed event envelopes. */
 export const INVENTORY_ONCE_JOURNAL_EVENT_FAMILY = 'journal-event';
@@ -39,7 +47,7 @@ const eventFields: InventoryOnceAtomicClassFields = {
 };
 /** Fields of the original journal posting document encoding. */
 const postingFields: InventoryOnceAtomicClassFields = {
-  namespaceId: 'String', resourceKey: 'String', recordSequence: 'Number',
+  namespaceId: 'String', resourceKey: 'String', recordSequence: 'Number', movementJson: 'String',
 };
 
 /** Time range of one immutable sequence prefix, including superseded timestamps. */
@@ -68,6 +76,8 @@ interface JournalPosting {
   readonly resourceKey: string;
   /** Retained positive event sequence. */
   readonly recordSequence: number;
+  /** Stock change carried by an exact position posting. */
+  readonly movementJson?: string;
 }
 
 /** Read one persisted posting without casting or copying arbitrary document columns. */
@@ -75,17 +85,20 @@ function readJournalPosting(row: InventoryOnceAtomicDocument | undefined): Journ
   const namespaceId = row?.namespaceId;
   const resourceKey = row?.resourceKey;
   const recordSequence = row?.recordSequence;
+  const movementJson = row?.movementJson;
   if (
     typeof namespaceId !== 'string' || typeof resourceKey !== 'string' ||
     typeof recordSequence !== 'number' || !Number.isSafeInteger(recordSequence) || recordSequence <= 0
   ) {
     throw new Error('InventoryOnce retained journal posting is malformed.');
   }
-  return { namespaceId, resourceKey, recordSequence };
+  return { namespaceId, resourceKey, recordSequence, ...(typeof movementJson === 'string' ? { movementJson } : {}) };
 }
 
 /** Maximum records in one database read, independent of total journal size. */
 const JOURNAL_PAGE_SIZE = 128;
+/** Compact movements are read without event bodies, so a longer page stays small. */
+const POSITION_HISTORY_PAGE_SIZE = 1000;
 
 /** Read a committed sequence interval in durable order. */
 interface JournalWindow {
@@ -333,17 +346,23 @@ export class InventoryOnceIndexedJournal {
     });
     this.indexedThrough = event.recordSequence;
     this.times = times;
+    // An exact position posting also answers balance questions without a second row or event read.
+    const movements = new Map<string, string>();
+    for (const [positionId, movement] of inventoryEventPositionMovements(event))
+      movements.set(inventoryPositionHistoryKey(positionId), JSON.stringify(movement));
     // Keep bounded parallel writes for independent postings from the same event.
     const postings: Promise<void>[] = [];
     for (const key of keys) {
       const id = inventoryOnceDurableObjectId(
         JSON.stringify(['inventory-posting', this.namespaceId, key, event.recordSequence])
       );
+      const movementJson = movements.get(key);
       postings.push(
         this.createRow(INVENTORY_ONCE_JOURNAL_POSTING_FAMILY, id, {
           namespaceId: this.namespaceId,
           resourceKey: key,
           recordSequence: event.recordSequence,
+          ...(movementJson === undefined ? {} : { movementJson }),
         })
       );
       if (postings.length === 8) {
@@ -475,6 +494,39 @@ export class InventoryOnceIndexedJournal {
       }
     }
     return createInventoryEventPage(query, through, matches, false);
+  }
+
+  /** Page one exact balance from its postings, hydrating only corrections and repairs. */
+  async queryPositionHistory(
+    { positionId, afterRecordSequence, throughRecordSequence }: InventoryPositionHistoryQuery,
+    published: number,
+  ): Promise<InventoryPositionHistoryPage> {
+    const through = Math.min(throughRecordSequence ?? published, published);
+    const rows = afterRecordSequence >= through ? [] : await this.documents.readJournalPostings({
+      namespaceId: this.namespaceId, resourceKeys: [inventoryPositionHistoryKey(positionId)],
+      from: afterRecordSequence + 1, through, direction: 1, limit: POSITION_HISTORY_PAGE_SIZE,
+    });
+    const postings: JournalPosting[] = [];
+    const edited: number[] = [];
+    for (const row of rows) {
+      const posting = readJournalPosting(row);
+      postings.push(posting);
+      if (posting.movementJson === undefined) edited.push(posting.recordSequence);
+    }
+    const events = edited.length === 0 ? [] : await this.readEvents(edited);
+    let nextEvent = 0;
+    const entries: InventoryPositionHistoryEntry[] = [];
+    for (const { recordSequence, movementJson } of postings) {
+      entries.push(movementJson === undefined
+        ? { recordSequence, event: events[nextEvent++]! }
+        : { recordSequence, movement: JSON.parse(movementJson) as InventoryPositionMovement });
+    }
+    // Ports may return a short page. Only an empty read proves that no movement remains.
+    const last = postings[postings.length - 1]?.recordSequence;
+    return {
+      publishedRecordSequence: published, entries,
+      ...(last === undefined || last === through ? {} : { nextAfterRecordSequence: last }),
+    };
   }
 
   /** Read the exact union of retained resource postings for historical dependency closure. */

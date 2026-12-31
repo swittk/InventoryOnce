@@ -31,6 +31,7 @@ import {
 import type { InventoryOnceDocumentReadSnapshot } from './read-snapshot.js';
 import { leaseInventorySnapshotReader } from './read-snapshot.js';
 import { readAfterInventoryFailure } from '../read-after-failure.js';
+import type { InventoryPositionHistoryPage, InventoryPositionHistoryQuery } from '../position-history.js';
 import {
   InventoryOnceStateRecordKind as StateKind,
   InventoryOnceWorldDeltaFields,
@@ -2733,6 +2734,11 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
   ): Promise<InventorySegmentedResourceEventPage> {
     const head = await this.readHead();
     return this.journal.queryResources(input, head.recordSequence);
+  }
+
+  /** Read one exact balance's movements from its position postings. */
+  async queryInventoryPositionHistory(input: InventoryPositionHistoryQuery): Promise<InventoryPositionHistoryPage> {
+    return this.journal.queryPositionHistory(input, (await this.readHead()).recordSequence);
   }
 
   /** Read only the world named by one coherent published-head observation. */

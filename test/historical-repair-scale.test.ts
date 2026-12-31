@@ -422,8 +422,8 @@ describe("historical repair and event-query scale boundaries", () => {
     } finally {
       probe.mockRestore();
     }
-    expect(affectedEventIds).toHaveLength(eventCount);
-    expect(new Set(affectedEventIds)).toEqual(new Set(events.map((event) => event.eventId)));
+    // Sharing a shelf does not change an earlier receipt whose stock was never short.
+    expect(affectedEventIds).toEqual([correctedRoot.eventId]);
     // Bounded indexed expansion costs O(events × their resource keys), not O(events²).
     expect(dependencyChecks).toBeLessThan(eventCount * 25);
     console.log(JSON.stringify({

@@ -38,7 +38,11 @@ import {
   type InventoryTraceabilityState,
 } from "./traceability.js";
 import { inventorySparseRecordValue } from "./sparse-record.js";
-import { replayInventoryHistoricalScenario, type InventoryHistoricalSource } from "./historical-replay.js";
+import {
+  InventoryHistoricalReplayConflictError,
+  replayInventoryHistoricalScenario,
+  type InventoryHistoricalSource,
+} from "./historical-replay.js";
 
 /** Inputs for replacing one retained event assertion without deleting/revising history. */
 export type CreateInventoryCorrectionInput = InventoryCommandHeader & InventoryHistoricalSource & {
@@ -145,22 +149,26 @@ export function createInventoryCorrectionEvent(
       "Inventory correction replacement cannot occur after the retained root event was durably recorded."
     );
   }
-  const replay = replayInventoryHistoricalScenario({
-    catalog: input.catalog,
-    deficitPolicy,
-    rootReplacement: {
-      rootEventId: original.eventId,
-      ...(replacement === undefined ? {} : { replacement }),
-    },
-    ...(input.historyEvents !== undefined
-      ? { projection: input.projection, sourceEvents: input.historyEvents }
-      : { projection: input.projection }),
-  });
-  const delta = createInventoryProjectionDelta(
-    replay.actualProjection,
-    replay.projection,
-    replay.actualTraceability
-  );
+  if (input.replayed instanceof InventoryHistoricalReplayConflictError) throw input.replayed;
+  let outcome = input.replayed;
+  if (outcome === undefined) {
+    const replay = replayInventoryHistoricalScenario({
+      catalog: input.catalog,
+      deficitPolicy,
+      rootReplacement: {
+        rootEventId: original.eventId,
+        ...(replacement === undefined ? {} : { replacement }),
+      },
+      ...(input.historyEvents !== undefined
+        ? { projection: input.projection, sourceEvents: input.historyEvents }
+        : { projection: input.projection }),
+    });
+    outcome = {
+      delta: createInventoryProjectionDelta(replay.actualProjection, replay.projection, replay.actualTraceability),
+      impact: replay.impact,
+    };
+  }
+  const { delta, impact } = outcome;
   const sourcePartyId = input.sourcePartyId ?? replacement?.sourcePartyId;
   const destinationPartyId =
     input.destinationPartyId ?? replacement?.destinationPartyId;
@@ -194,8 +202,8 @@ export function createInventoryCorrectionEvent(
       },
       correctionReplacement: replacement ?? null,
       historicalImpact: delta.restatedPositions.length
-        ? { ...replay.impact, restatedPositions: delta.restatedPositions }
-        : replay.impact,
+        ? { ...impact, restatedPositions: delta.restatedPositions }
+        : impact,
       metadata: {
         ...(input.metadata ?? {}),
         correctedKind: original.kind,
@@ -226,10 +234,14 @@ export interface InventoryProjectionDelta {
   readonly traceabilityChanges: readonly InventoryTraceabilityRelationChange[];
 }
 
+/** Current state compared by one historical edit. Selected balances have no topology or graph of their own. */
+export type InventoryProjectionDeltaState = Pick<InventoryProjectionState,
+  "positions" | "positiveLayerStartedAtEpochMsByPositionId" | "placement" | "placementNodes" | "traceability">;
+
 /** Derive one exact current-state delta without mutating either projection. */
 export function createInventoryProjectionDelta(
-  actual: InventoryProjectionState,
-  desired: InventoryProjectionState,
+  actual: InventoryProjectionDeltaState,
+  desired: InventoryProjectionDeltaState,
   /** Published presence and durable creators apply only to edges changed between these replay projections. */
   actualTraceability: InventoryTraceabilityState = actual.traceability
 ): InventoryProjectionDelta {
@@ -255,8 +267,8 @@ export function createInventoryProjectionDelta(
 
 /** Replace FIFO positive-layer provenance so correction equals hypothetical retained-history replay. */
 function createCorrectionPositiveLayerProvenanceOverrides(
-  actual: InventoryProjectionState,
-  desired: InventoryProjectionState
+  actual: InventoryProjectionDeltaState,
+  desired: InventoryProjectionDeltaState
 ): readonly InventoryPositiveLayerProvenanceOverride[] {
   const identities = new Set<string>([
     ...Object.keys(actual.positiveLayerStartedAtEpochMsByPositionId),

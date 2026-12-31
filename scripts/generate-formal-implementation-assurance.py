@@ -174,7 +174,7 @@ def storage_export_family(name):
  # Native publication applies the same retained transfer lifecycle reducer.
  if name == 'applyInventoryTransferLifecycleEvent': return 'transfer-lifecycle'
  # Posting helpers only name journal keys; the event query owns page results.
- if name in {'inventoryEventResourceKeys','inventoryEventDependencyIndexKeys','inventoryWhereaboutsItemEventKey','inventoryOutgoingGenealogyEventKey','inventoryOutgoingLotEventKey'}: return 'journal-index-key'
+ if name in {'inventoryEventResourceKeys','inventoryEventDependencyIndexKeys','inventoryWhereaboutsItemEventKey','inventoryOutgoingGenealogyEventKey','inventoryOutgoingLotEventKey','inventoryPositionHistoryKey','inventoryEventPositionMovements'}: return 'journal-index-key'
  # Exact query matching and evidence selection are observations at one lifecycle cut.
  if name in {'inventoryReservationMatchesQuery','inventoryReservationExactEvidenceForPool'}: return 'read-current'
  # Consumption admission still owns its exact issue and non-worsening shortage rules.
@@ -226,6 +226,7 @@ def storage_export_family(name):
   'inventoryStorageSupportsSegmentedPositions',
   'inventoryStorageSupportsSegmentedPlacement',
   'inventoryStorageSupportsEventQuery',
+  'inventoryStorageSupportsPositionHistory',
   'inventoryStorageSupportsSegmentedCounts',
   'inventoryStorageSupportsSegmentedReservations',
   'inventoryStorageSupportsSegmentedMetadata',

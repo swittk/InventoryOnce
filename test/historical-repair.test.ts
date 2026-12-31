@@ -304,7 +304,7 @@ describe("late historical repair", () => {
       position: loosePosition("repair-genealogy", { lotId }), amount: one,
       traceabilityNode: { kind: InventoryTraceabilityNodeKind.Lot, itemId: "item-a", id: lotId },
     });
-    await inventory.stock.receive({ operationId: "genealogy-input", occurredAtEpochMs: time0,
+    const source = await inventory.stock.receive({ operationId: "genealogy-input", occurredAtEpochMs: time0,
       to: line("A").position, amount: one });
     const unrelated = await inventory.stock.receive({ operationId: "genealogy-unrelated", occurredAtEpochMs: time0,
       to: loosePosition("genealogy-unrelated"), amount: one });
@@ -348,7 +348,8 @@ describe("late historical repair", () => {
       const before = storage.readSegmentedStockHead();
       const input: InventoryOnceHistoricalRepairInput = {
         operationId: "genealogy-followup", occurredAtEpochMs: time3, reason: "Retain an issue after the omitted conversion.",
-        assertions: [{ assertionId: "genealogy-followup-issue", assert: (plans) => plans.issue({
+        // An explicit anchor needs connected history, unlike a plain change to one balance.
+        assertions: [{ assertionId: "genealogy-followup-issue", afterEventId: source.event.eventId, assert: (plans) => plans.issue({
           occurredAtEpochMs: time2, from: line("A").position, amount: one,
         }) }],
       };
@@ -1434,9 +1435,9 @@ describe("late historical repair", () => {
             }
           }
           expect(bundleReturns).toBeGreaterThan(0);
-          // The external envelope adds its tail anchor provider key on the third read.
-          expect(bundleReturns).toBeLessThanOrEqual(external ? 3 : 2);
-          expect(query).toHaveBeenCalledTimes(external ? 3 : 2);
+          // One bounded read finds the anchor before the closure reads the bundle and any external tail provider.
+          expect(bundleReturns).toBeLessThanOrEqual(external ? 4 : 3);
+          expect(query).toHaveBeenCalledTimes(external ? 4 : 3);
           expect(query.mock.calls.flatMap(([input]) => input.resourceKeys)).toContain("dep:anchored-to:" + lastId);
           if (child !== undefined) expect(loaded.has(child.event.eventId)).toBe(true);
         }
