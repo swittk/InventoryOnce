@@ -130,8 +130,8 @@ export async function replayInventoryHistoricalBalances({
     });
     if (ordered === "connected") return undefined;
     if (ordered === undefined) continue;
-    const replayed = compareBalanceHistories({
-      ...ordered, change, positions, published, evidence, changesFromEpochMs, deficitPolicy,
+    const replayed = await compareBalanceHistories({
+      ...ordered, storage, change, positions, published, evidence, changesFromEpochMs, deficitPolicy,
       complete: window.after === 0, nextRecordSequence: head.recordSequence + 1,
     });
     if (replayed === undefined) continue;
@@ -428,6 +428,8 @@ async function orderBalanceHistory({
 
 /** Published rows and both histories of the selected balances. */
 interface CompareBalanceHistoriesInput extends InventoryBalanceHistory {
+  /** Finds late assertions about other balances which can still reorder these movements. */
+  readonly storage: InventoryEventQueryStorageCapability;
   /** Proposed edit. */
   readonly change: InventoryHistoricalChange;
   /** Selected position keys by identity. */
@@ -447,11 +449,11 @@ interface CompareBalanceHistoriesInput extends InventoryBalanceHistory {
 }
 
 /** Replay both histories. Undefined means the loaded movements cannot prove one exact result. */
-function compareBalanceHistories(
+async function compareBalanceHistories(
   input: CompareBalanceHistoriesInput
-): InventoryHistoricalOutcome | InventoryHistoricalReplayConflictError | undefined {
+): Promise<InventoryHistoricalOutcome | InventoryHistoricalReplayConflictError | undefined> {
   try {
-    return replayBalanceHistories(input);
+    return await replayBalanceHistories(input);
   } catch (error) {
     if (error instanceof InventoryHistoricalReplayConflictError) return error;
     // Only connected replay can decide whether an unstorable intermediate balance is invalid history.
@@ -461,9 +463,9 @@ function compareBalanceHistories(
 }
 
 /** Derive the exact current difference and consequences, throwing a genuine history conflict. */
-function replayBalanceHistories({
-  change, ordered, compact, positions, published, evidence, changesFromEpochMs, deficitPolicy, complete, nextRecordSequence,
-}: CompareBalanceHistoriesInput): InventoryHistoricalOutcome | undefined {
+async function replayBalanceHistories({
+  storage, change, ordered, compact, positions, published, evidence, changesFromEpochMs, deficitPolicy, complete, nextRecordSequence,
+}: CompareBalanceHistoriesInput): Promise<InventoryHistoricalOutcome | undefined> {
   const { rootReplacement } = change;
   const assertions = change.assertions?.map(
     /** Match the envelope order used by connected replay. Recording time does not affect it. */
@@ -479,9 +481,11 @@ function replayBalanceHistories({
     ordered, assertions, originalOperationIds: proposedOperationIds, omittedAssertionIds: change.rootReplacement === undefined ? change.omittedAssertionIds : [],
     ...(rootReplacement === undefined ? {} : { rootReplacement }),
   });
-  // Without anchors, late assertions follow physical time. Out-of-order receipts can also depend on other balances.
-  if ((assertions.length !== 0 || ordered.some(/** Look for a retained late assertion. */ ({ historicalRepair }) => historicalRepair !== undefined)) &&
-      (!occurInOrder(actual) || !occurInOrder(proposed))) return undefined;
+  // A late assertion puts connected movements in physical order, even when it names only other balances.
+  const misplacedFrom = Math.min(earliestMisplacedOccurrence(actual), earliestMisplacedOccurrence(proposed));
+  if (misplacedFrom !== Infinity && (assertions.length !== 0 ||
+      ordered.some(/** Look for a retained late assertion. */ ({ historicalRepair }) => historicalRepair !== undefined) ||
+      await hasRepairSince(storage, misplacedFrom))) return undefined;
   let shared = 0;
   while (shared < actual.length && shared < proposed.length && actual[shared]!.eventId === proposed[shared]!.eventId &&
       actual[shared]!.stockEffects === proposed[shared]!.stockEffects &&
@@ -583,12 +587,23 @@ function balanceProjection(): InventoryBalanceProjection {
   };
 }
 
-/** True when durable replay order is also physical order. */
-function occurInOrder(events: readonly InventoryCommittedEvent[]): boolean {
-  for (let index = 1; index < events.length; index += 1) {
-    if (events[index]!.occurredAtEpochMs < events[index - 1]!.occurredAtEpochMs) return false;
+/** Earliest time of a movement replayed after a physically later one; Infinity when all follow physical time. */
+function earliestMisplacedOccurrence(events: readonly InventoryCommittedEvent[]): number {
+  let earliest = Infinity;
+  let latest = -Infinity;
+  for (const { occurredAtEpochMs } of events) {
+    if (occurredAtEpochMs < latest) earliest = Math.min(earliest, occurredAtEpochMs);
+    else latest = occurredAtEpochMs;
   }
-  return true;
+  return earliest;
+}
+
+/** Whether a repair was made, or asserts a fact, at or after this time. An older one cannot move later facts. */
+async function hasRepairSince(storage: InventoryEventQueryStorageCapability, occurredFromEpochMs: number): Promise<boolean> {
+  const { events } = await storage.queryInventoryEvents({
+    kinds: [InventoryEventKind.HistoricalRepair], occurredFromEpochMs, limit: 1,
+  });
+  return events.length !== 0;
 }
 
 /** One published balance rewound to the three points the comparison needs. */

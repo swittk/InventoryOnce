@@ -5,6 +5,7 @@ import {
   type InventoryPositionHistoryEntry,
   type InventoryPositionHistoryPage,
   type InventoryPositionHistoryQuery,
+  type InventoryPositionMovement,
 } from "./position-history.js";
 import { inventoryEventWhereaboutsMembership } from "./whereabouts-membership.js";
 import { inventoryIntentFingerprint } from "./canonical.js";
@@ -188,6 +189,8 @@ export class InMemoryInventorySegmentedEventJournal
   private readonly sequencesByResourceKey = new Map<string, number[]>();
   /** Top-level/embedded assertion kind -> ordered durable envelope sequences. */
   private readonly sequencesByKind = new Map<InventoryEventKind, number[]>();
+  /** Compact movements of queried events, so an event with many positions is expanded once. */
+  private readonly movementsByEvent = new WeakMap<InventoryCommittedEvent, ReadonlyMap<string, InventoryPositionMovement>>();
   /** Corrected retained root -> every correction sequence. */
   private readonly sequencesByCorrectionRoot = new Map<string, number[]>();
   /** Active embedded assertion -> its public/dependency resource index keys. */
@@ -509,7 +512,9 @@ export class InMemoryInventorySegmentedEventJournal
     for (const event of page.events) {
       const { recordSequence } = event;
       if (recordSequence > throughRecordSequence) return { publishedRecordSequence: this.lastSequence, entries };
-      const movement = inventoryEventPositionMovements(event).get(positionId);
+      let movements = this.movementsByEvent.get(event);
+      if (movements === undefined) this.movementsByEvent.set(event, movements = inventoryEventPositionMovements(event));
+      const movement = movements.get(positionId);
       entries.push(movement === undefined ? { recordSequence, event } : { recordSequence, movement });
     }
     return {

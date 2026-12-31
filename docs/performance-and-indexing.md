@@ -50,7 +50,7 @@ Most corrections and late entries only change fungible quantities. Another balan
 
 An exact position posting carries its event's signed change, time and age routes. The planner starts from the published balance and reads only movements after the longest journal prefix that occurred before the edit. Correcting the newest receipt reads no other receipts. An older edit reads one compact row for each later movement of the same balance, because any of them could have become short. Only the edited event and later corrections or repairs of that balance load their complete bodies.
 
-The planner reads earlier movements when the published balance cannot settle a decimal scale, a stock age or shortage evidence. It uses the dependency closure below when an edit has serials, transfers, topology, traceability or anchors, changes a lot master, uses a closed or embodied placement, or changes an age that moved elsewhere. Late entries beside out-of-order receipts also use it.
+The planner reads earlier movements when the published balance cannot settle a decimal scale, a stock age or shortage evidence. It uses the dependency closure below when an edit has serials, transfers, topology, traceability or anchors, changes a lot master, uses a closed or embodied placement, or changes an age that moved elsewhere. Late entries also use it when the balance has out-of-order movements, including late entries about other balances.
 
 `affectedEventIds` names the edited facts and movements whose stock coverage changed. A receipt which merely shares a shelf is not affected.
 

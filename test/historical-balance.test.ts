@@ -22,6 +22,7 @@ import {
 } from "../src/document-storage-api.js";
 import { INVENTORY_ONCE_JOURNAL_EVENT_FAMILY } from "../src/document-storage/indexed-journal.js";
 import * as balances from "../src/historical-balance.js";
+import * as positionHistory from "../src/position-history.js";
 import { replayInventoryHistoricalScenario } from "../src/historical-replay.js";
 import { createInMemoryInventoryDurableStorage, type InventoryDurableStorage } from "../src/storage-api.js";
 import { canonicalForwardingStorage, time0 } from "./test-fixtures.js";
@@ -308,6 +309,44 @@ describe("historical edits compared through their own balances", () => {
       replaceWith: (plans) => plans.omit(),
     });
     expect(planned).toMatchObject({ valid: true, impact: { affectedEventIds: [event.eventId] } });
+  });
+
+  it("keeps the stock age when a repair of another balance reorders these movements", async () => {
+    const storage = createInMemoryInventoryDurableStorage();
+    const inventory = createInventoryOnce({ catalog, storage, clock: { nowEpochMs: () => time0 + 200 }, deficitPolicy: InventoryDeficitPolicy.Record });
+    const shelf = { itemId: "cloth", placementNodeId: "shelf" };
+    const bin = { itemId: "cloth", placementNodeId: "bin" };
+    const one = stockAmount("1", "piece");
+    const { event } = await inventory.stock.receive({ operationId: "root", occurredAtEpochMs: time0 + 10, to: shelf, amount: stockAmount("6", "piece") });
+    await inventory.stock.receive({ operationId: "bin", occurredAtEpochMs: time0 + 90, to: bin, amount: one });
+    await inventory.stock.recordHistorical({
+      operationId: "late", occurredAtEpochMs: time0 + 100, reason: "Found the paper record.",
+      assertions: [{ assertionId: "late", assert: (plans) => plans.receive({ occurredAtEpochMs: time0 + 60, to: bin, amount: one }) }],
+    });
+    await inventory.stock.receive({ operationId: "credit", occurredAtEpochMs: time0 + 77, to: shelf, amount: stockAmount("3", "piece") });
+    await inventory.stock.transfer({ operationId: "move", occurredAtEpochMs: time0 + 47, from: shelf, toPlacementNodeId: "bin", amount: stockAmount("5", "piece") });
+    await inventory.stock.correct({
+      operationId: "correct", occurredAtEpochMs: time0 + 150, correctsEventId: event.eventId, reason: "Count was wrong.",
+      replaceWith: (plans) => plans.receive({ occurredAtEpochMs: time0 + 10, to: shelf, amount: stockAmount("3", "piece") }),
+    });
+    const { projection } = await storage.readWorld();
+    const { actualProjection } = replayInventoryHistoricalScenario({ catalog, deficitPolicy: InventoryDeficitPolicy.Record, projection });
+    expect({ ...projection.positiveLayerStartedAtEpochMsByPositionId }).toEqual({ ...actualProjection.positiveLayerStartedAtEpochMsByPositionId });
+  });
+
+  it("expands a receipt of many positions once", async () => {
+    const inventory = createInventoryOnce({ catalog, storage: createInMemoryInventoryDurableStorage(), clock: { nowEpochMs: () => time0 + 100 } });
+    const { event } = await inventory.stock.receiveMany({
+      operationId: "many", occurredAtEpochMs: time0,
+      lines: Array.from({ length: 50 }, (_unused, index) => ({ to: { itemId: "cloth", placementNodeId: "bin-" + index }, amount: stockAmount("1", "piece") })),
+    });
+    const expanded = vi.spyOn(positionHistory, "inventoryEventPositionMovements");
+    await inventory.stock.planCorrection({
+      operationId: "omit", occurredAtEpochMs: time0 + 50, correctsEventId: event.eventId, reason: "Entered twice.",
+      replaceWith: (plans) => plans.omit(),
+    });
+    expect(expanded).toHaveBeenCalledTimes(1);
+    expanded.mockRestore();
   });
 
   it.each([20, 200])("edits the newest of %i shared receipts without rereading the others", async (receipts) => {
