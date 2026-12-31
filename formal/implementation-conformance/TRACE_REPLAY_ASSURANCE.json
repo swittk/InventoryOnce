@@ -887,7 +887,8 @@
       "operationFamilies": [
         "historical-repair",
         "read-history",
-        "journal-index-key"
+        "journal-index-key",
+        "journal-position-movements"
       ],
       "refinementMode": "bounded-property",
       "resultProjection": "Planning never writes; coherent bundles publish one repair envelope and exact current delta; exact replay is stable; changed intent, stale heads, serialized deficits, and invalid histories reject without partial truth. Indexed retained-event queries return stable durable-order pages whose embedded assertions remain discoverable by resource, kind, time, and correction lineage.",

@@ -86101,7 +86101,7 @@
         "test/event-query.test.ts",
         "test/segmented-journal.test.ts"
       ],
-      "family": "journal-index-key",
+      "family": "journal-position-movements",
       "gaps": [],
       "implementationTargets": [
         {
@@ -86114,7 +86114,7 @@
           "name": "inventoryEventPositionMovements"
         }
       ],
-      "inputMapping": "Item, traceability node, or retained event facts map to the journal keys that select matching history.",
+      "inputMapping": "One retained event maps to the stock movements it contributes to its exact positions.",
       "internalReferences": [
         {
           "occurrences": 2,
@@ -86134,8 +86134,8 @@
         "CorrectionHistory"
       ],
       "rejectionRelation": "Total over typed inputs; it reads and writes no state.",
-      "resultMapping": "Result is one deterministic journal index key, or the distinct keys of one event including its embedded assertions.",
-      "retryRelation": "Pure helper; equal inputs return equal keys.",
+      "resultMapping": "Returns the compact stock movement at each exact position of one ordinary event: occurrence time, signed measurements and conserved age routes. Corrections and repairs return no movements, so position history carries their complete event.",
+      "retryRelation": "Pure helper; equal inputs return equal movements.",
       "signature": {
         "callSignatures": [
           {
@@ -126714,6 +126714,33 @@
       "rejectionRelation": "Total over typed inputs; it reads and writes no state.",
       "resultMapping": "Result is one deterministic journal index key, or the distinct keys of one event including its embedded assertions.",
       "retryRelation": "Pure helper; equal inputs return equal keys.",
+      "stateProjection": [
+        "abstractInventoryState"
+      ],
+      "status": "covered"
+    },
+    "journal-position-movements": {
+      "adapterCoverage": [
+        "memory"
+      ],
+      "executableEvidence": [
+        "test/formal-implementation-refinement.test.ts",
+        "test/event-query.test.ts",
+        "test/segmented-journal.test.ts"
+      ],
+      "gaps": [],
+      "inputMapping": "One retained event maps to the stock movements it contributes to its exact positions.",
+      "invariants": [
+        "OriginalHistoryIsNeverErased",
+        "HistoricalRepairIsAtomic"
+      ],
+      "models": [
+        "HistoricalRepair",
+        "CorrectionHistory"
+      ],
+      "rejectionRelation": "Total over typed inputs; it reads and writes no state.",
+      "resultMapping": "Returns the compact stock movement at each exact position of one ordinary event: occurrence time, signed measurements and conserved age routes. Corrections and repairs return no movements, so position history carries their complete event.",
+      "retryRelation": "Pure helper; equal inputs return equal movements.",
       "stateProjection": [
         "abstractInventoryState"
       ],
