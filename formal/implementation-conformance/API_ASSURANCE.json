@@ -3,8 +3,8 @@
     "authorityMethods": 14,
     "callAndConstructSignatures": 761,
     "classMethods": 141,
-    "compilerCallGraphCallables": 9406,
-    "compilerCallGraphEdges": 28118,
+    "compilerCallGraphCallables": 9415,
+    "compilerCallGraphEdges": 28141,
     "compilerCallGraphTestRoots": 88,
     "compilerCallGraphUnresolvedApis": 0,
     "compilerCallGraphWitnessedApis": 761,
@@ -15,7 +15,7 @@
     "kernelCallables": 225,
     "maximumTypeDepth": 14,
     "migrationCallables": 15,
-    "reachableFields": 3414,
+    "reachableFields": 3415,
     "reachableTypes": 613,
     "recursiveTypeReferences": 6,
     "rootCallables": 114,
@@ -14350,6 +14350,10 @@
           "path": "src/facade.ts"
         },
         {
+          "occurrences": 1,
+          "path": "src/historical-balance.ts"
+        },
+        {
           "occurrences": 2,
           "path": "src/scoped-counts.ts"
         },
@@ -14675,7 +14679,7 @@
               "column": 1,
               "file": "src/historical-balance.ts",
               "hasBody": true,
-              "id": "src/historical-balance.ts:14004:readPositionEntries",
+              "id": "src/historical-balance.ts:14019:readPositionEntries",
               "kind": "FunctionDeclaration",
               "line": 273,
               "name": "readPositionEntries",
@@ -19505,9 +19509,9 @@
               "column": 3,
               "file": "src/segmented-journal.ts",
               "hasBody": true,
-              "id": "src/segmented-journal.ts:23836:append",
+              "id": "src/segmented-journal.ts:24240:append",
               "kind": "MethodDeclaration",
-              "line": 527,
+              "line": 532,
               "name": "append",
               "reason": "resolved-call"
             }
@@ -19516,9 +19520,9 @@
             "column": 3,
             "file": "src/segmented-journal.ts",
             "hasBody": true,
-            "id": "src/segmented-journal.ts:23836:append",
+            "id": "src/segmented-journal.ts:24240:append",
             "kind": "MethodDeclaration",
-            "line": 527,
+            "line": 532,
             "name": "append"
           },
           "test": "test/segmented-journal.test.ts"
@@ -19553,9 +19557,9 @@
           "column": 3,
           "file": "src/segmented-journal.ts",
           "hasBody": true,
-          "id": "src/segmented-journal.ts:23836:append",
+          "id": "src/segmented-journal.ts:24240:append",
           "kind": "MethodDeclaration",
-          "line": 527,
+          "line": 532,
           "name": "append"
         }
       ],
@@ -19769,9 +19773,9 @@
               "column": 3,
               "file": "src/segmented-journal.ts",
               "hasBody": true,
-              "id": "src/segmented-journal.ts:10692:contentRoot",
+              "id": "src/segmented-journal.ts:10948:contentRoot",
               "kind": "MethodDeclaration",
-              "line": 232,
+              "line": 235,
               "name": "contentRoot",
               "reason": "resolved-call"
             }
@@ -19780,9 +19784,9 @@
             "column": 3,
             "file": "src/segmented-journal.ts",
             "hasBody": true,
-            "id": "src/segmented-journal.ts:10692:contentRoot",
+            "id": "src/segmented-journal.ts:10948:contentRoot",
             "kind": "MethodDeclaration",
-            "line": 232,
+            "line": 235,
             "name": "contentRoot"
           },
           "test": "test/segmented-journal.test.ts"
@@ -19817,9 +19821,9 @@
           "column": 3,
           "file": "src/segmented-journal.ts",
           "hasBody": true,
-          "id": "src/segmented-journal.ts:10692:contentRoot",
+          "id": "src/segmented-journal.ts:10948:contentRoot",
           "kind": "MethodDeclaration",
-          "line": 232,
+          "line": 235,
           "name": "contentRoot"
         }
       ],
@@ -19933,9 +19937,9 @@
               "column": 3,
               "file": "src/segmented-journal.ts",
               "hasBody": true,
-              "id": "src/segmented-journal.ts:12030:currentCorrectionFor",
+              "id": "src/segmented-journal.ts:12286:currentCorrectionFor",
               "kind": "MethodDeclaration",
-              "line": 267,
+              "line": 270,
               "name": "currentCorrectionFor",
               "reason": "resolved-call"
             }
@@ -19944,9 +19948,9 @@
             "column": 3,
             "file": "src/segmented-journal.ts",
             "hasBody": true,
-            "id": "src/segmented-journal.ts:12030:currentCorrectionFor",
+            "id": "src/segmented-journal.ts:12286:currentCorrectionFor",
             "kind": "MethodDeclaration",
-            "line": 267,
+            "line": 270,
             "name": "currentCorrectionFor"
           },
           "test": "test/segmented-journal.test.ts"
@@ -19981,9 +19985,9 @@
           "column": 3,
           "file": "src/segmented-journal.ts",
           "hasBody": true,
-          "id": "src/segmented-journal.ts:12030:currentCorrectionFor",
+          "id": "src/segmented-journal.ts:12286:currentCorrectionFor",
           "kind": "MethodDeclaration",
-          "line": 267,
+          "line": 270,
           "name": "currentCorrectionFor"
         }
       ],
@@ -20093,9 +20097,9 @@
               "column": 3,
               "file": "src/segmented-journal.ts",
               "hasBody": true,
-              "id": "src/segmented-journal.ts:11052:event",
+              "id": "src/segmented-journal.ts:11308:event",
               "kind": "MethodDeclaration",
-              "line": 245,
+              "line": 248,
               "name": "event",
               "reason": "resolved-call"
             }
@@ -20104,9 +20108,9 @@
             "column": 3,
             "file": "src/segmented-journal.ts",
             "hasBody": true,
-            "id": "src/segmented-journal.ts:11052:event",
+            "id": "src/segmented-journal.ts:11308:event",
             "kind": "MethodDeclaration",
-            "line": 245,
+            "line": 248,
             "name": "event"
           },
           "test": "test/segmented-journal.test.ts"
@@ -20141,9 +20145,9 @@
           "column": 3,
           "file": "src/segmented-journal.ts",
           "hasBody": true,
-          "id": "src/segmented-journal.ts:11052:event",
+          "id": "src/segmented-journal.ts:11308:event",
           "kind": "MethodDeclaration",
-          "line": 245,
+          "line": 248,
           "name": "event"
         }
       ],
@@ -20354,7 +20358,7 @@
           "path": "src/segmented-embodiment.ts"
         },
         {
-          "occurrences": 90,
+          "occurrences": 93,
           "path": "src/segmented-journal.ts"
         },
         {
@@ -20513,9 +20517,9 @@
               "column": 3,
               "file": "src/segmented-journal.ts",
               "hasBody": true,
-              "id": "src/segmented-journal.ts:11233:eventByOperation",
+              "id": "src/segmented-journal.ts:11489:eventByOperation",
               "kind": "MethodDeclaration",
-              "line": 250,
+              "line": 253,
               "name": "eventByOperation",
               "reason": "resolved-call"
             }
@@ -20524,9 +20528,9 @@
             "column": 3,
             "file": "src/segmented-journal.ts",
             "hasBody": true,
-            "id": "src/segmented-journal.ts:11233:eventByOperation",
+            "id": "src/segmented-journal.ts:11489:eventByOperation",
             "kind": "MethodDeclaration",
-            "line": 250,
+            "line": 253,
             "name": "eventByOperation"
           },
           "test": "test/catalog-lifecycle.test.ts"
@@ -20557,9 +20561,9 @@
           "column": 3,
           "file": "src/segmented-journal.ts",
           "hasBody": true,
-          "id": "src/segmented-journal.ts:11233:eventByOperation",
+          "id": "src/segmented-journal.ts:11489:eventByOperation",
           "kind": "MethodDeclaration",
-          "line": 250,
+          "line": 253,
           "name": "eventByOperation"
         }
       ],
@@ -20673,9 +20677,9 @@
               "column": 3,
               "file": "src/segmented-journal.ts",
               "hasBody": true,
-              "id": "src/segmented-journal.ts:11506:eventBySequence",
+              "id": "src/segmented-journal.ts:11762:eventBySequence",
               "kind": "MethodDeclaration",
-              "line": 256,
+              "line": 259,
               "name": "eventBySequence",
               "reason": "resolved-call"
             }
@@ -20684,9 +20688,9 @@
             "column": 3,
             "file": "src/segmented-journal.ts",
             "hasBody": true,
-            "id": "src/segmented-journal.ts:11506:eventBySequence",
+            "id": "src/segmented-journal.ts:11762:eventBySequence",
             "kind": "MethodDeclaration",
-            "line": 256,
+            "line": 259,
             "name": "eventBySequence"
           },
           "test": "test/segmented-journal.test.ts"
@@ -20721,9 +20725,9 @@
           "column": 3,
           "file": "src/segmented-journal.ts",
           "hasBody": true,
-          "id": "src/segmented-journal.ts:11506:eventBySequence",
+          "id": "src/segmented-journal.ts:11762:eventBySequence",
           "kind": "MethodDeclaration",
-          "line": 256,
+          "line": 259,
           "name": "eventBySequence"
         }
       ],
@@ -20837,9 +20841,9 @@
               "column": 3,
               "file": "src/segmented-journal.ts",
               "hasBody": true,
-              "id": "src/segmented-journal.ts:10337:lastRecordSequence",
+              "id": "src/segmented-journal.ts:10593:lastRecordSequence",
               "kind": "MethodDeclaration",
-              "line": 222,
+              "line": 225,
               "name": "lastRecordSequence",
               "reason": "resolved-call"
             }
@@ -20848,9 +20852,9 @@
             "column": 3,
             "file": "src/segmented-journal.ts",
             "hasBody": true,
-            "id": "src/segmented-journal.ts:10337:lastRecordSequence",
+            "id": "src/segmented-journal.ts:10593:lastRecordSequence",
             "kind": "MethodDeclaration",
-            "line": 222,
+            "line": 225,
             "name": "lastRecordSequence"
           },
           "test": "test/catalog-extension.test.ts"
@@ -20881,9 +20885,9 @@
           "column": 3,
           "file": "src/segmented-journal.ts",
           "hasBody": true,
-          "id": "src/segmented-journal.ts:10337:lastRecordSequence",
+          "id": "src/segmented-journal.ts:10593:lastRecordSequence",
           "kind": "MethodDeclaration",
-          "line": 222,
+          "line": 225,
           "name": "lastRecordSequence"
         }
       ],
@@ -21053,9 +21057,9 @@
               "column": 3,
               "file": "src/segmented-journal.ts",
               "hasBody": true,
-              "id": "src/segmented-journal.ts:31958:materialize",
+              "id": "src/segmented-journal.ts:32362:materialize",
               "kind": "MethodDeclaration",
-              "line": 737,
+              "line": 742,
               "name": "materialize",
               "reason": "resolved-call"
             }
@@ -21064,9 +21068,9 @@
             "column": 3,
             "file": "src/segmented-journal.ts",
             "hasBody": true,
-            "id": "src/segmented-journal.ts:31958:materialize",
+            "id": "src/segmented-journal.ts:32362:materialize",
             "kind": "MethodDeclaration",
-            "line": 737,
+            "line": 742,
             "name": "materialize"
           },
           "test": "test/segmented-journal.test.ts"
@@ -21101,9 +21105,9 @@
           "column": 3,
           "file": "src/segmented-journal.ts",
           "hasBody": true,
-          "id": "src/segmented-journal.ts:31958:materialize",
+          "id": "src/segmented-journal.ts:32362:materialize",
           "kind": "MethodDeclaration",
-          "line": 737,
+          "line": 742,
           "name": "materialize"
         }
       ],
@@ -21237,9 +21241,9 @@
               "column": 3,
               "file": "src/segmented-journal.ts",
               "hasBody": true,
-              "id": "src/segmented-journal.ts:10497:occurrenceBoundThrough",
+              "id": "src/segmented-journal.ts:10753:occurrenceBoundThrough",
               "kind": "MethodDeclaration",
-              "line": 227,
+              "line": 230,
               "name": "occurrenceBoundThrough",
               "reason": "resolved-call"
             }
@@ -21248,9 +21252,9 @@
             "column": 3,
             "file": "src/segmented-journal.ts",
             "hasBody": true,
-            "id": "src/segmented-journal.ts:10497:occurrenceBoundThrough",
+            "id": "src/segmented-journal.ts:10753:occurrenceBoundThrough",
             "kind": "MethodDeclaration",
-            "line": 227,
+            "line": 230,
             "name": "occurrenceBoundThrough"
           },
           "test": "test/segmented-journal.test.ts"
@@ -21285,9 +21289,9 @@
           "column": 3,
           "file": "src/segmented-journal.ts",
           "hasBody": true,
-          "id": "src/segmented-journal.ts:10497:occurrenceBoundThrough",
+          "id": "src/segmented-journal.ts:10753:occurrenceBoundThrough",
           "kind": "MethodDeclaration",
-          "line": 227,
+          "line": 230,
           "name": "occurrenceBoundThrough"
         }
       ],
@@ -21405,9 +21409,9 @@
               "column": 3,
               "file": "src/segmented-journal.ts",
               "hasBody": true,
-              "id": "src/segmented-journal.ts:12353:queryEvents",
+              "id": "src/segmented-journal.ts:12609:queryEvents",
               "kind": "MethodDeclaration",
-              "line": 275,
+              "line": 278,
               "name": "queryEvents",
               "reason": "resolved-call"
             }
@@ -21416,9 +21420,9 @@
             "column": 3,
             "file": "src/segmented-journal.ts",
             "hasBody": true,
-            "id": "src/segmented-journal.ts:12353:queryEvents",
+            "id": "src/segmented-journal.ts:12609:queryEvents",
             "kind": "MethodDeclaration",
-            "line": 275,
+            "line": 278,
             "name": "queryEvents"
           },
           "test": "test/segmented-journal.test.ts"
@@ -21453,9 +21457,9 @@
           "column": 3,
           "file": "src/segmented-journal.ts",
           "hasBody": true,
-          "id": "src/segmented-journal.ts:12353:queryEvents",
+          "id": "src/segmented-journal.ts:12609:queryEvents",
           "kind": "MethodDeclaration",
-          "line": 275,
+          "line": 278,
           "name": "queryEvents"
         }
       ],
@@ -21569,9 +21573,9 @@
               "column": 3,
               "file": "src/segmented-journal.ts",
               "hasBody": true,
-              "id": "src/segmented-journal.ts:19627:queryEventsByResourceKeys",
+              "id": "src/segmented-journal.ts:19883:queryEventsByResourceKeys",
               "kind": "MethodDeclaration",
-              "line": 429,
+              "line": 432,
               "name": "queryEventsByResourceKeys",
               "reason": "resolved-call"
             }
@@ -21580,9 +21584,9 @@
             "column": 3,
             "file": "src/segmented-journal.ts",
             "hasBody": true,
-            "id": "src/segmented-journal.ts:19627:queryEventsByResourceKeys",
+            "id": "src/segmented-journal.ts:19883:queryEventsByResourceKeys",
             "kind": "MethodDeclaration",
-            "line": 429,
+            "line": 432,
             "name": "queryEventsByResourceKeys"
           },
           "test": "test/segmented-journal.test.ts"
@@ -21617,9 +21621,9 @@
           "column": 3,
           "file": "src/segmented-journal.ts",
           "hasBody": true,
-          "id": "src/segmented-journal.ts:19627:queryEventsByResourceKeys",
+          "id": "src/segmented-journal.ts:19883:queryEventsByResourceKeys",
           "kind": "MethodDeclaration",
-          "line": 429,
+          "line": 432,
           "name": "queryEventsByResourceKeys"
         }
       ],
@@ -21763,7 +21767,7 @@
               "column": 1,
               "file": "src/historical-balance.ts",
               "hasBody": true,
-              "id": "src/historical-balance.ts:14004:readPositionEntries",
+              "id": "src/historical-balance.ts:14019:readPositionEntries",
               "kind": "FunctionDeclaration",
               "line": 273,
               "name": "readPositionEntries",
@@ -21793,9 +21797,9 @@
               "column": 3,
               "file": "src/segmented-journal.ts",
               "hasBody": true,
-              "id": "src/segmented-journal.ts:22612:queryPositionHistory",
+              "id": "src/segmented-journal.ts:22868:queryPositionHistory",
               "kind": "MethodDeclaration",
-              "line": 502,
+              "line": 505,
               "name": "queryPositionHistory",
               "reason": "resolved-call"
             }
@@ -21804,9 +21808,9 @@
             "column": 3,
             "file": "src/segmented-journal.ts",
             "hasBody": true,
-            "id": "src/segmented-journal.ts:22612:queryPositionHistory",
+            "id": "src/segmented-journal.ts:22868:queryPositionHistory",
             "kind": "MethodDeclaration",
-            "line": 502,
+            "line": 505,
             "name": "queryPositionHistory"
           },
           "test": "test/catalog-publication.test.ts"
@@ -21837,9 +21841,9 @@
           "column": 3,
           "file": "src/segmented-journal.ts",
           "hasBody": true,
-          "id": "src/segmented-journal.ts:22612:queryPositionHistory",
+          "id": "src/segmented-journal.ts:22868:queryPositionHistory",
           "kind": "MethodDeclaration",
-          "line": 502,
+          "line": 505,
           "name": "queryPositionHistory"
         }
       ],
@@ -21957,9 +21961,9 @@
               "column": 3,
               "file": "src/segmented-journal.ts",
               "hasBody": true,
-              "id": "src/segmented-journal.ts:11804:sequencesForWhereabouts",
+              "id": "src/segmented-journal.ts:12060:sequencesForWhereabouts",
               "kind": "MethodDeclaration",
-              "line": 262,
+              "line": 265,
               "name": "sequencesForWhereabouts",
               "reason": "resolved-call"
             }
@@ -21968,9 +21972,9 @@
             "column": 3,
             "file": "src/segmented-journal.ts",
             "hasBody": true,
-            "id": "src/segmented-journal.ts:11804:sequencesForWhereabouts",
+            "id": "src/segmented-journal.ts:12060:sequencesForWhereabouts",
             "kind": "MethodDeclaration",
-            "line": 262,
+            "line": 265,
             "name": "sequencesForWhereabouts"
           },
           "test": "test/segmented-journal.test.ts"
@@ -22005,9 +22009,9 @@
           "column": 3,
           "file": "src/segmented-journal.ts",
           "hasBody": true,
-          "id": "src/segmented-journal.ts:11804:sequencesForWhereabouts",
+          "id": "src/segmented-journal.ts:12060:sequencesForWhereabouts",
           "kind": "MethodDeclaration",
-          "line": 262,
+          "line": 265,
           "name": "sequencesForWhereabouts"
         }
       ],
@@ -22147,9 +22151,9 @@
               "column": 3,
               "file": "src/segmented-journal.ts",
               "hasBody": true,
-              "id": "src/segmented-journal.ts:23652:validateAppend",
+              "id": "src/segmented-journal.ts:24056:validateAppend",
               "kind": "MethodDeclaration",
-              "line": 522,
+              "line": 527,
               "name": "validateAppend",
               "reason": "resolved-call"
             }
@@ -22158,9 +22162,9 @@
             "column": 3,
             "file": "src/segmented-journal.ts",
             "hasBody": true,
-            "id": "src/segmented-journal.ts:23652:validateAppend",
+            "id": "src/segmented-journal.ts:24056:validateAppend",
             "kind": "MethodDeclaration",
-            "line": 522,
+            "line": 527,
             "name": "validateAppend"
           },
           "test": "test/catalog-lifecycle.test.ts"
@@ -22191,9 +22195,9 @@
           "column": 3,
           "file": "src/segmented-journal.ts",
           "hasBody": true,
-          "id": "src/segmented-journal.ts:23652:validateAppend",
+          "id": "src/segmented-journal.ts:24056:validateAppend",
           "kind": "MethodDeclaration",
-          "line": 522,
+          "line": 527,
           "name": "validateAppend"
         }
       ],
@@ -33885,9 +33889,9 @@
               "column": 3,
               "file": "src/segmented-journal.ts",
               "hasBody": true,
-              "id": "src/segmented-journal.ts:12353:queryEvents",
+              "id": "src/segmented-journal.ts:12609:queryEvents",
               "kind": "MethodDeclaration",
-              "line": 275,
+              "line": 278,
               "name": "queryEvents",
               "reason": "resolved-call"
             },
@@ -44601,9 +44605,9 @@
               "column": 3,
               "file": "src/segmented-journal.ts",
               "hasBody": true,
-              "id": "src/segmented-journal.ts:12353:queryEvents",
+              "id": "src/segmented-journal.ts:12609:queryEvents",
               "kind": "MethodDeclaration",
-              "line": 275,
+              "line": 278,
               "name": "queryEvents",
               "reason": "resolved-call"
             },
@@ -44740,9 +44744,9 @@
               "column": 3,
               "file": "src/segmented-journal.ts",
               "hasBody": true,
-              "id": "src/segmented-journal.ts:12353:queryEvents",
+              "id": "src/segmented-journal.ts:12609:queryEvents",
               "kind": "MethodDeclaration",
-              "line": 275,
+              "line": 278,
               "name": "queryEvents",
               "reason": "resolved-call"
             },
@@ -80187,9 +80191,9 @@
               "column": 1,
               "file": "src/segmented-journal.ts",
               "hasBody": true,
-              "id": "src/segmented-journal.ts:34476:createInMemoryInventorySegmentedEventJournal",
+              "id": "src/segmented-journal.ts:34880:createInMemoryInventorySegmentedEventJournal",
               "kind": "FunctionDeclaration",
-              "line": 816,
+              "line": 821,
               "name": "createInMemoryInventorySegmentedEventJournal",
               "reason": "resolved-call"
             },
@@ -80197,9 +80201,9 @@
               "column": 3,
               "file": "src/segmented-journal.ts",
               "hasBody": true,
-              "id": "src/segmented-journal.ts:9952:InMemoryInventorySegmentedEventJournal",
+              "id": "src/segmented-journal.ts:10208:InMemoryInventorySegmentedEventJournal",
               "kind": "Constructor",
-              "line": 212,
+              "line": 215,
               "name": "InMemoryInventorySegmentedEventJournal",
               "reason": "resolved-call"
             }
@@ -80208,9 +80212,9 @@
             "column": 3,
             "file": "src/segmented-journal.ts",
             "hasBody": true,
-            "id": "src/segmented-journal.ts:9952:InMemoryInventorySegmentedEventJournal",
+            "id": "src/segmented-journal.ts:10208:InMemoryInventorySegmentedEventJournal",
             "kind": "Constructor",
-            "line": 212,
+            "line": 215,
             "name": "InMemoryInventorySegmentedEventJournal"
           },
           "test": "test/segmented-journal.test.ts"
@@ -80241,9 +80245,9 @@
           "column": 3,
           "file": "src/segmented-journal.ts",
           "hasBody": true,
-          "id": "src/segmented-journal.ts:9952:InMemoryInventorySegmentedEventJournal",
+          "id": "src/segmented-journal.ts:10208:InMemoryInventorySegmentedEventJournal",
           "kind": "Constructor",
-          "line": 212,
+          "line": 215,
           "name": "InMemoryInventorySegmentedEventJournal"
         }
       ],
@@ -82971,9 +82975,9 @@
               "column": 1,
               "file": "src/segmented-journal.ts",
               "hasBody": true,
-              "id": "src/segmented-journal.ts:34476:createInMemoryInventorySegmentedEventJournal",
+              "id": "src/segmented-journal.ts:34880:createInMemoryInventorySegmentedEventJournal",
               "kind": "FunctionDeclaration",
-              "line": 816,
+              "line": 821,
               "name": "createInMemoryInventorySegmentedEventJournal",
               "reason": "resolved-call"
             }
@@ -82982,9 +82986,9 @@
             "column": 1,
             "file": "src/segmented-journal.ts",
             "hasBody": true,
-            "id": "src/segmented-journal.ts:34476:createInMemoryInventorySegmentedEventJournal",
+            "id": "src/segmented-journal.ts:34880:createInMemoryInventorySegmentedEventJournal",
             "kind": "FunctionDeclaration",
-            "line": 816,
+            "line": 821,
             "name": "createInMemoryInventorySegmentedEventJournal"
           },
           "test": "test/segmented-journal.test.ts"
@@ -83019,9 +83023,9 @@
           "column": 1,
           "file": "src/segmented-journal.ts",
           "hasBody": true,
-          "id": "src/segmented-journal.ts:34476:createInMemoryInventorySegmentedEventJournal",
+          "id": "src/segmented-journal.ts:34880:createInMemoryInventorySegmentedEventJournal",
           "kind": "FunctionDeclaration",
-          "line": 816,
+          "line": 821,
           "name": "createInMemoryInventorySegmentedEventJournal"
         }
       ],
@@ -86030,7 +86034,7 @@
               "column": 1,
               "file": "src/historical-balance.ts",
               "hasBody": true,
-              "id": "src/historical-balance.ts:14004:readPositionEntries",
+              "id": "src/historical-balance.ts:14019:readPositionEntries",
               "kind": "FunctionDeclaration",
               "line": 273,
               "name": "readPositionEntries",
@@ -86060,9 +86064,9 @@
               "column": 3,
               "file": "src/segmented-journal.ts",
               "hasBody": true,
-              "id": "src/segmented-journal.ts:22612:queryPositionHistory",
+              "id": "src/segmented-journal.ts:22868:queryPositionHistory",
               "kind": "MethodDeclaration",
-              "line": 502,
+              "line": 505,
               "name": "queryPositionHistory",
               "reason": "resolved-call"
             },
@@ -99017,7 +99021,7 @@
           "path": "src/fungibility.ts"
         },
         {
-          "occurrences": 1,
+          "occurrences": 2,
           "path": "src/historical-balance.ts"
         },
         {
@@ -100732,7 +100736,7 @@
           "path": "src/segmented-embodiment.ts"
         },
         {
-          "occurrences": 90,
+          "occurrences": 93,
           "path": "src/segmented-journal.ts"
         },
         {
@@ -101126,7 +101130,7 @@
           "path": "src/segmented-embodiment.ts"
         },
         {
-          "occurrences": 27,
+          "occurrences": 28,
           "path": "src/segmented-journal.ts"
         },
         {
@@ -103589,6 +103593,10 @@
         {
           "occurrences": 1,
           "path": "src/segmented-embodiment.ts"
+        },
+        {
+          "occurrences": 1,
+          "path": "src/segmented-journal.ts"
         },
         {
           "occurrences": 28,
@@ -108723,7 +108731,7 @@
           "path": "src/segmented-embodiment.ts"
         },
         {
-          "occurrences": 90,
+          "occurrences": 93,
           "path": "src/segmented-journal.ts"
         },
         {
@@ -109113,7 +109121,7 @@
           "path": "src/segmented-embodiment.ts"
         },
         {
-          "occurrences": 27,
+          "occurrences": 28,
           "path": "src/segmented-journal.ts"
         },
         {
@@ -111477,6 +111485,10 @@
         {
           "occurrences": 1,
           "path": "src/segmented-embodiment.ts"
+        },
+        {
+          "occurrences": 1,
+          "path": "src/segmented-journal.ts"
         },
         {
           "occurrences": 28,
@@ -127654,5 +127666,5 @@
     ],
     "truncatedTypes": []
   },
-  "surfaceSha256": "c9d6122830da7b591671d697e34538977ad8a6512c040d889bee02daade3401e"
+  "surfaceSha256": "797777e61e4a3e44860c607120a331be7ba153ff38aff51e71be46f20489f2c2"
 }

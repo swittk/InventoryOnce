@@ -4,11 +4,11 @@
     "callableFields": 25,
     "callbackArgumentFields": 541,
     "callbackResultFields": 496,
-    "fields": 3414,
+    "fields": 3415,
     "inputFields": 2716,
     "nullableFields": 9,
     "optionalFields": 1307,
-    "outputFields": 1410,
+    "outputFields": 1411,
     "recursiveTypeReferences": 6,
     "truncatedTypes": 0,
     "types": 613,
@@ -19206,6 +19206,31 @@
       "gaps": [],
       "optional": false,
       "rationale": "Exact identity, revision, token, sequence, digest, or replay field selects/fences a modeled fact and prevents changed-intent aliasing."
+    },
+    "InMemoryInventorySegmentedEventJournal.movementsByEvent": {
+      "allowsNull": false,
+      "allowsUndefined": false,
+      "callSignatures": [],
+      "callable": false,
+      "classification": "abstract-semantic",
+      "declaration": "src/segmented-journal.ts",
+      "directions": [
+        "output"
+      ],
+      "discoveredType": "WeakMap<InventoryCommittedEvent, ReadonlyMap<string, InventoryPositionMovement>>",
+      "executableEvidence": [
+        "test/formal-implementation-refinement.test.ts",
+        "test/formal-implementation-conformance.test.ts"
+      ],
+      "formalModels": [
+        "InventoryOperation",
+        "PublishedHeadCAS",
+        "ResourceDimensions",
+        "HistoricalRepair"
+      ],
+      "gaps": [],
+      "optional": false,
+      "rationale": "This field changes or observes the abstract catalogue, resource, reservation, count, traceability, migration, authority, or publication state."
     },
     "InMemoryInventorySegmentedEventJournal.occurredRange": {
       "allowsNull": false,
@@ -82248,5 +82273,5 @@
     ],
     "truncatedTypes": []
   },
-  "surfaceSha256": "c9d6122830da7b591671d697e34538977ad8a6512c040d889bee02daade3401e"
+  "surfaceSha256": "797777e61e4a3e44860c607120a331be7ba153ff38aff51e71be46f20489f2c2"
 }
