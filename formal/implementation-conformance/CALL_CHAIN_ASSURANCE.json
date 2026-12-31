@@ -1,7 +1,7 @@
 {
   "counts": {
-    "callables": 9381,
-    "edges": 28064,
+    "callables": 9383,
+    "edges": 28067,
     "publicEntries": 761,
     "publicEntriesWithTargets": 761,
     "publicEntriesWithWitnesses": 761,
@@ -6126,9 +6126,9 @@
                 "column": 1,
                 "file": "src/historical-balance.ts",
                 "hasBody": true,
-                "id": "src/historical-balance.ts:3490:replayInventoryHistoricalBalances",
+                "id": "src/historical-balance.ts:3618:replayInventoryHistoricalBalances",
                 "kind": "FunctionDeclaration",
-                "line": 78,
+                "line": 82,
                 "name": "replayInventoryHistoricalBalances",
                 "reason": "resolved-call"
               },
@@ -6136,9 +6136,9 @@
                 "column": 1,
                 "file": "src/historical-balance.ts",
                 "hasBody": true,
-                "id": "src/historical-balance.ts:13876:readPositionEntries",
+                "id": "src/historical-balance.ts:14004:readPositionEntries",
                 "kind": "FunctionDeclaration",
-                "line": 269,
+                "line": 273,
                 "name": "readPositionEntries",
                 "reason": "resolved-call"
               },
@@ -8825,9 +8825,9 @@
                 "column": 1,
                 "file": "src/historical-balance.ts",
                 "hasBody": true,
-                "id": "src/historical-balance.ts:3490:replayInventoryHistoricalBalances",
+                "id": "src/historical-balance.ts:3618:replayInventoryHistoricalBalances",
                 "kind": "FunctionDeclaration",
-                "line": 78,
+                "line": 82,
                 "name": "replayInventoryHistoricalBalances",
                 "reason": "resolved-call"
               },
@@ -8835,9 +8835,9 @@
                 "column": 1,
                 "file": "src/historical-balance.ts",
                 "hasBody": true,
-                "id": "src/historical-balance.ts:13876:readPositionEntries",
+                "id": "src/historical-balance.ts:14004:readPositionEntries",
                 "kind": "FunctionDeclaration",
-                "line": 269,
+                "line": 273,
                 "name": "readPositionEntries",
                 "reason": "resolved-call"
               },
@@ -12208,9 +12208,9 @@
           "column": 1,
           "file": "src/measurements.ts",
           "hasBody": true,
-          "id": "src/measurements.ts:13719:assertInventoryMeasurementsFollowPrimarySign",
+          "id": "src/measurements.ts:13540:assertInventoryMeasurementsFollowPrimarySign",
           "kind": "FunctionDeclaration",
-          "line": 373,
+          "line": 365,
           "name": "assertInventoryMeasurementsFollowPrimarySign"
         }
       ],
@@ -12221,9 +12221,9 @@
             "column": 1,
             "file": "src/measurements.ts",
             "hasBody": true,
-            "id": "src/measurements.ts:13719:assertInventoryMeasurementsFollowPrimarySign",
+            "id": "src/measurements.ts:13540:assertInventoryMeasurementsFollowPrimarySign",
             "kind": "FunctionDeclaration",
-            "line": 373,
+            "line": 365,
             "name": "assertInventoryMeasurementsFollowPrimarySign"
           },
           "witness": {
@@ -12271,9 +12271,9 @@
                 "column": 1,
                 "file": "src/measurements.ts",
                 "hasBody": true,
-                "id": "src/measurements.ts:13719:assertInventoryMeasurementsFollowPrimarySign",
+                "id": "src/measurements.ts:13540:assertInventoryMeasurementsFollowPrimarySign",
                 "kind": "FunctionDeclaration",
-                "line": 373,
+                "line": 365,
                 "name": "assertInventoryMeasurementsFollowPrimarySign",
                 "reason": "resolved-call"
               }
@@ -12684,9 +12684,9 @@
           "column": 1,
           "file": "src/measurements.ts",
           "hasBody": true,
-          "id": "src/measurements.ts:10888:assertWholeMeasurementMultiple",
+          "id": "src/measurements.ts:10709:assertWholeMeasurementMultiple",
           "kind": "FunctionDeclaration",
-          "line": 296,
+          "line": 288,
           "name": "assertWholeMeasurementMultiple"
         }
       ],
@@ -12697,9 +12697,9 @@
             "column": 1,
             "file": "src/measurements.ts",
             "hasBody": true,
-            "id": "src/measurements.ts:10888:assertWholeMeasurementMultiple",
+            "id": "src/measurements.ts:10709:assertWholeMeasurementMultiple",
             "kind": "FunctionDeclaration",
-            "line": 296,
+            "line": 288,
             "name": "assertWholeMeasurementMultiple"
           },
           "witness": {
@@ -12747,9 +12747,9 @@
                 "column": 1,
                 "file": "src/measurements.ts",
                 "hasBody": true,
-                "id": "src/measurements.ts:10888:assertWholeMeasurementMultiple",
+                "id": "src/measurements.ts:10709:assertWholeMeasurementMultiple",
                 "kind": "FunctionDeclaration",
-                "line": 296,
+                "line": 288,
                 "name": "assertWholeMeasurementMultiple",
                 "reason": "resolved-call"
               }
@@ -20905,9 +20905,9 @@
           "column": 1,
           "file": "src/measurements.ts",
           "hasBody": true,
-          "id": "src/measurements.ts:14441:inventoryMeasurementsCoverRequired",
+          "id": "src/measurements.ts:14262:inventoryMeasurementsCoverRequired",
           "kind": "FunctionDeclaration",
-          "line": 390,
+          "line": 382,
           "name": "inventoryMeasurementsCoverRequired"
         }
       ],
@@ -20918,9 +20918,9 @@
             "column": 1,
             "file": "src/measurements.ts",
             "hasBody": true,
-            "id": "src/measurements.ts:14441:inventoryMeasurementsCoverRequired",
+            "id": "src/measurements.ts:14262:inventoryMeasurementsCoverRequired",
             "kind": "FunctionDeclaration",
-            "line": 390,
+            "line": 382,
             "name": "inventoryMeasurementsCoverRequired"
           },
           "witness": {
@@ -20988,9 +20988,9 @@
                 "column": 1,
                 "file": "src/measurements.ts",
                 "hasBody": true,
-                "id": "src/measurements.ts:14441:inventoryMeasurementsCoverRequired",
+                "id": "src/measurements.ts:14262:inventoryMeasurementsCoverRequired",
                 "kind": "FunctionDeclaration",
-                "line": 390,
+                "line": 382,
                 "name": "inventoryMeasurementsCoverRequired",
                 "reason": "resolved-call"
               }
@@ -21006,9 +21006,9 @@
           "column": 1,
           "file": "src/measurements.ts",
           "hasBody": true,
-          "id": "src/measurements.ts:9176:inventoryMeasurementsEqual",
+          "id": "src/measurements.ts:8997:inventoryMeasurementsEqual",
           "kind": "FunctionDeclaration",
-          "line": 256,
+          "line": 248,
           "name": "inventoryMeasurementsEqual"
         }
       ],
@@ -21019,9 +21019,9 @@
             "column": 1,
             "file": "src/measurements.ts",
             "hasBody": true,
-            "id": "src/measurements.ts:9176:inventoryMeasurementsEqual",
+            "id": "src/measurements.ts:8997:inventoryMeasurementsEqual",
             "kind": "FunctionDeclaration",
-            "line": 256,
+            "line": 248,
             "name": "inventoryMeasurementsEqual"
           },
           "witness": {
@@ -21069,9 +21069,9 @@
                 "column": 1,
                 "file": "src/measurements.ts",
                 "hasBody": true,
-                "id": "src/measurements.ts:9176:inventoryMeasurementsEqual",
+                "id": "src/measurements.ts:8997:inventoryMeasurementsEqual",
                 "kind": "FunctionDeclaration",
-                "line": 256,
+                "line": 248,
                 "name": "inventoryMeasurementsEqual",
                 "reason": "resolved-call"
               }
@@ -21087,9 +21087,9 @@
           "column": 1,
           "file": "src/measurements.ts",
           "hasBody": true,
-          "id": "src/measurements.ts:12397:inventoryMeasurementsFingerprint",
+          "id": "src/measurements.ts:12218:inventoryMeasurementsFingerprint",
           "kind": "FunctionDeclaration",
-          "line": 332,
+          "line": 324,
           "name": "inventoryMeasurementsFingerprint"
         }
       ],
@@ -21100,9 +21100,9 @@
             "column": 1,
             "file": "src/measurements.ts",
             "hasBody": true,
-            "id": "src/measurements.ts:12397:inventoryMeasurementsFingerprint",
+            "id": "src/measurements.ts:12218:inventoryMeasurementsFingerprint",
             "kind": "FunctionDeclaration",
-            "line": 332,
+            "line": 324,
             "name": "inventoryMeasurementsFingerprint"
           },
           "witness": {
@@ -21150,9 +21150,9 @@
                 "column": 1,
                 "file": "src/measurements.ts",
                 "hasBody": true,
-                "id": "src/measurements.ts:12397:inventoryMeasurementsFingerprint",
+                "id": "src/measurements.ts:12218:inventoryMeasurementsFingerprint",
                 "kind": "FunctionDeclaration",
-                "line": 332,
+                "line": 324,
                 "name": "inventoryMeasurementsFingerprint",
                 "reason": "resolved-call"
               }
@@ -22991,7 +22991,7 @@
           "column": 1,
           "file": "src/model.ts",
           "hasBody": true,
-          "id": "src/model.ts:15046:inventoryStockPositionIdentity",
+          "id": "src/model.ts:15941:inventoryStockPositionIdentity",
           "kind": "FunctionDeclaration",
           "line": 361,
           "name": "inventoryStockPositionIdentity"
@@ -23004,7 +23004,7 @@
             "column": 1,
             "file": "src/model.ts",
             "hasBody": true,
-            "id": "src/model.ts:15046:inventoryStockPositionIdentity",
+            "id": "src/model.ts:15941:inventoryStockPositionIdentity",
             "kind": "FunctionDeclaration",
             "line": 361,
             "name": "inventoryStockPositionIdentity"
@@ -23034,7 +23034,7 @@
                 "column": 1,
                 "file": "src/model.ts",
                 "hasBody": true,
-                "id": "src/model.ts:15046:inventoryStockPositionIdentity",
+                "id": "src/model.ts:15941:inventoryStockPositionIdentity",
                 "kind": "FunctionDeclaration",
                 "line": 361,
                 "name": "inventoryStockPositionIdentity",
@@ -23407,9 +23407,9 @@
           "column": 1,
           "file": "src/model.ts",
           "hasBody": true,
-          "id": "src/model.ts:15858:inventoryTraceabilityNodeIdentity",
+          "id": "src/model.ts:16873:inventoryTraceabilityNodeIdentity",
           "kind": "FunctionDeclaration",
-          "line": 387,
+          "line": 389,
           "name": "inventoryTraceabilityNodeIdentity"
         }
       ],
@@ -23420,9 +23420,9 @@
             "column": 1,
             "file": "src/model.ts",
             "hasBody": true,
-            "id": "src/model.ts:15858:inventoryTraceabilityNodeIdentity",
+            "id": "src/model.ts:16873:inventoryTraceabilityNodeIdentity",
             "kind": "FunctionDeclaration",
-            "line": 387,
+            "line": 389,
             "name": "inventoryTraceabilityNodeIdentity"
           },
           "witness": {
@@ -23460,9 +23460,9 @@
                 "column": 1,
                 "file": "src/model.ts",
                 "hasBody": true,
-                "id": "src/model.ts:15858:inventoryTraceabilityNodeIdentity",
+                "id": "src/model.ts:16873:inventoryTraceabilityNodeIdentity",
                 "kind": "FunctionDeclaration",
-                "line": 387,
+                "line": 389,
                 "name": "inventoryTraceabilityNodeIdentity",
                 "reason": "resolved-call"
               }
@@ -24218,9 +24218,9 @@
           "column": 1,
           "file": "src/measurements.ts",
           "hasBody": true,
-          "id": "src/measurements.ts:10036:multiplyInventoryMeasurementsByWholeNumber",
+          "id": "src/measurements.ts:9857:multiplyInventoryMeasurementsByWholeNumber",
           "kind": "FunctionDeclaration",
-          "line": 274,
+          "line": 266,
           "name": "multiplyInventoryMeasurementsByWholeNumber"
         }
       ],
@@ -24231,9 +24231,9 @@
             "column": 1,
             "file": "src/measurements.ts",
             "hasBody": true,
-            "id": "src/measurements.ts:10036:multiplyInventoryMeasurementsByWholeNumber",
+            "id": "src/measurements.ts:9857:multiplyInventoryMeasurementsByWholeNumber",
             "kind": "FunctionDeclaration",
-            "line": 274,
+            "line": 266,
             "name": "multiplyInventoryMeasurementsByWholeNumber"
           },
           "witness": {
@@ -24281,9 +24281,9 @@
                 "column": 1,
                 "file": "src/measurements.ts",
                 "hasBody": true,
-                "id": "src/measurements.ts:10036:multiplyInventoryMeasurementsByWholeNumber",
+                "id": "src/measurements.ts:9857:multiplyInventoryMeasurementsByWholeNumber",
                 "kind": "FunctionDeclaration",
-                "line": 274,
+                "line": 266,
                 "name": "multiplyInventoryMeasurementsByWholeNumber",
                 "reason": "resolved-call"
               }
@@ -24433,9 +24433,9 @@
                 "column": 1,
                 "file": "src/measurements.ts",
                 "hasBody": true,
-                "id": "src/measurements.ts:10036:multiplyInventoryMeasurementsByWholeNumber",
+                "id": "src/measurements.ts:9857:multiplyInventoryMeasurementsByWholeNumber",
                 "kind": "FunctionDeclaration",
-                "line": 274,
+                "line": 266,
                 "name": "multiplyInventoryMeasurementsByWholeNumber",
                 "reason": "resolved-call"
               },
@@ -24613,9 +24613,9 @@
           "column": 1,
           "file": "src/measurements.ts",
           "hasBody": true,
-          "id": "src/measurements.ts:8135:nonNegativeInventoryMeasurements",
+          "id": "src/measurements.ts:7956:nonNegativeInventoryMeasurements",
           "kind": "FunctionDeclaration",
-          "line": 225,
+          "line": 217,
           "name": "nonNegativeInventoryMeasurements"
         }
       ],
@@ -24626,9 +24626,9 @@
             "column": 1,
             "file": "src/measurements.ts",
             "hasBody": true,
-            "id": "src/measurements.ts:8135:nonNegativeInventoryMeasurements",
+            "id": "src/measurements.ts:7956:nonNegativeInventoryMeasurements",
             "kind": "FunctionDeclaration",
-            "line": 225,
+            "line": 217,
             "name": "nonNegativeInventoryMeasurements"
           },
           "witness": {
@@ -24676,9 +24676,9 @@
                 "column": 1,
                 "file": "src/measurements.ts",
                 "hasBody": true,
-                "id": "src/measurements.ts:8135:nonNegativeInventoryMeasurements",
+                "id": "src/measurements.ts:7956:nonNegativeInventoryMeasurements",
                 "kind": "FunctionDeclaration",
-                "line": 225,
+                "line": 217,
                 "name": "nonNegativeInventoryMeasurements",
                 "reason": "resolved-call"
               }
@@ -25079,9 +25079,9 @@
           "column": 1,
           "file": "src/model.ts",
           "hasBody": true,
-          "id": "src/model.ts:9819:normalizeInventoryStockPositionKey",
+          "id": "src/model.ts:12405:normalizeInventoryStockPositionKey",
           "kind": "FunctionDeclaration",
-          "line": 221,
+          "line": 267,
           "name": "normalizeInventoryStockPositionKey"
         }
       ],
@@ -25092,54 +25092,54 @@
             "column": 1,
             "file": "src/model.ts",
             "hasBody": true,
-            "id": "src/model.ts:9819:normalizeInventoryStockPositionKey",
+            "id": "src/model.ts:12405:normalizeInventoryStockPositionKey",
             "kind": "FunctionDeclaration",
-            "line": 221,
+            "line": 267,
             "name": "normalizeInventoryStockPositionKey"
           },
           "witness": {
             "chain": [
               {
                 "column": 1,
-                "file": "test/document-storage-boundaries.test.ts",
+                "file": "test/reservation-closure-shortage.test.ts",
                 "hasBody": true,
-                "id": "test-root:test/document-storage-boundaries.test.ts",
+                "id": "test-root:test/reservation-closure-shortage.test.ts",
                 "kind": "TestRoot",
                 "line": 1,
-                "name": "test/document-storage-boundaries.test.ts"
+                "name": "test/reservation-closure-shortage.test.ts"
               },
               {
-                "column": 101,
-                "file": "test/document-storage-boundaries.test.ts",
+                "column": 81,
+                "file": "test/reservation-closure-shortage.test.ts",
                 "hasBody": true,
-                "id": "test/document-storage-boundaries.test.ts:8420:<anonymous@139>",
+                "id": "test/reservation-closure-shortage.test.ts:35745:<anonymous@631>",
                 "kind": "ArrowFunction",
-                "line": 139,
-                "name": "<anonymous@139>",
+                "line": 631,
+                "name": "<anonymous@631>",
                 "reason": "external-callback-dispatch"
               },
               {
                 "column": 1,
-                "file": "src/model.ts",
+                "file": "src/commands.ts",
                 "hasBody": true,
-                "id": "src/model.ts:15046:inventoryStockPositionIdentity",
+                "id": "src/commands.ts:30132:createInventoryTransferEvent",
                 "kind": "FunctionDeclaration",
-                "line": 361,
-                "name": "inventoryStockPositionIdentity",
+                "line": 668,
+                "name": "createInventoryTransferEvent",
                 "reason": "resolved-call"
               },
               {
                 "column": 1,
                 "file": "src/model.ts",
                 "hasBody": true,
-                "id": "src/model.ts:9819:normalizeInventoryStockPositionKey",
+                "id": "src/model.ts:12405:normalizeInventoryStockPositionKey",
                 "kind": "FunctionDeclaration",
-                "line": 221,
+                "line": 267,
                 "name": "normalizeInventoryStockPositionKey",
                 "reason": "resolved-call"
               }
             ],
-            "test": "test/document-storage-boundaries.test.ts"
+            "test": "test/reservation-closure-shortage.test.ts"
           }
         }
       ]
@@ -25617,9 +25617,9 @@
           "column": 1,
           "file": "src/measurements.ts",
           "hasBody": true,
-          "id": "src/measurements.ts:7514:positiveInventoryMeasurements",
+          "id": "src/measurements.ts:7335:positiveInventoryMeasurements",
           "kind": "FunctionDeclaration",
-          "line": 208,
+          "line": 200,
           "name": "positiveInventoryMeasurements"
         }
       ],
@@ -25630,9 +25630,9 @@
             "column": 1,
             "file": "src/measurements.ts",
             "hasBody": true,
-            "id": "src/measurements.ts:7514:positiveInventoryMeasurements",
+            "id": "src/measurements.ts:7335:positiveInventoryMeasurements",
             "kind": "FunctionDeclaration",
-            "line": 208,
+            "line": 200,
             "name": "positiveInventoryMeasurements"
           },
           "witness": {
@@ -25670,9 +25670,9 @@
                 "column": 1,
                 "file": "src/measurements.ts",
                 "hasBody": true,
-                "id": "src/measurements.ts:7514:positiveInventoryMeasurements",
+                "id": "src/measurements.ts:7335:positiveInventoryMeasurements",
                 "kind": "FunctionDeclaration",
-                "line": 208,
+                "line": 200,
                 "name": "positiveInventoryMeasurements",
                 "reason": "resolved-call"
               }
@@ -26025,9 +26025,9 @@
                 "column": 1,
                 "file": "src/measurements.ts",
                 "hasBody": true,
-                "id": "src/measurements.ts:10888:assertWholeMeasurementMultiple",
+                "id": "src/measurements.ts:10709:assertWholeMeasurementMultiple",
                 "kind": "FunctionDeclaration",
-                "line": 296,
+                "line": 288,
                 "name": "assertWholeMeasurementMultiple",
                 "reason": "resolved-call"
               },
@@ -26641,9 +26641,9 @@
           "column": 1,
           "file": "src/quantity.ts",
           "hasBody": true,
-          "id": "src/quantity.ts:13961:safeNumber",
+          "id": "src/quantity.ts:14031:safeNumber",
           "kind": "FunctionDeclaration",
-          "line": 367,
+          "line": 368,
           "name": "safeNumber"
         }
       ],
@@ -26654,9 +26654,9 @@
             "column": 1,
             "file": "src/quantity.ts",
             "hasBody": true,
-            "id": "src/quantity.ts:13961:safeNumber",
+            "id": "src/quantity.ts:14031:safeNumber",
             "kind": "FunctionDeclaration",
-            "line": 367,
+            "line": 368,
             "name": "safeNumber"
           },
           "witness": {
@@ -26694,9 +26694,9 @@
                 "column": 1,
                 "file": "src/quantity.ts",
                 "hasBody": true,
-                "id": "src/quantity.ts:13961:safeNumber",
+                "id": "src/quantity.ts:14031:safeNumber",
                 "kind": "FunctionDeclaration",
-                "line": 367,
+                "line": 368,
                 "name": "safeNumber",
                 "reason": "resolved-call"
               }
@@ -29217,9 +29217,9 @@
           "column": 1,
           "file": "src/measurements.ts",
           "hasBody": true,
-          "id": "src/measurements.ts:13719:assertInventoryMeasurementsFollowPrimarySign",
+          "id": "src/measurements.ts:13540:assertInventoryMeasurementsFollowPrimarySign",
           "kind": "FunctionDeclaration",
-          "line": 373,
+          "line": 365,
           "name": "assertInventoryMeasurementsFollowPrimarySign"
         }
       ],
@@ -29230,9 +29230,9 @@
             "column": 1,
             "file": "src/measurements.ts",
             "hasBody": true,
-            "id": "src/measurements.ts:13719:assertInventoryMeasurementsFollowPrimarySign",
+            "id": "src/measurements.ts:13540:assertInventoryMeasurementsFollowPrimarySign",
             "kind": "FunctionDeclaration",
-            "line": 373,
+            "line": 365,
             "name": "assertInventoryMeasurementsFollowPrimarySign"
           },
           "witness": {
@@ -29280,9 +29280,9 @@
                 "column": 1,
                 "file": "src/measurements.ts",
                 "hasBody": true,
-                "id": "src/measurements.ts:13719:assertInventoryMeasurementsFollowPrimarySign",
+                "id": "src/measurements.ts:13540:assertInventoryMeasurementsFollowPrimarySign",
                 "kind": "FunctionDeclaration",
-                "line": 373,
+                "line": 365,
                 "name": "assertInventoryMeasurementsFollowPrimarySign",
                 "reason": "resolved-call"
               }
@@ -29531,9 +29531,9 @@
           "column": 1,
           "file": "src/measurements.ts",
           "hasBody": true,
-          "id": "src/measurements.ts:10888:assertWholeMeasurementMultiple",
+          "id": "src/measurements.ts:10709:assertWholeMeasurementMultiple",
           "kind": "FunctionDeclaration",
-          "line": 296,
+          "line": 288,
           "name": "assertWholeMeasurementMultiple"
         }
       ],
@@ -29544,9 +29544,9 @@
             "column": 1,
             "file": "src/measurements.ts",
             "hasBody": true,
-            "id": "src/measurements.ts:10888:assertWholeMeasurementMultiple",
+            "id": "src/measurements.ts:10709:assertWholeMeasurementMultiple",
             "kind": "FunctionDeclaration",
-            "line": 296,
+            "line": 288,
             "name": "assertWholeMeasurementMultiple"
           },
           "witness": {
@@ -29594,9 +29594,9 @@
                 "column": 1,
                 "file": "src/measurements.ts",
                 "hasBody": true,
-                "id": "src/measurements.ts:10888:assertWholeMeasurementMultiple",
+                "id": "src/measurements.ts:10709:assertWholeMeasurementMultiple",
                 "kind": "FunctionDeclaration",
-                "line": 296,
+                "line": 288,
                 "name": "assertWholeMeasurementMultiple",
                 "reason": "resolved-call"
               }
@@ -33233,9 +33233,9 @@
           "column": 1,
           "file": "src/measurements.ts",
           "hasBody": true,
-          "id": "src/measurements.ts:14441:inventoryMeasurementsCoverRequired",
+          "id": "src/measurements.ts:14262:inventoryMeasurementsCoverRequired",
           "kind": "FunctionDeclaration",
-          "line": 390,
+          "line": 382,
           "name": "inventoryMeasurementsCoverRequired"
         }
       ],
@@ -33246,9 +33246,9 @@
             "column": 1,
             "file": "src/measurements.ts",
             "hasBody": true,
-            "id": "src/measurements.ts:14441:inventoryMeasurementsCoverRequired",
+            "id": "src/measurements.ts:14262:inventoryMeasurementsCoverRequired",
             "kind": "FunctionDeclaration",
-            "line": 390,
+            "line": 382,
             "name": "inventoryMeasurementsCoverRequired"
           },
           "witness": {
@@ -33316,9 +33316,9 @@
                 "column": 1,
                 "file": "src/measurements.ts",
                 "hasBody": true,
-                "id": "src/measurements.ts:14441:inventoryMeasurementsCoverRequired",
+                "id": "src/measurements.ts:14262:inventoryMeasurementsCoverRequired",
                 "kind": "FunctionDeclaration",
-                "line": 390,
+                "line": 382,
                 "name": "inventoryMeasurementsCoverRequired",
                 "reason": "resolved-call"
               }
@@ -33334,9 +33334,9 @@
           "column": 1,
           "file": "src/measurements.ts",
           "hasBody": true,
-          "id": "src/measurements.ts:9176:inventoryMeasurementsEqual",
+          "id": "src/measurements.ts:8997:inventoryMeasurementsEqual",
           "kind": "FunctionDeclaration",
-          "line": 256,
+          "line": 248,
           "name": "inventoryMeasurementsEqual"
         }
       ],
@@ -33347,9 +33347,9 @@
             "column": 1,
             "file": "src/measurements.ts",
             "hasBody": true,
-            "id": "src/measurements.ts:9176:inventoryMeasurementsEqual",
+            "id": "src/measurements.ts:8997:inventoryMeasurementsEqual",
             "kind": "FunctionDeclaration",
-            "line": 256,
+            "line": 248,
             "name": "inventoryMeasurementsEqual"
           },
           "witness": {
@@ -33397,9 +33397,9 @@
                 "column": 1,
                 "file": "src/measurements.ts",
                 "hasBody": true,
-                "id": "src/measurements.ts:9176:inventoryMeasurementsEqual",
+                "id": "src/measurements.ts:8997:inventoryMeasurementsEqual",
                 "kind": "FunctionDeclaration",
-                "line": 256,
+                "line": 248,
                 "name": "inventoryMeasurementsEqual",
                 "reason": "resolved-call"
               }
@@ -33415,9 +33415,9 @@
           "column": 1,
           "file": "src/measurements.ts",
           "hasBody": true,
-          "id": "src/measurements.ts:12397:inventoryMeasurementsFingerprint",
+          "id": "src/measurements.ts:12218:inventoryMeasurementsFingerprint",
           "kind": "FunctionDeclaration",
-          "line": 332,
+          "line": 324,
           "name": "inventoryMeasurementsFingerprint"
         }
       ],
@@ -33428,9 +33428,9 @@
             "column": 1,
             "file": "src/measurements.ts",
             "hasBody": true,
-            "id": "src/measurements.ts:12397:inventoryMeasurementsFingerprint",
+            "id": "src/measurements.ts:12218:inventoryMeasurementsFingerprint",
             "kind": "FunctionDeclaration",
-            "line": 332,
+            "line": 324,
             "name": "inventoryMeasurementsFingerprint"
           },
           "witness": {
@@ -33478,9 +33478,9 @@
                 "column": 1,
                 "file": "src/measurements.ts",
                 "hasBody": true,
-                "id": "src/measurements.ts:12397:inventoryMeasurementsFingerprint",
+                "id": "src/measurements.ts:12218:inventoryMeasurementsFingerprint",
                 "kind": "FunctionDeclaration",
-                "line": 332,
+                "line": 324,
                 "name": "inventoryMeasurementsFingerprint",
                 "reason": "resolved-call"
               }
@@ -34267,9 +34267,9 @@
           "column": 1,
           "file": "src/measurements.ts",
           "hasBody": true,
-          "id": "src/measurements.ts:10036:multiplyInventoryMeasurementsByWholeNumber",
+          "id": "src/measurements.ts:9857:multiplyInventoryMeasurementsByWholeNumber",
           "kind": "FunctionDeclaration",
-          "line": 274,
+          "line": 266,
           "name": "multiplyInventoryMeasurementsByWholeNumber"
         }
       ],
@@ -34280,9 +34280,9 @@
             "column": 1,
             "file": "src/measurements.ts",
             "hasBody": true,
-            "id": "src/measurements.ts:10036:multiplyInventoryMeasurementsByWholeNumber",
+            "id": "src/measurements.ts:9857:multiplyInventoryMeasurementsByWholeNumber",
             "kind": "FunctionDeclaration",
-            "line": 274,
+            "line": 266,
             "name": "multiplyInventoryMeasurementsByWholeNumber"
           },
           "witness": {
@@ -34330,9 +34330,9 @@
                 "column": 1,
                 "file": "src/measurements.ts",
                 "hasBody": true,
-                "id": "src/measurements.ts:10036:multiplyInventoryMeasurementsByWholeNumber",
+                "id": "src/measurements.ts:9857:multiplyInventoryMeasurementsByWholeNumber",
                 "kind": "FunctionDeclaration",
-                "line": 274,
+                "line": 266,
                 "name": "multiplyInventoryMeasurementsByWholeNumber",
                 "reason": "resolved-call"
               }
@@ -34482,9 +34482,9 @@
                 "column": 1,
                 "file": "src/measurements.ts",
                 "hasBody": true,
-                "id": "src/measurements.ts:10036:multiplyInventoryMeasurementsByWholeNumber",
+                "id": "src/measurements.ts:9857:multiplyInventoryMeasurementsByWholeNumber",
                 "kind": "FunctionDeclaration",
-                "line": 274,
+                "line": 266,
                 "name": "multiplyInventoryMeasurementsByWholeNumber",
                 "reason": "resolved-call"
               },
@@ -34662,9 +34662,9 @@
           "column": 1,
           "file": "src/measurements.ts",
           "hasBody": true,
-          "id": "src/measurements.ts:8135:nonNegativeInventoryMeasurements",
+          "id": "src/measurements.ts:7956:nonNegativeInventoryMeasurements",
           "kind": "FunctionDeclaration",
-          "line": 225,
+          "line": 217,
           "name": "nonNegativeInventoryMeasurements"
         }
       ],
@@ -34675,9 +34675,9 @@
             "column": 1,
             "file": "src/measurements.ts",
             "hasBody": true,
-            "id": "src/measurements.ts:8135:nonNegativeInventoryMeasurements",
+            "id": "src/measurements.ts:7956:nonNegativeInventoryMeasurements",
             "kind": "FunctionDeclaration",
-            "line": 225,
+            "line": 217,
             "name": "nonNegativeInventoryMeasurements"
           },
           "witness": {
@@ -34725,9 +34725,9 @@
                 "column": 1,
                 "file": "src/measurements.ts",
                 "hasBody": true,
-                "id": "src/measurements.ts:8135:nonNegativeInventoryMeasurements",
+                "id": "src/measurements.ts:7956:nonNegativeInventoryMeasurements",
                 "kind": "FunctionDeclaration",
-                "line": 225,
+                "line": 217,
                 "name": "nonNegativeInventoryMeasurements",
                 "reason": "resolved-call"
               }
@@ -35149,9 +35149,9 @@
           "column": 1,
           "file": "src/measurements.ts",
           "hasBody": true,
-          "id": "src/measurements.ts:7514:positiveInventoryMeasurements",
+          "id": "src/measurements.ts:7335:positiveInventoryMeasurements",
           "kind": "FunctionDeclaration",
-          "line": 208,
+          "line": 200,
           "name": "positiveInventoryMeasurements"
         }
       ],
@@ -35162,9 +35162,9 @@
             "column": 1,
             "file": "src/measurements.ts",
             "hasBody": true,
-            "id": "src/measurements.ts:7514:positiveInventoryMeasurements",
+            "id": "src/measurements.ts:7335:positiveInventoryMeasurements",
             "kind": "FunctionDeclaration",
-            "line": 208,
+            "line": 200,
             "name": "positiveInventoryMeasurements"
           },
           "witness": {
@@ -35202,9 +35202,9 @@
                 "column": 1,
                 "file": "src/measurements.ts",
                 "hasBody": true,
-                "id": "src/measurements.ts:7514:positiveInventoryMeasurements",
+                "id": "src/measurements.ts:7335:positiveInventoryMeasurements",
                 "kind": "FunctionDeclaration",
-                "line": 208,
+                "line": 200,
                 "name": "positiveInventoryMeasurements",
                 "reason": "resolved-call"
               }
@@ -35608,9 +35608,9 @@
                 "column": 1,
                 "file": "src/measurements.ts",
                 "hasBody": true,
-                "id": "src/measurements.ts:10888:assertWholeMeasurementMultiple",
+                "id": "src/measurements.ts:10709:assertWholeMeasurementMultiple",
                 "kind": "FunctionDeclaration",
-                "line": 296,
+                "line": 288,
                 "name": "assertWholeMeasurementMultiple",
                 "reason": "resolved-call"
               },
@@ -36153,9 +36153,9 @@
           "column": 1,
           "file": "src/quantity.ts",
           "hasBody": true,
-          "id": "src/quantity.ts:13961:safeNumber",
+          "id": "src/quantity.ts:14031:safeNumber",
           "kind": "FunctionDeclaration",
-          "line": 367,
+          "line": 368,
           "name": "safeNumber"
         }
       ],
@@ -36166,9 +36166,9 @@
             "column": 1,
             "file": "src/quantity.ts",
             "hasBody": true,
-            "id": "src/quantity.ts:13961:safeNumber",
+            "id": "src/quantity.ts:14031:safeNumber",
             "kind": "FunctionDeclaration",
-            "line": 367,
+            "line": 368,
             "name": "safeNumber"
           },
           "witness": {
@@ -36206,9 +36206,9 @@
                 "column": 1,
                 "file": "src/quantity.ts",
                 "hasBody": true,
-                "id": "src/quantity.ts:13961:safeNumber",
+                "id": "src/quantity.ts:14031:safeNumber",
                 "kind": "FunctionDeclaration",
-                "line": 367,
+                "line": 368,
                 "name": "safeNumber",
                 "reason": "resolved-call"
               }
@@ -39906,9 +39906,9 @@
                 "column": 1,
                 "file": "src/historical-balance.ts",
                 "hasBody": true,
-                "id": "src/historical-balance.ts:3490:replayInventoryHistoricalBalances",
+                "id": "src/historical-balance.ts:3618:replayInventoryHistoricalBalances",
                 "kind": "FunctionDeclaration",
-                "line": 78,
+                "line": 82,
                 "name": "replayInventoryHistoricalBalances",
                 "reason": "resolved-call"
               },
@@ -39916,9 +39916,9 @@
                 "column": 1,
                 "file": "src/historical-balance.ts",
                 "hasBody": true,
-                "id": "src/historical-balance.ts:13876:readPositionEntries",
+                "id": "src/historical-balance.ts:14004:readPositionEntries",
                 "kind": "FunctionDeclaration",
-                "line": 269,
+                "line": 273,
                 "name": "readPositionEntries",
                 "reason": "resolved-call"
               },
@@ -41222,9 +41222,9 @@
                 "column": 1,
                 "file": "src/historical-balance.ts",
                 "hasBody": true,
-                "id": "src/historical-balance.ts:3490:replayInventoryHistoricalBalances",
+                "id": "src/historical-balance.ts:3618:replayInventoryHistoricalBalances",
                 "kind": "FunctionDeclaration",
-                "line": 78,
+                "line": 82,
                 "name": "replayInventoryHistoricalBalances",
                 "reason": "resolved-call"
               },
@@ -57428,5 +57428,5 @@
     }
   },
   "schemaVersion": 1,
-  "surfaceSha256": "de3a398dda1b9088033b18bbb7628b4b2f6134423639517373abfe9fb761cafd"
+  "surfaceSha256": "57edf578feb6d2eec1cdfff9d873d02121c55170a885f8da2959e2396711f864"
 }
