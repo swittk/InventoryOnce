@@ -4,31 +4,31 @@ This file is generated from the exact TypeScript surface plus the checked API, f
 
 Use the repository `.nvmrc` when one exists; otherwise run the assurance command with a Node version permitted by `package.json#engines`. Edit only checked source/manifests, run `pnpm assurance:generate` when generated evidence must change, then run `pnpm assurance --write-report`.
 
-Surface SHA-256: `607c4356fcf5717ef2db9d5c290bb19ae17b2cca7e44540ef5e5986a8cf398e4`
+Surface SHA-256: `8c611e210339c1c4a7c9f11500436088fefc842b94756a391ff252026d124c90`
 
 ## Mechanically covered surface
 
-- Grouped façade/read methods: 150
+- Grouped façade/read methods: 153
 - Authority-port methods: 14
 - Durable-storage-port methods: 19
-- Public exported class methods: 137
+- Public exported class methods: 139
 - Root callable exports: 114
 - Storage callable exports: 77
 - Migration callable exports: 15
-- Kernel callable exports: 223
-- Reachable public data types: 599
-- Classified public fields: 3363
-- Input-reachable fields: 2680
-- Output-reachable fields: 1384
-- Callback-argument-reachable fields: 540
-- Callback-result-reachable fields: 495
+- Kernel callable exports: 225
+- Reachable public data types: 604
+- Classified public fields: 3383
+- Input-reachable fields: 2692
+- Output-reachable fields: 1393
+- Callback-argument-reachable fields: 541
+- Callback-result-reachable fields: 496
 - Callable-field overload signatures: 25
-- Optional fields: 1286
+- Optional fields: 1294
 - Explicit undefined-union fields: 16
 - Explicit nullable fields: 9
-- Public call/construct overload signatures: 749
-- Directly executed public APIs: 372
-- Public APIs exercised through tested internal call chains: 373
+- Public call/construct overload signatures: 756
+- Directly executed public APIs: 373
+- Public APIs exercised through tested internal call chains: 379
 - Explicit-gap public APIs: 4
 - Unreferenced public APIs: 0
 - Explicit recursive type edges: 6
@@ -52,7 +52,7 @@ Any added/removed method, callable export, class method, type field, field type,
 | correction | 4 | CorrectionHistory, InventoryOperation, PublishedHeadCAS | covered | GAP-COUNT-CORRECTION-HISTORY-REPLAY |
 | count | 12 | PhysicalCount, InventoryOperation, PublishedHeadCAS, ResourceDimensions | covered | GAP-COUNT-CORRECTION-HISTORY-REPLAY |
 | dimension-reclassification | 31 | ResourceDimensions, ReclassificationConservation, InventoryOperation, PlacementGraph | covered | — |
-| durable-protocol | 129 | InventoryOperation, PublishedHeadCAS, RepairLiveness, DurableTransferRefinement, SnapshotSupersededWorkflow | covered | GAP-DB-IMPLEMENTATION-UNBOUNDED, GAP-PRODUCTION-STORAGE-SCALE-GC, GAP-HASH-COLLISION-ASSUMPTION |
+| durable-protocol | 131 | InventoryOperation, PublishedHeadCAS, RepairLiveness, DurableTransferRefinement, SnapshotSupersededWorkflow | covered | GAP-DB-IMPLEMENTATION-UNBOUNDED, GAP-PRODUCTION-STORAGE-SCALE-GC, GAP-HASH-COLLISION-ASSUMPTION |
 | external-plugin-boundary | 4 | CatalogPublication | explicit-gap | GAP-EXTERNAL-MIGRATION-CALLBACKS, GAP-LEGACY-SOURCE-INTERPRETATION |
 | facade-construction | 2 | InventoryOperation | covered | GAP-EXTERNAL-CLOCK, GAP-DB-IMPLEMENTATION-UNBOUNDED |
 | fungibility-movement | 3 | FungibilityPool, ReservationScope, ReservationSafety, UseByReservation, InventoryOperation, PublishedHeadCAS | covered | GAP-FUNGIBILITY-EXACT-SEARCH-BOUND |
@@ -68,8 +68,8 @@ Any added/removed method, callable export, class method, type field, field type,
 | placement-candidates | 1 | CatalogPublication, PublishedHeadCAS, ResourceDimensions, PlacementGraph, UseByReservation, ReservationScope, CollectionView, FungibilityPool, CorrectionHistory | covered | — |
 | placement-command | 22 | PlacementGraph, ResourceDimensions, UseByReservation, CorrectionHistory, InventoryOperation | covered | — |
 | pure-exact-value | 92 | DualMeasure, PackagingIdentity | covered | — |
-| read-current | 53 | CatalogPublication, PublishedHeadCAS, ResourceDimensions, PlacementGraph, UseByReservation, ReservationScope, CollectionView, FungibilityPool, CorrectionHistory | covered | — |
-| read-history | 23 | HistoricalRepair, CorrectionHistory, PublishedHeadCAS | covered | — |
+| read-current | 56 | CatalogPublication, PublishedHeadCAS, ResourceDimensions, PlacementGraph, UseByReservation, ReservationScope, CollectionView, FungibilityPool, CorrectionHistory | covered | — |
+| read-history | 25 | HistoricalRepair, CorrectionHistory, PublishedHeadCAS | covered | — |
 | read-snapshot | 27 | PublishedHeadCAS, PlacementGraph | covered | GAP-DB-IMPLEMENTATION-UNBOUNDED |
 | reservation | 21 | ReservationSafety, ReservationScope, UseByReservation, InventoryOperation | covered | — |
 | revision-transition | 5 | RevisionTransition, CatalogPublication, InventoryOperation, PublishedHeadCAS, ReservationScope | covered | — |
@@ -89,9 +89,9 @@ Any added/removed method, callable export, class method, type field, field type,
 
 | Classification | Fields |
 |---|---:|
-| abstract-semantic | 1712 |
+| abstract-semantic | 1729 |
 | application decoration | 14 |
-| identity/retry-semantic | 994 |
+| identity/retry-semantic | 997 |
 | observational/audit-only | 626 |
 | unsupported/unmodelled | 17 |
 
