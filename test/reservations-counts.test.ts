@@ -1432,7 +1432,6 @@ describe("snapshot, observation, and movement-safe count reconciliation", () => 
     }
   );
 
-
   it.each([false, true])("retains lot metadata ownership through replacement and restoration (canonical=%s)", async (canonical) => {
     const backing = createInMemoryInventoryDurableStorage();
     const inventory = createTestInventory(canonical ? canonicalForwardingStorage(backing) : backing);
@@ -1471,7 +1470,6 @@ describe("snapshot, observation, and movement-safe count reconciliation", () => 
       rootEventId: original.event.eventId, definition: { expiresAtEpochMs: time3 },
     });
   });
-
 
   it.each([false, true].flatMap((canonical) => ["omitted", "replaced", "unchanged"].map((mode) => ({ canonical, mode }))))(
     "preserves the retained placement metadata owner during count replay (canonical=$canonical, mode=$mode)",
@@ -2737,7 +2735,7 @@ describe("snapshot, observation, and movement-safe count reconciliation", () => 
     ).toEqual([]);
   });
 
-  it("resumes the native lifecycle after failure between start and observation", async () => {
+  it("repairs one absolute count after staging and before publication", async () => {
     // One-shot flag controlling the simulated crash before the first observation write.
     let shouldFailObservation = true;
     const storage = createInMemoryInventoryDurableStorage({
@@ -2745,8 +2743,8 @@ describe("snapshot, observation, and movement-safe count reconciliation", () => 
       failpoint: ({ stage, timing, operationId }) => {
         if (
           shouldFailObservation &&
-          operationId === "absolute-resume:observe" &&
-          stage === InventoryStorageWriteStage.Begin &&
+          operationId === "absolute-resume" &&
+          stage === InventoryStorageWriteStage.PublishWorld &&
           timing === "before"
         ) {
           shouldFailObservation = false;
@@ -2780,20 +2778,12 @@ describe("snapshot, observation, and movement-safe count reconciliation", () => 
     await expect(inventory.counts.replaceAbsolute(command)).rejects.toThrow(
       "simulated observation-stage crash"
     );
-    expect((await inventory.read.count(command.countId))?.status).toBe(
-      InventoryCountStatus.Started
-    );
-    await inventory.stock.issue({
-      operationId: "absolute-resume-remove-current-row",
-      occurredAtEpochMs: time2,
-      from: loosePosition("store"),
-      amount: stockAmount("5", "piece"),
-    });
-
+    expect(await inventory.read.count(command.countId)).toBeUndefined();
+    expect((await inventory.read.positions(command.selector))[0]?.measurements.primary.quantity.amountMinor).toBe(5);
     const resumed = await inventory.counts.replaceAbsolute(command);
     const replayed = await inventory.counts.replaceAbsolute(command);
     expect(resumed.count.status).toBe(InventoryCountStatus.Completed);
-    expect(resumed.replayed).toBe(false);
+    expect(resumed.replayed).toBe(true);
     expect(replayed.replayed).toBe(true);
     expect(
       (

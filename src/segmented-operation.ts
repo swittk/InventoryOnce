@@ -3,7 +3,7 @@ import type { InventoryTransfer } from "./transfers.js";
 import type { InventoryCatalogDelta } from "./keyed-catalog-contract.js";
 import type { InventoryScopedTransformationRelationDelta } from "./scoped-transformation-admission.js";
 import type { InventoryCatalogSnapshot } from "./catalog.js";
-import type { InventoryCommittedEvent, InventoryEventDraft } from "./events.js";
+import type { InventoryCommittedEvent } from "./events.js";
 import type { InventoryCountBookDelta, InventoryReservationBookDelta } from "./integrity.js";
 import type { InventoryDeficitPolicy, InventoryProjectedLotDefinition } from "./projection.js";
 import type { InventoryOperationReceipt } from "./storage.js";
@@ -40,6 +40,4 @@ export interface InventorySegmentedOperationPlan {
   readonly event?: InventoryCommittedEvent;
   /** Frozen result published with the indexed facts and optional event. */
   readonly receipt: InventoryOperationReceipt;
-  /** Start-stage discrepancy evidence available to the adapter's costing owner. */
-  readonly preflightEvent?: InventoryEventDraft;
 }

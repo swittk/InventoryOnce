@@ -7,3 +7,6 @@ node_modules/
 # Exact-run executable evidence includes its producing Git HEAD and cannot
 # truthfully be committed under that same HEAD. Regenerate with pnpm conformance:full.
 formal/implementation-conformance/EXECUTABLE_ASSURANCE_REPORT.json
+
+# Local working notes
+/AGENT_DIARY.md

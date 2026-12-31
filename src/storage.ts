@@ -1324,10 +1324,6 @@ export class InMemoryInventoryDurableStorage
         /** Optional committed event follows baseRecordSequence by one. */
         event,
       }),
-      ...(input.preflightEvent === undefined ? {} : {
-        /** Preserve the accepted count preflight used to validate repair. */
-        preflightEvent: input.preflightEvent,
-      }),
       ...(embodiment === undefined ? {} : {
         /** Keep derived embodied placement changes with their stock event. */
         embodiment,

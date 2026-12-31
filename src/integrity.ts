@@ -948,6 +948,15 @@ function assertAllowedCountTransition(
   next: InventoryCount,
   operation: InventoryCountOperation
 ): void {
+  if (operation.kind === InventoryCountOperationKind.Absolute) {
+    if (base !== undefined || next.status !== InventoryCountStatus.Completed ||
+        next.operationId !== operation.operationId || next.absolutePosition === undefined ||
+        next.observedThroughRecordSequence !== next.snapshotRecordSequence ||
+        next.observedAtEpochMs !== next.startedAtEpochMs || next.statusAtEpochMs !== next.startedAtEpochMs) {
+      throw new Error("An absolute count must add one completed bucket at one observation cut.");
+    }
+    return;
+  }
   if (
     operation.kind !== InventoryCountOperationKind.Complete &&
     next.reconciliationEventId !== undefined
@@ -1034,7 +1043,6 @@ function sameCountStartFacts(
       left.snapshotRecordSequence,
       left.actorId ?? null,
       left.sourceReference ?? null,
-      left.preparedDiscrepancyFingerprint ?? null,
     ],
     [
       right.countId,
@@ -1046,7 +1054,6 @@ function sameCountStartFacts(
       right.snapshotRecordSequence,
       right.actorId ?? null,
       right.sourceReference ?? null,
-      right.preparedDiscrepancyFingerprint ?? null,
     ]
   );
 }

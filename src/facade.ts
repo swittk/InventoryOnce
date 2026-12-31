@@ -93,16 +93,20 @@ import {
   type CommitInventoryOperationResult,
   InventoryReservationProtection,
   commitInventoryOperation,
+  replayInventoryOperation,
   resumeInventoryDurableOperation,
   type InventoryClock,
 } from "./coordinator.js";
 import {
   abandonInventoryCount,
   completeInventoryCount,
+  recordInventoryCountCompletion,
+  normalizeCountObservations,
   planInventoryCountReconciliation,
   observeInventoryCount,
   startInventoryCount,
   type AbandonInventoryCountInput,
+  InventoryCountStatus,
   type InventoryCount,
   type InventoryCountObservationLine,
 } from "./counts.js";
@@ -368,7 +372,6 @@ import {
   inventoryStorageSupportsEventQuery,
   inventoryStorageSupportsSegmentedPlacement,
   inventoryStorageSupportsSegmentedStockPlanning,
-  InventoryDurableOperationState,
   type InventorySegmentedDirectContents,
   type InventorySegmentedStockPlanningCapability,
   type InventoryDurableStorage,
@@ -411,11 +414,6 @@ const systemInventoryClock: InventoryClock = {
   /** Return canonical current UTC time. */
   nowEpochMs: (): number => Date.now(),
 };
-/** Reserved count metadata retaining one complete absolute-count intent. */
-const inventoryAbsoluteCountMetadataKey = "inventoryOnceAbsoluteCount";
-/** Version of the reserved absolute-count replay-evidence payload. */
-const inventoryAbsoluteCountMetadataVersion = 5;
-
 /** Private runtime configuration retained for one InventoryOnce façade. */
 interface InventoryOnceInternals {
   /** Complete configured catalogue for explicit canonical operations and genesis. */
@@ -1392,7 +1390,7 @@ export interface InventoryOnceConsumeAllocatedReservationInput
 /**
  * Inputs for one complete movement-safe absolute count of one exact physical bucket.
  * A transfer-bound bucket may be observed unchanged; a nonzero discrepancy is rejected
- * before the count start publishes because only the transfer lifecycle can change its stock.
+ * before the count publishes because only the transfer lifecycle can change its stock.
  */
 export interface InventoryOnceReplaceAbsoluteCountInput {
   /** Stable identity of the retained physical-count row. */
@@ -1923,7 +1921,7 @@ export interface InventoryOnceReservationsApi {
 /** Movement-safe physical-count command surface. */
 export interface InventoryOnceCountsApi {
   /**
-   * Replace one exact bucket through the normal movement-safe count lifecycle.
+   * Replace one exact bucket and publish its completed count and optional adjustment together.
    * Transfer-bound positions reject nonzero discrepancies; matching observations remain valid.
    */
   replaceAbsolute(
@@ -2398,12 +2396,8 @@ async function commitInventorySegmentedHistoricalEventIfEligible(
   const retained = await internals.storage.readOperation(operationId);
   if (retained !== undefined) {
     if (retained.intentFingerprint !== intentFingerprint) throw new Error("Inventory operationId was retried with changed intent.");
-    const completed = retained.state === InventoryDurableOperationState.Completed;
-    const receipt = completed ? retained.receipt : await resumeInventoryDurableOperation(internals.storage, operationId);
-    const operation = completed ? retained : await internals.storage.readOperation(operationId);
-    return createInventoryOnceEventResult({
-      receipt, ...(operation?.event === undefined ? {} : { event: operation.event }), replayed: true,
-    });
+    const { receipt, event } = await replayInventoryOperation(internals.storage, retained);
+    return createInventoryOnceEventResult({ receipt, ...(event === undefined ? {} : { event }), replayed: true });
   }
   if (
     internals.deficitPolicy !== InventoryDeficitPolicy.Reject ||
@@ -2782,9 +2776,7 @@ async function commitInventoryIndexedCompositionOpen(
     }
     if (operation === undefined) return undefined;
     if (operation.intentFingerprint !== intentFingerprint) throw new Error("Inventory operationId was retried with changed intent.");
-    const receipt = await resumeInventoryDurableOperation(storage, input.operationId);
-    const completed = await storage.readOperation(input.operationId);
-    const event = completed?.event ?? operation.event;
+    const { receipt, event } = await replayInventoryOperation(storage, operation);
     return createInventoryOnceEventResult({ receipt, ...(event === undefined ? {} : { event }), replayed: true });
   };
   for (let attempt = 0; attempt < 8; attempt += 1) {
@@ -4461,10 +4453,8 @@ async function commitInventoryScopedMovement({
     if (existing === undefined) return undefined;
     if (existing.intentFingerprint !== intentFingerprint) throw new Error("Inventory operationId was retried with changed intent.");
     assertRetainedIntent?.(existing);
-    const alreadyCompleted = existing.state === InventoryDurableOperationState.Completed;
-    const receipt = alreadyCompleted ? existing.receipt : await resumeInventoryDurableOperation(storage, operationId);
-    const completed = alreadyCompleted ? existing : await storage.readOperation(operationId);
-    return completed?.event === undefined ? null : { receipt, event: completed.event, replayed: true };
+    const { receipt, event } = await replayInventoryOperation(storage, existing);
+    return event === undefined ? null : { receipt, event, replayed: true };
   };
   const planningStorage = inventoryStorageSupportsSegmentedStockPlanning(storage) ? storage : undefined;
   if (inventoryStorageSupportsSegmentedStockEventCommit(storage) && inventoryStorageSupportsKeyedCatalog(storage) &&
@@ -8381,9 +8371,8 @@ async function commitInventoryPlacementTopologyChange(
       const retained = await storage.readOperation(input.operationId);
       if (retained === undefined) return undefined;
       if (retained.intentFingerprint !== intentFingerprint) throw new Error("Inventory operationId was retried with changed intent.");
-      const receipt = await resumeInventoryDurableOperation(storage, input.operationId);
-      const completed = await storage.readOperation(input.operationId);
-      return createInventoryOnceEventResult({ receipt, ...(completed?.event === undefined ? {} : { event: completed.event }), replayed: true });
+      const { receipt, event } = await replayInventoryOperation(storage, retained);
+      return createInventoryOnceEventResult({ receipt, ...(event === undefined ? {} : { event }), replayed: true });
     };
     let attempt = 0;
     for (; attempt < 8; attempt += 1) {
@@ -10404,16 +10393,12 @@ class InventoryOnceCountsImplementation implements InventoryOnceCountsApi {
     this.owner = owner;
   }
 
-  /** Replace one exact bucket by resuming the existing start/observe/reconcile lifecycle. */
+  /** Publish the exact observation and optional adjustment under one retry identity. */
   async replaceAbsolute(
     input: InventoryOnceReplaceAbsoluteCountInput
   ): Promise<InventoryOnceCountResult> {
     const internals = requireInventoryOnceInternals(this.owner);
-    if (input.metadata?.[inventoryAbsoluteCountMetadataKey] !== undefined) {
-      throw new Error(
-        `Inventory metadata key '${inventoryAbsoluteCountMetadataKey}' is reserved for absolute-count replay evidence.`
-      );
-    }
+    if (!input.operationId.trim()) throw new Error("Absolute count operationId must not be empty.");
     const requestedSelector = normalizeInventoryStockSelector(input.selector);
     const fallbackPosition =
       input.positionWhenEmpty === undefined
@@ -10424,50 +10409,13 @@ class InventoryOnceCountsImplementation implements InventoryOnceCountsApi {
       requestedSelector,
       fallbackPosition
     );
-    const started = await commitAbsoluteCountStart({
+    return commitAbsoluteCount({
       internals,
       input,
       requestedSelector,
       ...(fallbackPosition === undefined ? {} : { fallbackPosition }),
       intentFingerprint,
     });
-    const observedPosition = readAbsoluteCountPosition(
-      started.count,
-      intentFingerprint
-    );
-    const observeOperationId = absoluteCountLifecycleOperationId(
-      input.operationId,
-      "observe"
-    );
-    const reconcileOperationId = absoluteCountLifecycleOperationId(
-      input.operationId,
-      "reconcile"
-    );
-    const observed = await this.observe({
-      operationId: observeOperationId,
-      countId: input.countId,
-      observedAtEpochMs: input.occurredAtEpochMs,
-      observations:
-        input.observedMeasurements === undefined
-          ? []
-          : [
-              {
-                position: observedPosition,
-                measurements: input.observedMeasurements,
-              },
-            ],
-    });
-    const reconciled = await this.reconcile({
-      operationId: reconcileOperationId,
-      countId: input.countId,
-      completedAtEpochMs: input.occurredAtEpochMs,
-      ...(input.actorId === undefined ? {} : { actorId: input.actorId }),
-      ...(input.reason === undefined ? {} : { reason: input.reason }),
-    });
-    return {
-      ...reconciled,
-      replayed: started.replayed && observed.replayed && reconciled.replayed,
-    };
   }
 
   /** Open one count snapshot at the current durable event sequence. */
@@ -10624,11 +10572,6 @@ class InventoryOnceCountsImplementation implements InventoryOnceCountsApi {
           ...(input.actorId === undefined ? {} : { actorId: input.actorId }),
           ...(input.reason === undefined ? {} : { reason: input.reason }),
         });
-        /** Only kernel-owned count state binds prepared metadata to its original discrepancy. */
-        const preparedFingerprint = count.preparedDiscrepancyFingerprint;
-        if (preparedFingerprint !== undefined && preparedFingerprint !== absoluteCountDiscrepancyFingerprint(plan.event)) {
-          throw new Error(`Inventory count '${count.countId}' discrepancy changed after start metadata was prepared.`);
-        }
         const completed = completeInventoryCount({
           book,
           operationId: input.operationId,
@@ -10688,8 +10631,8 @@ class InventoryOnceCountsImplementation implements InventoryOnceCountsApi {
   }
 }
 
-/** Inputs for atomically freezing one exact bucket into the count-start stage. */
-interface CommitAbsoluteCountStartInput {
+/** Inputs for a single exact-bucket publication. */
+interface CommitAbsoluteCountInput {
   /** Private façade dependencies used by the normal lifecycle planners. */
   readonly internals: InventoryOnceInternals;
   /** Complete public one-call command. */
@@ -10702,31 +10645,26 @@ interface CommitAbsoluteCountStartInput {
   readonly intentFingerprint: string;
 }
 
-/** Freeze exact selection and preflight later stages; a retained start keeps its original preparation. */
-async function commitAbsoluteCountStart({
+/** Plan the observation, price and reconciliation against one captured revision. */
+async function commitAbsoluteCount({
   internals,
   input,
   requestedSelector,
   fallbackPosition,
   intentFingerprint,
-}: CommitAbsoluteCountStartInput): Promise<InventoryOnceCountResult> {
-  const startOperationId = input.operationId;
-  const result = await runInventoryCountOperation({
+}: CommitAbsoluteCountInput): Promise<InventoryOnceCountResult> {
+  return runInventoryCountOperation({
     ...(internals.configuredCatalog === undefined ? {} : { catalog: internals.configuredCatalog }),
     storage: internals.storage,
     catalogKeys: [...inventoryCatalogKeysForSelector(requestedSelector),
       ...(input.itemRevisionId === undefined ? [] : [{ kind: InventoryCatalogRecordKind.ItemRevision, id: input.itemRevisionId }]),
       ...inventoryCatalogKeysForStockLines(fallbackPosition === undefined ? [] : [{ position: fallbackPosition, itemRevisionId: fallbackPosition.itemRevisionId }])],
     countId: input.countId,
-    operationId: startOperationId,
-    intentFingerprint: inventoryIntentFingerprint([
-      "absolute-count-start-v2",
-      input.countId,
-      intentFingerprint,
-    ]),
+    operationId: input.operationId,
+    intentFingerprint,
     clock: internals.clock,
     deficitPolicy: internals.deficitPolicy,
-    /** Resolve the exact bucket against the same world revision the count start publishes from. */
+    /** Resolve the exact bucket against the same revision used to publish the adjustment. */
     plan: async ({ catalog, catalogForPositions, reconciliationEvidence, book, recordSequence, placementAncestry, positions, prepareStartMetadata, recordedAtEpochMs }) => {
       assertInventoryLifecycleTimeWasRecorded(
         input.occurredAtEpochMs,
@@ -10776,149 +10714,55 @@ async function commitAbsoluteCountStart({
         item,
         observedPosition
       );
-      /** Kernel-owned replay evidence shared by ordinary and metadata-derived absolute starts. */
-      const absoluteEvidence = {
-        /** Current absolute-count position and intent encoding. */
-        version: inventoryAbsoluteCountMetadataVersion,
-        /** Complete caller intent, independent of adapter-derived metadata. */
-        intentFingerprint,
-        /** Exact bucket retained before any observation or reconciliation retry. */
-        position: absoluteCountPositionMetadataValue(observedPosition),
-      };
-      const metadata: InventoryMetadata = {
-        ...(input.metadata ?? {}),
-        [inventoryAbsoluteCountMetadataKey]: absoluteEvidence,
-      };
-      const startInput = {
-        catalog,
-        projection: { lastRecordSequence: recordSequence },
-        book,
+      if (inventorySparseRecordValue(book.counts, input.countId) !== undefined) {
+        throw new Error(`Inventory count '${input.countId}' already exists.`);
+      }
+      // Use the same observation rules as a staff count. No intermediate row or operation is stored.
+      const snapshot: InventoryCount = {
         countId: input.countId,
-        operationId: startOperationId,
+        operationId: input.operationId,
         itemRevisionId: item.revisionId,
         selector: exactSelector,
-        /** Preserve exact physical scope independently of application metadata and durable receipt retention. */
         absolutePosition: observedPosition,
         startedAtEpochMs: input.occurredAtEpochMs,
+        snapshotRecordSequence: recordSequence,
+        status: InventoryCountStatus.Started,
+        observations: [],
         ...(input.actorId === undefined ? {} : { actorId: input.actorId }),
-        ...(input.sourceReference === undefined
-          ? {}
-          : { sourceReference: input.sourceReference }),
-        metadata,
+        ...(input.sourceReference === undefined ? {} : { sourceReference: input.sourceReference }),
+        ...(input.metadata === undefined ? {} : { metadata: input.metadata }),
       };
-      let started = startInventoryCount(startInput);
-      const observeOperationId = absoluteCountLifecycleOperationId(
-        input.operationId,
-        "observe"
-      );
-      const observed = observeInventoryCount({
-        catalog,
-        projection: { lastRecordSequence: recordSequence },
-        book: started.book,
-        operationId: observeOperationId,
-        countId: input.countId,
+      const observed: InventoryCount = {
+        ...snapshot,
+        status: InventoryCountStatus.Observed,
         observedAtEpochMs: input.occurredAtEpochMs,
-        observations:
-          input.observedMeasurements === undefined
-            ? []
-            : [
-                {
-                  position: observedPosition,
-                  measurements: input.observedMeasurements,
-                },
-              ],
-      });
-      const reconcileOperationId = absoluteCountLifecycleOperationId(
-        input.operationId,
-        "reconcile"
-      );
-      const reconciliation = planInventoryCountReconciliation({
-        ...await reconciliationEvidence(observed.count),
+        observedThroughRecordSequence: recordSequence,
+        observations: normalizeCountObservations(catalog, snapshot, input.observedMeasurements === undefined
+          ? [] : [{ position: observedPosition, measurements: input.observedMeasurements }]),
+      };
+      const { event } = planInventoryCountReconciliation({
+        ...await reconciliationEvidence(observed),
         deficitPolicy: internals.deficitPolicy,
-        book: observed.book,
-        operationId: reconcileOperationId,
+        // The planner needs only this observation. Keep the caller's real book for the final delta.
+        book: { counts: { [input.countId]: observed }, operations: book.operations },
+        operationId: input.operationId,
         countId: input.countId,
         completedAtEpochMs: input.occurredAtEpochMs,
         ...(input.actorId === undefined ? {} : { actorId: input.actorId }),
         ...(input.reason === undefined ? {} : { reason: input.reason }),
       });
-      completeInventoryCount({
-        book: observed.book,
-        operationId: reconcileOperationId,
+      const pricing = await prepareStartMetadata(snapshot, event);
+      const countResult = recordInventoryCountCompletion({
+        book,
+        operationId: input.operationId,
         countId: input.countId,
-        intentFingerprint: reconciliation.intentFingerprint,
+        intentFingerprint,
         completedAtEpochMs: input.occurredAtEpochMs,
-        ...(reconciliation.event === undefined
-          ? {}
-          : { reconciliationEventId: reconciliation.event.eventId }),
-      });
-      /** A peer may retain this eventless start after replay lookup; its preparation must not run again. */
-      const derivedMetadata = started.replayed
-        ? undefined : await prepareStartMetadata(started.count, reconciliation.event);
-      if (derivedMetadata !== undefined) {
-        // Retain the derived metadata and its discrepancy together; retries never reprice this start.
-        started = startInventoryCount({
-          ...startInput,
-          /** Freeze event presence and exact signed effects outside application metadata. */
-          preparedDiscrepancyFingerprint: absoluteCountDiscrepancyFingerprint(reconciliation.event),
-          /** Preserve application facts and the absolute command's original replay evidence. */
-          metadata: {
-            ...metadata,
-            ...derivedMetadata,
-            [inventoryAbsoluteCountMetadataKey]: absoluteEvidence,
-          },
-        });
-      }
-      return {
-        countResult: started,
-        countId: input.countId,
-        ...(reconciliation.event === undefined ? {} : { preflightEvent: reconciliation.event }),
-      };
+        ...(event === undefined ? {} : { reconciliationEventId: event.eventId }),
+      }, pricing === undefined ? observed : { ...observed, metadata: { ...observed.metadata, ...pricing } });
+      return { countResult, countId: input.countId, ...(event === undefined ? {} : { event }) };
     },
   });
-  return result;
-}
-
-/** Bind derived metadata to discrepancy presence and exact signed effects, excluding lifecycle metadata. */
-function absoluteCountDiscrepancyFingerprint(event: InventoryEventDraft | undefined): string {
-  return inventoryIntentFingerprint([
-    "absolute-count-prepared-discrepancy",
-    event === undefined ? null : event.stockEffects.map(
-      /** The count planner already emits normalized effects in exact position order. */
-      (effect) => [
-        effect.itemRevisionId,
-        inventoryStockPositionIdentity(effect.position),
-        [
-          absoluteCountMeasurementValue(effect.measurementsDelta.primary),
-          effect.measurementsDelta.independent.map(absoluteCountMeasurementValue),
-        ],
-      ]
-    ),
-  ]);
-}
-
-/** Compare a computed discrepancy by exact signed value without changing authored command identity. */
-function absoluteCountMeasurementValue(measurement: InventoryMeasurementVector["primary"]): readonly [string, number, number, string] {
-  /** Arithmetic may retain redundant trailing digits after cancelling historical movements. */
-  let amountMinor = measurement.quantity.amountMinor;
-  /** Reduce only redundant decimal places; every significant digit, sign and unit remain intact. */
-  let decimals = measurement.quantity.decimals;
-  while (decimals > 0 && amountMinor % 10 === 0) {
-    amountMinor /= 10;
-    decimals -= 1;
-  }
-  return [measurement.axisId, amountMinor, decimals, measurement.quantity.unit];
-}
-
-/** One stable lifecycle operation identity derived from an absolute-count command. */
-function absoluteCountLifecycleOperationId(
-  operationId: string,
-  stage: "start" | "observe" | "reconcile"
-): string {
-  if (operationId.trim().length === 0) {
-    throw new Error("Absolute count operationId must not be empty.");
-  }
-  return `${operationId}:${stage}`;
 }
 
 /** Return the only current non-zero bucket in a count scope, or fail if it is ambiguous. */
@@ -11027,254 +10871,14 @@ function exactOptionalIdentityConstraint(
       };
 }
 
-/** Encode one exact position as JSON-safe count metadata without losing empty-vs-omitted dimensions. */
-function absoluteCountPositionMetadataValue(
-  rawPosition: InventoryStockPositionKey
-): InventoryMetadataValue {
-  const position = normalizeInventoryStockPositionKey(rawPosition);
-  return [
-    position.itemId,
-    position.itemRevisionId,
-    position.placementNodeId ?? null,
-    position.whereaboutsId ?? null,
-    position.whereaboutsState ?? null,
-    position.lastPlacementNodeId ?? null,
-    position.detachedAtEpochMs ?? null,
-    position.missingAtEpochMs ?? null,
-    position.lotId ?? null,
-    position.serialId ?? null,
-    position.packagingRevisionId ?? null,
-    position.statusId ?? null,
-    position.ownerId ?? null,
-    position.custodianId ?? null,
-    position.dispositionAuthorityId ?? null,
-    position.qualifiedDimensions === undefined
-      ? null
-      : position.qualifiedDimensions.map(
-          /** Retain one exact configured dimension/value pair in canonical order. */
-          (dimension) => [dimension.dimensionId, dimension.valueId]
-        ),
-    position.transferId ?? null,
-  ];
-}
-
-/** Recover the exact bucket frozen into the durable absolute-count start metadata. */
-function readAbsoluteCountPosition(
-  count: InventoryCount,
-  expectedIntentFingerprint: string
-): InventoryStockPositionKey {
-  const evidence = requireAbsoluteCountMetadataRecord(
-    count.metadata?.[inventoryAbsoluteCountMetadataKey],
-    `Inventory count '${count.countId}' absolute-count evidence`
-  );
-  if (
-    evidence.version !== inventoryAbsoluteCountMetadataVersion ||
-    evidence.intentFingerprint !== expectedIntentFingerprint
-  ) {
-    throw new Error(
-      `Inventory count '${count.countId}' has changed absolute-count replay evidence.`
-    );
-  }
-  const encoded = evidence.position;
-  if (!isAbsoluteCountMetadataArray(encoded) || encoded.length !== 17) {
-    throw new Error(
-      `Inventory count '${count.countId}' has invalid absolute-count position evidence.`
-    );
-  }
-  const placementNodeId = readAbsoluteCountOptionalMetadataString(
-    encoded[2],
-    "placementNodeId"
-  );
-  const whereaboutsId = readAbsoluteCountOptionalMetadataString(
-    encoded[3],
-    "whereaboutsId"
-  );
-  const whereaboutsState = readAbsoluteCountOptionalWhereaboutsState(
-    encoded[4]
-  );
-  const lastPlacementNodeId = readAbsoluteCountOptionalMetadataString(
-    encoded[5],
-    "lastPlacementNodeId"
-  );
-  const detachedAtEpochMs = readAbsoluteCountOptionalMetadataEpoch(
-    encoded[6],
-    "detachedAtEpochMs"
-  );
-  const missingAtEpochMs = readAbsoluteCountOptionalMetadataEpoch(
-    encoded[7],
-    "missingAtEpochMs"
-  );
-  const lotId = readAbsoluteCountOptionalMetadataString(encoded[8], "lotId");
-  const serialId = readAbsoluteCountOptionalMetadataString(
-    encoded[9],
-    "serialId"
-  );
-  const packagingRevisionId = readAbsoluteCountOptionalMetadataString(
-    encoded[10],
-    "packagingRevisionId"
-  );
-  const statusId = readAbsoluteCountOptionalMetadataString(
-    encoded[11],
-    "statusId"
-  );
-  const ownerId = readAbsoluteCountOptionalMetadataString(
-    encoded[12],
-    "ownerId"
-  );
-  const custodianId = readAbsoluteCountOptionalMetadataString(
-    encoded[13],
-    "custodianId"
-  );
-  const dispositionAuthorityId = readAbsoluteCountOptionalMetadataString(
-    encoded[14],
-    "dispositionAuthorityId"
-  );
-  const qualifiedDimensions = readAbsoluteCountQualifiedDimensions(
-    encoded[15],
-    count.countId
-  );
-  const transferId = readAbsoluteCountOptionalMetadataString(encoded[16], "transferId");
-  const position = normalizeInventoryStockPositionKey({
-    itemId: requireAbsoluteCountMetadataString(encoded[0], "itemId"),
-    itemRevisionId: requireAbsoluteCountMetadataString(
-      encoded[1],
-      "itemRevisionId"
-    ),
-    ...(placementNodeId === undefined ? {} : { placementNodeId }),
-    ...(whereaboutsId === undefined ? {} : { whereaboutsId }),
-    ...(whereaboutsState === undefined ? {} : { whereaboutsState }),
-    ...(lastPlacementNodeId === undefined ? {} : { lastPlacementNodeId }),
-    ...(detachedAtEpochMs === undefined ? {} : { detachedAtEpochMs }),
-    ...(missingAtEpochMs === undefined ? {} : { missingAtEpochMs }),
-    ...(lotId === undefined ? {} : { lotId }),
-    ...(serialId === undefined ? {} : { serialId }),
-    ...(packagingRevisionId === undefined ? {} : { packagingRevisionId }),
-    ...(statusId === undefined ? {} : { statusId }),
-    ...(ownerId === undefined ? {} : { ownerId }),
-    ...(custodianId === undefined ? {} : { custodianId }),
-    ...(dispositionAuthorityId === undefined ? {} : { dispositionAuthorityId }),
-    ...(qualifiedDimensions === undefined ? {} : { qualifiedDimensions }),
-    ...(transferId === undefined ? {} : { transferId }),
-  });
-  assertPositionInsideSelector(position, count.selector);
-  if (position.itemRevisionId !== count.itemRevisionId) {
-    throw new Error(
-      `Inventory count '${count.countId}' position evidence differs from its frozen item revision.`
-    );
-  }
-  return position;
-}
-
-/** Narrow one recursive metadata value to its object-record form. */
-function requireAbsoluteCountMetadataRecord(
-  value: InventoryMetadataValue | undefined,
-  label: string
-): Readonly<Record<string, InventoryMetadataValue>> {
-  if (
-    value === undefined ||
-    value === null ||
-    typeof value !== "object" ||
-    isAbsoluteCountMetadataArray(value)
-  ) {
-    throw new Error(`${label} must be an object.`);
-  }
-  return value;
-}
-
-/** Narrow one recursive JSON-safe metadata value to its array form. */
-function isAbsoluteCountMetadataArray(
-  value: InventoryMetadataValue | undefined
-): value is readonly InventoryMetadataValue[] {
-  return Array.isArray(value);
-}
-
-/** Read one required non-empty string from absolute-count position evidence. */
-function requireAbsoluteCountMetadataString(
-  value: InventoryMetadataValue | undefined,
-  label: string
-): string {
-  if (typeof value !== "string" || value.trim().length === 0) {
-    throw new Error(`Absolute-count ${label} must be a non-empty string.`);
-  }
-  return value;
-}
-
-/** Read one optional non-empty string or explicit null from position evidence. */
-function readAbsoluteCountOptionalMetadataString(
-  value: InventoryMetadataValue | undefined,
-  label: string
-): string | undefined {
-  if (value === null) return undefined;
-  return requireAbsoluteCountMetadataString(value, label);
-}
-
-/** Read one optional detached/missing state or explicit null from position evidence. */
-function readAbsoluteCountOptionalWhereaboutsState(
-  value: InventoryMetadataValue | undefined
-): InventoryStockWhereaboutsState | undefined {
-  if (value === null) return undefined;
-  if (value === InventoryStockWhereaboutsState.Detached) {
-    return InventoryStockWhereaboutsState.Detached;
-  }
-  if (value === InventoryStockWhereaboutsState.Missing) {
-    return InventoryStockWhereaboutsState.Missing;
-  }
-  throw new Error("Absolute-count whereaboutsState must be detached, missing, or null.");
-}
-
-/** Read one optional safe-integer epoch millisecond or explicit null from position evidence. */
-function readAbsoluteCountOptionalMetadataEpoch(
-  value: InventoryMetadataValue | undefined,
-  label: string
-): number | undefined {
-  if (value === null) return undefined;
-  if (typeof value !== "number") {
-    throw new Error(`Absolute-count ${label} must be a number or null.`);
-  }
-  assertInventoryEpochMilliseconds(value, `absolute-count ${label}`);
-  return value;
-}
-
-/** Decode exact qualified dimensions while preserving omitted versus empty position shape. */
-function readAbsoluteCountQualifiedDimensions(
-  value: InventoryMetadataValue | undefined,
-  countId: string
-): InventoryQualifiedDimension[] | undefined {
-  if (value === null) return undefined;
-  if (!isAbsoluteCountMetadataArray(value)) {
-    throw new Error(
-      `Inventory count '${countId}' has invalid qualified-dimension evidence.`
-    );
-  }
-  const dimensions: InventoryQualifiedDimension[] = [];
-  for (const encoded of value) {
-    if (!isAbsoluteCountMetadataArray(encoded) || encoded.length !== 2) {
-      throw new Error(
-        `Inventory count '${countId}' has invalid qualified-dimension evidence.`
-      );
-    }
-    dimensions.push({
-      dimensionId: requireAbsoluteCountMetadataString(
-        encoded[0],
-        "qualified dimension id"
-      ),
-      valueId: requireAbsoluteCountMetadataString(
-        encoded[1],
-        "qualified dimension value"
-      ),
-    });
-  }
-  return dimensions;
-}
-
-/** Freeze every caller-visible absolute-count field into the durable start identity. */
+/** Freeze every caller-visible absolute-count field under the single durable operation. */
 function absoluteCountIntentFingerprint(
   input: InventoryOnceReplaceAbsoluteCountInput,
   requestedSelector: InventoryStockSelector,
   fallbackPosition: InventoryStockPositionKey | undefined
 ): string {
   return inventoryIntentFingerprint([
-    "absolute-count-replacement-v3",
+    "absolute-count-replacement",
     input.operationId,
     input.countId,
     input.itemRevisionId ?? null,

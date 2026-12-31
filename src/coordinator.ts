@@ -163,7 +163,8 @@ export async function commitInventoryOperation({
     if (existing === undefined) return undefined;
     assertSameIntent(existing, intentFingerprint);
     assertRetainedIntent?.(existing);
-    const receipt = await resumeInventoryDurableOperation(storage, operationId);
+    const receipt = existing.state === InventoryDurableOperationState.Completed
+      ? existing.receipt : await resumeInventoryDurableOperation(storage, operationId);
     const completedWorld = await storage.readWorld();
     const event = completedInventoryOperationEvent(receipt, completedWorld);
     return {
@@ -732,6 +733,16 @@ function reservationFeasibilityGroupsMatchAfterConsumption(
     survivorIndex += 1;
   }
   return survivorIndex === after.reservationIds.length;
+}
+
+/** Reuse the exact completed receipt and event. Only a pending plan needs repair and a fresh read. */
+export async function replayInventoryOperation(
+  storage: InventoryDurableStorage,
+  retained: InventoryDurableOperation
+): Promise<InventoryDurableOperation> {
+  if (retained.state === InventoryDurableOperationState.Completed) return retained;
+  await resumeInventoryDurableOperation(storage, retained.operationId);
+  return requireDurableOperation(storage, retained.operationId);
 }
 
 /**

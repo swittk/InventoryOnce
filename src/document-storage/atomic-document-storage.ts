@@ -365,6 +365,18 @@ function replayReservationDelta(
   return { reservations, operations };
 }
 
+/** Match the coordinator's stage order. Eventless plans already have both event flags. */
+const operationStages = [
+  ['eventWritten', InventoryStorageWriteStage.Event],
+  ['projectionWritten', InventoryStorageWriteStage.Projection],
+  ['reservationsWritten', InventoryStorageWriteStage.Reservations],
+  ['countsWritten', InventoryStorageWriteStage.Counts],
+  ['receiptWritten', InventoryStorageWriteStage.Receipt],
+] as const;
+
+/** Durable stage flags covered by an operation's claim. */
+type OperationFlag = typeof operationStages[number][0];
+
 /** Parsed singleton head state. */
 interface InventoryOnceHeadState {
   /** Stable clinic/tenant/inventory namespace owning this head. */
@@ -1159,9 +1171,8 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
           }
         : undefined;
     };
-    const existing = await this.readOperation(input.operationId);
+    const { head, operation: existing } = await this.readClaim(input.operationId);
     if (existing) return replayPlacement(existing);
-    const head = await this.readHead();
     if (head.fenceKind !== InventoryOnceFenceKind.None)
       assertHeadCanClaimOperation(head, head.revision);
     if (input.catalogRoot !== head.catalogRoot)
@@ -1214,7 +1225,7 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
       plan
     );
     if (created === undefined) return undefined;
-    const receipt = await resumeInventoryDurableOperation(this, input.operationId);
+    const receipt = await this.finishSegmentedOperation(input.operationId, created);
     const publishedEvent = created ? event : (await this.readOperation(input.operationId))?.event;
     if (!publishedEvent)
       throw new Error('InventoryOnce placement receipt references a missing event.');
@@ -1237,7 +1248,7 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
       return undefined;
     }
     if (!input.operationId.trim() || !input.intentFingerprint.trim()) return undefined;
-    const earlier = await this.readOperation(input.operationId);
+    const { head, operation: earlier } = await this.readClaim(input.operationId);
     if (earlier) {
       if (earlier.intentFingerprint !== input.intentFingerprint)
         throw new Error('InventoryOnce stock operationId has a different retained intent.');
@@ -1254,7 +1265,6 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
           }
         : undefined;
     }
-    const head = await this.readHead();
     // Keep peer repair on the indexed route instead of declining an unchanged publication head.
     if (head.fenceKind !== InventoryOnceFenceKind.None)
       assertHeadCanClaimOperation(head, head.revision);
@@ -1347,7 +1357,7 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
       plan
     );
     if (created === undefined) return undefined;
-    const receipt = await resumeInventoryDurableOperation(this, input.operationId);
+    const receipt = await this.finishSegmentedOperation(input.operationId, created);
     // A peer may have frozen this same request first; return its exact event bytes.
     const publishedEvent = created ? event : (await this.readOperation(input.operationId))?.event;
     if (!publishedEvent) throw new Error('InventoryOnce stock receipt references a missing event.');
@@ -1368,7 +1378,7 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
   async commitSegmentedCatalogOperation(
     input: CommitInventorySegmentedCatalogOperationInput
   ): Promise<InventoryCatalogPublicationResult | InventoryCatalogWorldPublication | undefined> {
-    const earlier = await this.readOperation(input.operationId);
+    const { head, operation: earlier } = await this.readClaim(input.operationId);
     if (earlier) {
       if (earlier.intentFingerprint !== input.intentFingerprint)
         throw new Error('InventoryOnce catalogue operationId has a different retained intent.');
@@ -1381,7 +1391,6 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
         replayed: true,
       };
     }
-    const head = await this.readHead();
     if (head.fenceKind !== InventoryOnceFenceKind.None)
       assertHeadCanClaimOperation(head, head.revision);
     if (
@@ -1438,7 +1447,7 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
       plan
     );
     if (created === undefined) return undefined;
-    const receipt = await resumeInventoryDurableOperation(this, input.operationId);
+    const receipt = await this.finishSegmentedOperation(input.operationId, created);
     const publishedEvent = created ? event : (await this.readOperation(input.operationId))?.event;
     return {
       receipt,
@@ -1663,7 +1672,7 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
       await this.ready;
       return undefined;
     }
-    const earlier = await this.readOperation(input.operationId);
+    const { head, operation: earlier } = await this.readClaim(input.operationId);
     if (earlier) {
       if (earlier.intentFingerprint !== input.intentFingerprint)
         throw new Error('InventoryOnce reservation operationId has a different retained intent.');
@@ -1680,7 +1689,6 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
         replayed: true,
       };
     }
-    const head = await this.readHead();
     if (head.fenceKind !== InventoryOnceFenceKind.None)
       assertHeadCanClaimOperation(head, head.revision);
     if (
@@ -1785,7 +1793,7 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
       plan
     );
     if (created === undefined) return undefined;
-    const receipt = await resumeInventoryDurableOperation(this, input.operationId);
+    const receipt = await this.finishSegmentedOperation(input.operationId, created);
     const state = await this.readSegmentedReservationState({
       reservationId: delta.reservation.reservationId,
     });
@@ -1810,14 +1818,12 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
   ): Promise<InventorySegmentedCountState> {
     for (let attempt = 0; attempt < 8; attempt++) {
       const head = await this.readHead();
-      const count = await this.state.value<InventoryCount>(StateKind.Count, input.countId);
-      const operation =
-        input.operationId === undefined
-          ? undefined
-          : await this.state.value<InventoryCountBookDelta['operation']>(
-              StateKind.CountOperation,
-              input.operationId
-            );
+      const [row, retry] = input.operationId === undefined
+        ? [await this.state.fact(StateKind.Count, input.countId), undefined]
+        : await this.state.countPair(input.countId, input.operationId);
+      // Exact kind and key checks precede decoding both core-owned payloads.
+      const count = row && JSON.parse(row.payloadJson) as InventoryCount;
+      const operation = retry && JSON.parse(retry.payloadJson) as InventoryCountBookDelta['operation'];
       if ((await this.readHead()).revision !== head.revision) continue;
       return {
         ...(count === undefined ? {} : { count }),
@@ -1835,7 +1841,7 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
       await this.ready;
       return undefined;
     }
-    const earlier = await this.readOperation(input.operationId);
+    const { head, operation: earlier } = await this.readClaim(input.operationId);
     if (earlier) {
       if (earlier.intentFingerprint !== input.intentFingerprint)
         throw new Error('InventoryOnce count operationId has a different retained intent.');
@@ -1852,7 +1858,6 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
         replayed: true,
       };
     }
-    const head = await this.readHead();
     // Core resumes an Applying operation before retrying this captured revision.
     if (head.fenceKind !== InventoryOnceFenceKind.None)
       assertHeadCanClaimOperation(head, head.revision);
@@ -1885,10 +1890,9 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
         ? { rows: [], roots: JSON.parse(head.stateRootsJson) as InventoryOnceStateRoots }
         : await this.stockEventStatePlan(head, event, input.deficitPolicy);
     if (physical === undefined) return undefined;
-    const [previousCount, previousOperation] = await Promise.all([
-      this.state.fact(StateKind.Count, input.countDelta.count.countId),
-      this.state.fact(StateKind.CountOperation, input.countDelta.operation.operationId),
-    ]);
+    const [previousCount, previousOperation] = await this.state.countPair(
+      input.countDelta.count.countId, input.operationId
+    );
     // Decode only the touched current row so its old revision membership closes with the new count.
     const before = [
       ...(previousCount === undefined
@@ -1927,7 +1931,6 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
       countDelta: input.countDelta,
       statePlan,
       ...(event === undefined ? {} : { event }),
-      ...(input.preflightEvent === undefined ? {} : { preflightEvent: input.preflightEvent }),
       receipt: {
         operationId: input.operationId,
         recordedAtEpochMs: input.recordedAtEpochMs,
@@ -1943,7 +1946,7 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
       plan
     );
     if (created === undefined) return undefined;
-    const receipt = await resumeInventoryDurableOperation(this, input.operationId);
+    const receipt = await this.finishSegmentedOperation(input.operationId, created);
     /** Reuse this call's count only while its completed revision is still the current published head. */
     let count: InventoryCount | undefined;
     if (created) {
@@ -1971,6 +1974,39 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
     };
   }
 
+  /** Check the exact retry identity under the same head used for admission and claim. */
+  private async readClaim(operationId: string) {
+    let head = await this.readHead();
+    if (head.fenceKind !== InventoryOnceFenceKind.None) {
+      // This can finish a published peer's repair or find an applying owner.
+      const operation = await this.readOperation(operationId);
+      if (operation) return { head, operation };
+      head = await this.readHead();
+      if (head.fenceKind !== InventoryOnceFenceKind.None)
+        assertHeadCanClaimOperation(head, head.revision);
+    }
+    const history = await this.readOperationHistory(operationId);
+    return { head, operation: history && operationFromHistory(history) };
+  }
+
+  /** The fresh writer can stage from one verified plan. Any competing writer returns us to repair. */
+  private async finishSegmentedOperation(operationId: string, created: boolean): Promise<InventoryOperationReceipt> {
+    if (!created) return resumeInventoryDurableOperation(this, operationId);
+    const head = await this.readHead();
+    if (head.fenceKind !== InventoryOnceFenceKind.Operation || head.fenceId !== operationId ||
+        head.abortClaimed || head.worldPublished) return resumeInventoryDurableOperation(this, operationId);
+    await this.requireOperationPlan(head);
+    // Every CAS still checks the exact operation, immutable plan, abort flag and pending stage.
+    // No intermediate flag result escapes this call. complete reopens the head before publication.
+    for (const [field, stage] of operationStages) {
+      if (head[field]) continue;
+      await this.fire(stage, 'before', operationId);
+      if (!(await this.markOperationFlag(head, field))) return resumeInventoryDurableOperation(this, operationId);
+      await this.fire(stage, 'after', operationId);
+    }
+    return this.complete(operationId);
+  }
+
   /** Retain one native plan behind the same Applying fence used by generic repair. */
   private async beginSegmentedOperation(
     head: InventoryOnceHeadState,
@@ -1978,15 +2014,8 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
     intentFingerprint: string,
     plan: InventoryOnceSegmentedOperationPlan
   ): Promise<boolean | undefined> {
-    /** A retained operation owns replay; an eventful journal-only retry needs core to bind its receipt. */
-    const existingOperation = await this.readOperation(operationId);
-    if (existingOperation) {
-      if (existingOperation.intentFingerprint !== intentFingerprint)
-        throw new Error('InventoryOnce operationId has a different retained intent.');
-      if (existingOperation.state === InventoryDurableOperationState.Aborted)
-        throw new Error('Aborted inventory operation identity cannot be reused.');
-      return false;
-    }
+    // readClaim checked the receipt after capturing this fence epoch. Any intervening
+    // claim, even an abort without a revision change, invalidates the CAS below.
     if (
       (await this.journal.findEventByOperationId(operationId, head.recordSequence)) !== undefined
     ) {
@@ -2349,9 +2378,8 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
     const { head, event, statePlan, intentFingerprint, recordedAtEpochMs } = input;
     let previous: InventoryOnceHeadState | undefined;
     for (let observed = head; ; previous = observed, observed = await this.readHead()) {
-      // The head capture must precede the terminal receipt lookup. A same-world
-      // abort before the capture is visible here; a later fence epoch defeats CAS.
-      const retained = await this.readOperationHistory(event.operationId);
+      // readClaim checked the first epoch. A lost CAS requires a new lookup even at the same revision.
+      const retained = previous && await this.readOperationHistory(event.operationId);
       if (retained) {
         assertOperationHistoryIntent(retained, intentFingerprint);
         if (retained.event)
@@ -3453,12 +3481,7 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
   /** Write one operation staged flag monotonically. */
   private async writeOperationFlag(
     operationId: string,
-    field:
-      | 'eventWritten'
-      | 'projectionWritten'
-      | 'reservationsWritten'
-      | 'countsWritten'
-      | 'receiptWritten',
+    field: OperationFlag,
     stage: InventoryStorageWriteStage
   ): Promise<InventoryDurableOperation> {
     await this.ready;
@@ -3480,12 +3503,7 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
       throw new Error('Published inventory operation cannot stage another component.');
     }
     await this.fire(stage, 'before', operationId);
-    const changed = await this.documents.compareAndSet(
-      INVENTORY_ONCE_HEAD_CLASS,
-      this.headObjectId,
-      operationFenceExpectation(head, { [field]: false }),
-      { [field]: true }
-    );
+    const changed = await this.markOperationFlag(head, field);
     const current = await this.readOperation(operationId);
     if (current?.state === InventoryDurableOperationState.Aborted) {
       throw new Error('Aborted inventory operation cannot be written.');
@@ -3501,6 +3519,16 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
     }
     await this.fire(stage, 'after', operationId);
     return current;
+  }
+
+  /** Advance only the nominated pending flag on this exact, non-aborted claim. */
+  private markOperationFlag(head: InventoryOnceHeadState, field: OperationFlag) {
+    return this.documents.compareAndSet(
+      INVENTORY_ONCE_HEAD_CLASS,
+      this.headObjectId,
+      operationFenceExpectation(head, { [field]: false }),
+      { [field]: true }
+    );
   }
 
   /** Materialize one applying public operation from the head and immutable plan. */

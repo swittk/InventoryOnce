@@ -1,7 +1,7 @@
 import { InventoryAmountKind } from "./amounts.js";
 import type { InventoryCatalog } from "./catalog.js";
 import type { InventoryCatalogLookup } from "./catalog-lookup.js";
-import { resumeInventoryDurableOperation, type InventoryClock } from "./coordinator.js";
+import { replayInventoryOperation, resumeInventoryDurableOperation, type InventoryClock } from "./coordinator.js";
 import { inventoryEventIdForOperation } from "./commands.js";
 import {
   assertInventoryEpochMilliseconds, commitInventoryEvent, InventoryTransferLifecycleAction,
@@ -167,9 +167,7 @@ export async function commitInventoryScopedTransferOperation(
     if (retained.intentFingerprint !== intentFingerprint) throw new Error("Inventory operationId was retried with changed intent.");
     if (command.action === InventoryTransferLifecycleAction.Prepare) assertInventoryTransferPrepareRetainedIntent(
       command.input, retained.event ?? retained.plan?.event ?? retained.segmentedPlan?.event);
-    const receipt = await resumeInventoryDurableOperation(storage, operationId);
-    const completed = await storage.readOperation(operationId);
-    const event = completed?.event ?? retained.event;
+    const { receipt, event } = await replayInventoryOperation(storage, retained);
     if (event === undefined) throw new Error("Inventory transfer operation completed without an event.");
     return { receipt, event, transfer: await currentTransfer(), replayed: true };
   };

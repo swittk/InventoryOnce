@@ -230,7 +230,6 @@ it('keeps actual operation receipts apart across independent colon-containing id
   expect(await right.readTerminalReceipt(kind, 'y')).toEqual({ revision: 2 });
 });
 
-
 it('recovers a staged retry after a speculative append loses CAS and rejects duplicate event IDs', async () => {
   const { port, fail } = shortPagePort();
   const catalog = defineInventoryCatalog({
@@ -1135,20 +1134,22 @@ it('does not reacquire a staged count after seeing its retained abort', async ()
       if (stage === InventoryStorageWriteStage.Begin && timing === 'after') throw new Error('stop after claim');
     },
   });
-  let reads = 0;
-  class Waiter extends AtomicDocumentInventoryOnceDurableStorage {
-    /** Let the peer claim and abort during the caller’s second operation lookup. */
-    override async readOperation(id: string): ReturnType<typeof storage.readOperation> {
-      if (id === operationId && ++reads === 2) {
+  let raced = false;
+  const waiter = createAtomicDocumentInventoryOnceDurableStorage({ namespaceId, documents: {
+    ...port,
+    /** A peer's abort advances the fence epoch between our absent receipt and claim. */
+    async read(family, id) {
+      const row = await port.read(family, id);
+      if (!raced && family === INVENTORY_ONCE_HISTORY_CLASS && !row) {
+        raced = true;
         await expect(peer.commitSegmentedCountOperation(input)).rejects.toThrow('stop after claim');
         expect(await storage.abort(operationId)).toMatchObject({ state: 'aborted' });
       }
-      return super.readOperation(id);
-    }
-  }
-  const waiter = new Waiter({ namespaceId, documents: port });
+      return row;
+    },
+  } });
   await expect(waiter.commitSegmentedCountOperation(input)).rejects.toThrow('Aborted inventory operation identity cannot be reused');
-  expect(reads).toBe(2);
+  expect(raced).toBe(true);
   expect(await storage.listApplyingOperations({ limit: 1 })).toEqual([]);
   expect((await storage.readWorld()).counts.counts).toEqual({});
 });
@@ -1540,15 +1541,16 @@ it.each([
     ...(check === 'expect-parent' ? { expectedParent: 'old' } : {}) };
   const peerInput = { ...authored, ...(race === 'different-operation' ? { operationId: 'peer-move' } : {}),
     ...(race === 'different-intent' || race === 'different-intent-after-move' ? { reason: 'peer intent' } : {}) };
-  const commit = active.commitSegmentedPlacementChange.bind(active), read = active.readOperation.bind(active);
+  const commit = active.commitSegmentedPlacementChange.bind(active), read = port.read.bind(port);
   let entered = false, published: Awaited<ReturnType<typeof peer.placement.move>> | undefined;
   vi.spyOn(active, 'commitSegmentedPlacementChange').mockImplementation(async input => {
     entered = true;
     return commit(input);
   });
-  vi.spyOn(active, 'readOperation').mockImplementation(async id => {
-    const observed = await read(id);
-    if (entered && !published && !observed && id === authored.operationId) {
+  vi.spyOn(port, 'read').mockImplementation(async (family, id) => {
+    const observed = await read(family, id);
+    if (entered && !published && !observed && family === INVENTORY_ONCE_HISTORY_CLASS) {
+      entered = false;
       published = await peer.placement.move(peerInput);
       if (race === 'matching-after-move' || race === 'different-intent-after-move')
         await peer.placement.move({ operationId: 'later-move', occurredAtEpochMs: 4, nodeId: 'parcel', into: 'later' });
@@ -2411,6 +2413,8 @@ it.each(['with an event projector', 'with only a world projector'])(
       } };
       /** The same eventless commands, run first to publish and then to replay. */
       const commands = (client: typeof inventory) => [
+        () => client.counts.replaceAbsolute({ operationId: 'immediate', countId: 'immediate', occurredAtEpochMs: 3,
+          selector: { itemId: 'supply', placementNodeIds: ['store'] }, observedMeasurements: position.measurements }),
         () => client.counts.start(count),
         () => client.counts.observe({ operationId: 'count-observe', countId: 'count', observedAtEpochMs: 4,
           observations: [{ position: position.key, measurements: position.measurements }] }),
@@ -2450,11 +2454,15 @@ it.each(['with an event projector', 'with only a world projector'])(
       expect(world.reservations.reservations.hold).toMatchObject({ status: InventoryReservationStatus.Released });
       // Replay retains each lifecycle operation beside the row it changed.
       expect(Object.keys(world.counts.operations).sort()).toEqual(
-        ['count-abandon', 'count-observe', 'count-reconcile', 'count-start', 'second-start']);
+        ['count-abandon', 'count-observe', 'count-reconcile', 'count-start', 'immediate', 'second-start']);
       expect(Object.keys(world.reservations.operations).sort()).toEqual(['release', 'reserve']);
       return perCommand;
     };
     const short = await run(8);
+    // A flat slope alone missed three publications and repeated stage reads on a single command.
+    expect(short[0]).toBeLessThanOrEqual(50);
+    expect(short[1]).toBeLessThanOrEqual(40);
+    expect(short[8]).toBeLessThanOrEqual(25);
     expect(await run(64)).toEqual(short);
     expect(await run(256)).toEqual(short);
   },

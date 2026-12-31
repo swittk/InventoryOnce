@@ -6,7 +6,7 @@ import type { InventoryCatalog } from "./catalog.js";
 import type { InventoryCatalogLookup } from "./catalog-lookup.js";
 import { InventoryCatalogRecordKind, InventoryCatalogRevisionConflictError, type InventoryCatalogKey } from "./keyed-catalog-contract.js";
 import { inventoryCatalogForCapturedWorld, inventoryPublicationHeadsMatch, prepareInventoryScopedCatalog, inventoryCatalogKeysForSelector, inventoryCatalogKeysForStockLines, type InventoryScopedCatalogContext } from "./scoped-catalog-context.js";
-import { commitInventoryOperation, resumeInventoryDurableOperation, assertReservationConsumptionMatchesIssue, inventoryReservationConsumptionDoesNotIncreaseShortage, type InventoryClock } from "./coordinator.js";
+import { commitInventoryOperation, replayInventoryOperation, resumeInventoryDurableOperation, assertReservationConsumptionMatchesIssue, inventoryReservationConsumptionDoesNotIncreaseShortage, type InventoryClock } from "./coordinator.js";
 import { assertInventoryEpochMilliseconds, commitInventoryEvent, type InventoryEventDraft } from "./events.js";
 import { createInventoryReservationBookDelta } from "./integrity.js";
 import { inventoryStockPositionIdentity, type InventoryStockPosition, type InventoryStockPositionKey } from "./model.js";
@@ -106,11 +106,9 @@ export async function commitInventoryReservationOperation(input: CommitInventory
     const replay = async (retained: InventoryDurableOperation | undefined): Promise<CommitInventoryReservationOperationResult | undefined> => {
       if (retained === undefined) return undefined;
       if (retained.intentFingerprint !== intentFingerprint) throw new Error("Inventory operationId was retried with changed intent.");
-      const receipt = await resumeInventoryDurableOperation(storage, operationId);
+      const { receipt, event } = await replayInventoryOperation(storage, retained);
       const state = await storage.readSegmentedReservationState({ reservationId, operationId });
       if (state.reservation === undefined) throw new Error("Inventory reservation receipt references missing reservation.");
-      const completed = await storage.readOperation(operationId);
-      const event = completed?.event ?? retained.event;
       return { receipt, reservation: state.reservation, ...(event === undefined ? {} : { event }), replayed: true };
     };
     let attempt = 0;

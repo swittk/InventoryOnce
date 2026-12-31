@@ -284,8 +284,7 @@ export async function runInventoryFormalCriticalTrace(
   };
   const count = await runAndReplay(
     inventory,
-    () => inventory.counts.replaceAbsolute(countCommand),
-    3
+    () => inventory.counts.replaceAbsolute(countCommand)
   );
   expect(count[0].count.status).toBe("completed");
   expect(
@@ -403,7 +402,7 @@ export function runInventoryFormalStorageRefinementSuite(
         storage,
         `${label}-critical`
       );
-      expect(trace.world.revision).toBe(6);
+      expect(trace.world.revision).toBe(4);
       expect(trace.world.projection.lastRecordSequence).toBe(4);
       expect(trace.receive[1].replayed).toBe(true);
       expect(trace.issue[1].replayed).toBe(true);
@@ -816,7 +815,7 @@ export function runInventoryFormalStorageRefinementSuite(
     it("repairs a replaceAbsolute count failure after publication", async () => {
       const countOperationId = `formal-fail-count-${label}`;
       const countCrash = oneShotFailure(
-        `${countOperationId}:reconcile`,
+        countOperationId,
         InventoryStorageWriteStage.PublishWorld,
         "after"
       );

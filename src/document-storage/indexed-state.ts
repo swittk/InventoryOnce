@@ -594,6 +594,18 @@ export class InventoryOnceIndexedState {
     return fact;
   }
 
+  /** Fetch the current count and its retry key together, retaining missing slots in request order. */
+  async countPair(countId: string, operationId: string) {
+    const rows = await this.documents.readMany(INVENTORY_ONCE_STATE_RECORD_FAMILY, [
+      this.objectId(Kind.Count, countId),
+      this.objectId(Kind.CountOperation, operationId),
+    ]);
+    return [
+      this.factFromDocument(Kind.Count, countId, rows[0]),
+      this.factFromDocument(Kind.CountOperation, operationId, rows[1]),
+    ] as const;
+  }
+
   /** Read one current fact by exact native identity. */
   async fact(kind: string, key: string): Promise<InventoryOnceStateFact | undefined> {
     const raw = await this.documents.read(

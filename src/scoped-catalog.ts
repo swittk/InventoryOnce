@@ -1,7 +1,7 @@
 import type { InventoryWorldState } from "./world.js";
 import { inventoryCatalogExtensionDigest, assertInventoryCatalogRetainsSnapshot, inventoryCatalogFromSnapshot, inventoryCatalogSnapshot, type InventoryCatalog } from "./catalog.js";
 import { createInventoryCatalogDeltaPublicationEvent, type InventoryCommandHeader } from "./commands.js";
-import { commitInventoryOperation, resumeInventoryDurableOperation, type InventoryClock } from "./coordinator.js";
+import { commitInventoryOperation, replayInventoryOperation, resumeInventoryDurableOperation, type InventoryClock } from "./coordinator.js";
 import type { InventoryCommittedEvent, InventoryEventDraft } from "./events.js";
 import { InventoryDeficitPolicy } from "./projection.js";
 import { assertInventoryEpochMilliseconds } from "./events.js";
@@ -196,9 +196,7 @@ export async function commitInventoryCatalogOperation(
   const replay = async (retained: InventoryDurableOperation | undefined): Promise<InventoryReplayedCatalogPublicationResult | undefined> => {
     if (retained === undefined) return undefined;
     if (retained.intentFingerprint !== intentFingerprint) throw new Error("Inventory operationId was retried with changed intent.");
-    const receipt = await resumeInventoryDurableOperation(storage, header.operationId);
-    const completed = await storage.readOperation(header.operationId);
-    const event = completed?.event ?? retained.event;
+    const { receipt, event } = await replayInventoryOperation(storage, retained);
     if (receipt.eventId !== undefined && event === undefined) throw new Error("Inventory catalogue receipt references missing event.");
     return { receipt, ...(event === undefined ? {} : { event }), published: event !== undefined, replayed: true };
   };

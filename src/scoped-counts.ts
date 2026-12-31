@@ -2,7 +2,7 @@ import type { InventoryCatalogLookup } from "./catalog-lookup.js";
 import { inventoryCatalogBootstrapIsAvailable, prepareInventoryScopedCatalog, inventoryCatalogKeysForStockLines, inventoryCatalogKeysForEvents, type InventoryScopedCatalogContext } from "./scoped-catalog-context.js";
 import { InventoryCatalogRecordKind, InventoryCatalogRevisionConflictError, type InventoryCatalogKey } from "./keyed-catalog-contract.js";
 import { inventoryCatalogFromSnapshot, type InventoryCatalog } from "./catalog.js";
-import { commitInventoryOperation, resumeInventoryDurableOperation, type InventoryClock } from "./coordinator.js";
+import { commitInventoryOperation, replayInventoryOperation, resumeInventoryDurableOperation, type InventoryClock } from "./coordinator.js";
 import { directCountBalances, emptyInventoryCountBook, independentCountMovements, type InventoryCountEvidence, type InventoryCount, type InventoryCountBook, type InventoryCountBookResult, type InventoryCountOperation } from "./counts.js";
 import { assertInventoryEpochMilliseconds, InventoryEventKind, InventoryTraceabilityRelationAction, InventoryTraceabilityRelationKind, type InventoryCommittedEvent, type InventoryEventDraft } from "./events.js";
 import { loadInventoryHistoricalDependencies } from "./historical-dependencies.js";
@@ -57,8 +57,6 @@ export interface CommitInventorySegmentedCountOperationInput {
   readonly countDelta: InventoryCountBookDelta;
   /** Optional discrepancy event publishing together with count completion. */
   readonly event?: InventoryEventDraft;
-  /** Exact proposed discrepancy at absolute-count start, for adapter-owned cost preflight. */
-  readonly preflightEvent?: InventoryEventDraft;
 }
 
 /** Published count result without a materialized inventory world. */
@@ -92,10 +90,7 @@ export interface InventorySegmentedCountStorageCapability extends InventorySegme
   /**
    * Derive additional count metadata from this exact preflight without writing any durable state.
    * Returned fields belong to the adapter and must not replace the original declaration or core evidence.
-   * When metadata is returned, the core freezes it with event presence and every exact signed discrepancy effect.
-   * Reconciliation rejects a different discrepancy before publication; completion and record times are excluded.
-   * Once replay observes an applying or completed start, it reuses retained metadata without this hook.
-   * Concurrent fresh callers may prepare from earlier absent-operation reads after a peer retains its start.
+   * Price and exact signed effects publish in one frozen plan. Repair never reprices it.
    * This side-effect-free preparation does not promise at-most-once invocation across overlapping callers.
    */
   prepareSegmentedCountStart?(input: PrepareInventorySegmentedCountStartInput): InventorySegmentedResult<InventoryMetadata | undefined>;
@@ -107,7 +102,7 @@ export interface InventorySegmentedCountStorageCapability extends InventorySegme
    * Freeze and publish one count delta, optional stock event and receipt under the shared head.
    * Retain an immutable repair plan before any staged component becomes visible.
    * Exact retries resume that plan; changed intent fails. A stale head declines without writing.
-   * Adapter costing may inspect preflightEvent before freezing an absolute-count start.
+   * Absolute counts already include any derived cost in the completed row.
    */
   commitSegmentedCountOperation(input: CommitInventorySegmentedCountOperationInput): InventorySegmentedResult<CommitInventoryCountOperationResult | undefined>;
 }
@@ -154,8 +149,6 @@ export interface InventoryCountOperationPlan {
   readonly countId: string;
   /** Optional exact discrepancy produced by the existing count reducer. */
   readonly event?: InventoryEventDraft;
-  /** Optional absolute-start discrepancy for scoped costing preflight. */
-  readonly preflightEvent?: InventoryEventDraft;
 }
 
 /** Inputs for committing one existing count operation through optional indexed storage. */
@@ -245,11 +238,9 @@ export async function runInventoryCountOperation(
       if (retained === undefined) return undefined;
       if (mode === "preview") throw new Error(COUNT_PREVIEW_USED_OPERATION_MESSAGE);
       if (retained.intentFingerprint !== intentFingerprint) throw new Error("Inventory operationId was retried with changed intent.");
-      const receipt = await resumeInventoryDurableOperation(storage, operationId);
+      const { receipt, event } = await replayInventoryOperation(storage, retained);
       const state = await storage.readSegmentedCountState({ countId, operationId });
       if (state.count === undefined) throw new Error("Inventory count receipt references missing count.");
-      const completed = await storage.readOperation(operationId);
-      const event = completed?.event;
       return { receipt, count: state.count, ...(event === undefined ? {} : { event }), replayed: true };
     };
     let attempt = 0;
@@ -347,7 +338,6 @@ export async function runInventoryCountOperation(
           expectedWorldRevision: head.worldRevision, expectedRecordSequence: head.recordSequence,
           deficitPolicy, countDelta: delta,
           ...(logical.event === undefined ? {} : { event: logical.event }),
-          ...(logical.preflightEvent === undefined ? {} : { preflightEvent: logical.preflightEvent }),
         });
         if (committed !== undefined) return committed;
         const afterDecline = await storage.readSegmentedStockHead();
