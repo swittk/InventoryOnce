@@ -96,6 +96,14 @@ families['placement-candidates']={
  'rejectionRelation':'Consumes an already normalized selector and conforming complete postings; errors from supplied posting readers propagate. Undefined is the normal item-index fallback, not a rejection. This helper does not validate retained catalogue definitions or apply the full selector.',
 }
 
+# Keep journal evidence while describing position movements instead of index keys.
+families['journal-position-movements']={
+ **families['journal-index-key'],
+ 'inputMapping':'One retained event maps to the stock movements it contributes to its exact positions.',
+ 'resultMapping':'Returns the compact stock movement at each exact position of one ordinary event: occurrence time, signed measurements and conserved age routes. Corrections and repairs return no movements, so position history carries their complete event.',
+ 'retryRelation':'Pure helper; equal inputs return equal movements.',
+}
+
 # Map one facade API key to its formal assurance family.
 def facade_family(key):
  group,method=key.split('.',1)
@@ -174,7 +182,8 @@ def storage_export_family(name):
  # Native publication applies the same retained transfer lifecycle reducer.
  if name == 'applyInventoryTransferLifecycleEvent': return 'transfer-lifecycle'
  # Posting helpers only name journal keys; the event query owns page results.
- if name in {'inventoryEventResourceKeys','inventoryEventDependencyIndexKeys','inventoryWhereaboutsItemEventKey','inventoryOutgoingGenealogyEventKey','inventoryOutgoingLotEventKey','inventoryPositionHistoryKey','inventoryEventPositionMovements'}: return 'journal-index-key'
+ if name in {'inventoryEventResourceKeys','inventoryEventDependencyIndexKeys','inventoryWhereaboutsItemEventKey','inventoryOutgoingGenealogyEventKey','inventoryOutgoingLotEventKey','inventoryPositionHistoryKey'}: return 'journal-index-key'
+ if name == 'inventoryEventPositionMovements': return 'journal-position-movements'
  # Exact query matching and evidence selection are observations at one lifecycle cut.
  if name in {'inventoryReservationMatchesQuery','inventoryReservationExactEvidenceForPool'}: return 'read-current'
  # Consumption admission still owns its exact issue and non-worsening shortage rules.
@@ -451,19 +460,18 @@ trace_manifest = json.loads(trace_path.read_text())
 # Preserve these helpers' existing trace memberships when narrowing their checked families.
 # The discovered call-chain evidence is unchanged; this does not add executable witnesses.
 helper_trace_families = {
- 'TRACE-CATALOG-PUBLICATION-REPLAY':'catalog-publication-draft',
- 'TRACE-BOUNDED-FACADE-METAMORPHIC-CORPUS':'placement-candidates',
- 'TRACE-COUNT-ABSOLUTE-OBSERVATION-MOVEMENT':'placement-candidates',
- 'TRACE-HISTORICAL-REPAIR-ATOMIC':'journal-index-key',
- 'TRACE-PROJECTION-INDEX-SCALE-LOCALITY':'placement-candidates',
- 'TRACE-PUBLIC-SURFACE-CALLGRAPH-COMPLETION':'placement-candidates',
- 'TRACE-READ-SNAPSHOT-COHERENCE':'placement-candidates',
- 'TRACE-SCOPED-STOCK-PLANNING':'placement-candidates',
+ 'TRACE-CATALOG-PUBLICATION-REPLAY':('catalog-publication-draft',),
+ 'TRACE-BOUNDED-FACADE-METAMORPHIC-CORPUS':('placement-candidates',),
+ 'TRACE-COUNT-ABSOLUTE-OBSERVATION-MOVEMENT':('placement-candidates',),
+ 'TRACE-HISTORICAL-REPAIR-ATOMIC':('journal-index-key','journal-position-movements'),
+ 'TRACE-PROJECTION-INDEX-SCALE-LOCALITY':('placement-candidates',),
+ 'TRACE-PUBLIC-SURFACE-CALLGRAPH-COMPLETION':('placement-candidates',),
+ 'TRACE-READ-SNAPSHOT-COHERENCE':('placement-candidates',),
+ 'TRACE-SCOPED-STOCK-PLANNING':('placement-candidates',),
 }
 for trace_id, trace in trace_manifest['entries'].items():
- helper_family = helper_trace_families.get(trace_id)
- if helper_family is not None and helper_family not in trace['operationFamilies']:
-  trace['operationFamilies'].append(helper_family)
+ for helper_family in helper_trace_families.get(trace_id, ()):
+  if helper_family not in trace['operationFamilies']: trace['operationFamilies'].append(helper_family)
  trace_families = set(trace['operationFamilies'])
  trace['apiEntries'] = sorted(
   key
