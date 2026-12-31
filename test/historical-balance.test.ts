@@ -24,6 +24,7 @@ import { INVENTORY_ONCE_JOURNAL_EVENT_FAMILY } from "../src/document-storage/ind
 import * as balances from "../src/historical-balance.js";
 import * as positionHistory from "../src/position-history.js";
 import { replayInventoryHistoricalScenario } from "../src/historical-replay.js";
+import { inventoryPlacementAncestry } from "../src/placement.js";
 import { createInMemoryInventoryDurableStorage, type InventoryDurableStorage } from "../src/storage-api.js";
 import { canonicalForwardingStorage, time0 } from "./test-fixtures.js";
 
@@ -94,15 +95,15 @@ function choices(seed: number) {
 }
 
 /** Two identical failures are an equal answer too. */
-async function answer(plan: Promise<unknown>): Promise<unknown> {
+async function answer<Answer extends object>(plan: Promise<Answer>): Promise<Answer | string> {
   try {
     return await plan;
   } catch (error) {
-    return error instanceof Error ? error.message : error;
+    return String(error);
   }
 }
 
-/** Remove trailing zeros without rounding, including inside the audit text of a correction. */
+/** Remove trailing zeros without rounding, at any depth of any plan or row, including inside the audit text of a correction. */
 function byValue(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(byValue);
   if (typeof value !== "object" || value === null) return value;
@@ -172,7 +173,9 @@ describe("historical edits compared through their own balances", () => {
       const roots: { readonly eventId: string; readonly occurredAtEpochMs: number }[] = [];
       let assertionIds: string[] = [];
       /** Compare one edit with complete replay, commit it, then compare the published rows too. */
-      const edit = async (at: string, plan: (reader: InventoryOnce) => Promise<unknown>, commit: () => Promise<unknown>): Promise<unknown> => {
+      const edit = async <Plan extends object, Committed extends object>(
+        at: string, plan: (reader: InventoryOnce) => Promise<Plan>, commit: () => Promise<Committed>
+      ): Promise<Committed | string> => {
         plans += 1;
         const before = await publishedAndReplayed(backing);
         expect(byValue(before.published), at).toEqual(byValue(before.replayed));
@@ -184,7 +187,7 @@ describe("historical edits compared through their own balances", () => {
         expect(spelling(planned), at).toEqual(spelling(await answer(plan(complete))));
         const committed = await answer(commit());
         // Both planners share the difference builder, so a valid plan must also publish.
-        if (typeof planned === "object" && planned !== null && "valid" in planned && planned.valid === true) expect(committed, at).toMatchObject({ event: {} });
+        if (typeof planned === "object" && "valid" in planned && planned.valid === true) expect(committed, at).toMatchObject({ event: {} });
         const { published, replayed } = await publishedAndReplayed(backing);
         expect(spelling(published), at).toEqual(spelling(replayed));
         return committed;
@@ -332,6 +335,46 @@ describe("historical edits compared through their own balances", () => {
     const { projection } = await storage.readWorld();
     const { actualProjection } = replayInventoryHistoricalScenario({ catalog, deficitPolicy: InventoryDeficitPolicy.Record, projection });
     expect({ ...projection.positiveLayerStartedAtEpochMsByPositionId }).toEqual({ ...actualProjection.positiveLayerStartedAtEpochMsByPositionId });
+  });
+
+  it("keeps the placement order when a late assertion or a correction reorders connected moves", async () => {
+    const storage = createInMemoryInventoryDurableStorage();
+    const inventory = createInventoryOnce({ catalog, storage, clock: { nowEpochMs: () => time0 + 200 }, deficitPolicy: InventoryDeficitPolicy.Record });
+    const amount = stockAmount("1", "piece");
+    for (const nodeId of ["bin", "rack", "rack-north", "rack-south", "shelf", "shelf-north", "shelf-south"]) {
+      await inventory.placement.define({ operationId: nodeId, occurredAtEpochMs: time0, nodeId, placementNode: { category: "storage", acceptsPlacement: true } });
+    }
+    /** Move one node north, then record its earlier move south. */
+    const moveTwice = async (nodeId: string) => {
+      await inventory.placement.move({ operationId: "move-" + nodeId + "-north", occurredAtEpochMs: time0 + 30, nodeId, into: nodeId + "-north" });
+      await inventory.placement.move({ operationId: "move-" + nodeId + "-south", occurredAtEpochMs: time0 + 20, nodeId, into: nodeId + "-south" });
+    };
+    /** Record one receipt which was missed between those moves. */
+    const receiveLate = (placementNodeId: string) => inventory.stock.recordHistorical({
+      operationId: "late-" + placementNodeId, occurredAtEpochMs: time0 + 100, reason: "Found the paper record.",
+      assertions: [{ assertionId: placementNodeId, assert: (plans) => plans.receive({ occurredAtEpochMs: time0 + 25, to: { itemId: "cloth", placementNodeId }, amount }) }],
+    });
+    /** Published and rebuilt parent of one moved node. */
+    const parents = async (nodeId: string) => {
+      const { projection } = await storage.readWorld();
+      const { actualProjection } = replayInventoryHistoricalScenario({ catalog, deficitPolicy: InventoryDeficitPolicy.Record, projection });
+      return [projection, actualProjection].map(({ placement }) => inventoryPlacementAncestry(placement, nodeId)[1]);
+    };
+    await moveTwice("rack");
+    await receiveLate("rack");
+    expect(await parents("rack")).toEqual(["rack-north", "rack-north"]);
+
+    // Here only the later bin receipt makes the late one pull the transfer, and the shelf's moves, ahead.
+    const { event } = await inventory.stock.receive({ operationId: "root", occurredAtEpochMs: time0 + 28, to: { itemId: "cloth", placementNodeId: "bin" }, amount });
+    await moveTwice("shelf");
+    await inventory.stock.transfer({ operationId: "transfer", occurredAtEpochMs: time0 + 22, from: { itemId: "cloth", placementNodeId: "shelf" }, toPlacementNodeId: "bin", amount });
+    await receiveLate("bin");
+    expect(await parents("shelf")).toEqual(["shelf-north", "shelf-north"]);
+    await inventory.stock.correct({
+      operationId: "omit", occurredAtEpochMs: time0 + 150, correctsEventId: event.eventId, reason: "Entered twice.",
+      replaceWith: (plans) => plans.omit(),
+    });
+    expect(await parents("shelf")).toEqual(["shelf-south", "shelf-south"]);
   });
 
   it("expands a receipt of many positions once", async () => {

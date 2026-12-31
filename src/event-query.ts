@@ -754,20 +754,20 @@ function inventoryEventDependencyKeysForMode(
       if (change.fromParentNodeId !== undefined) {
         keys.add("dep:placement-definition:" + change.fromParentNodeId);
         if (mode === "index") {
-          keys.add("dep:placement-contents:" + change.fromParentNodeId);
+          keys.add(inventoryPlacementContentsKey(change.fromParentNodeId));
         }
       }
       if (change.toParentNodeId !== undefined) {
         keys.add("dep:placement-definition:" + change.toParentNodeId);
         if (mode === "index") {
-          keys.add("dep:placement-contents:" + change.toParentNodeId);
+          keys.add(inventoryPlacementContentsKey(change.toParentNodeId));
         }
       }
     }
     for (const definition of assertion.placementNodeDefinitions ?? []) {
       keys.add("dep:placement-definition:" + definition.nodeId);
       if (mode === "query") {
-        keys.add("dep:placement-contents:" + definition.nodeId);
+        keys.add(inventoryPlacementContentsKey(definition.nodeId));
       }
       if (definition.embodiedBy !== undefined) {
         keys.add(
@@ -836,7 +836,7 @@ function addInventoryStockPositionDependencyKeys(
     }
   }
   if (position.placementNodeId !== undefined && mode === "index") {
-    keys.add("dep:placement-contents:" + position.placementNodeId);
+    keys.add(inventoryPlacementContentsKey(position.placementNodeId));
   }
   if (mode === "query") {
     if (position.lotId !== undefined) {
@@ -868,6 +868,8 @@ export const inventoryRevisionEventKey = (value: string): string => "revision:" 
 export const inventorySerialEventKey = (value: string): string => "serial:" + value;
 /** Build one item-scoped lot resource-index key. */
 export const inventoryLotEventKey = (value: string): string => "lot:" + value;
+/** Build the key of retained facts about stock or nodes directly inside one placement. */
+export const inventoryPlacementContentsKey = (nodeId: string): string => "dep:placement-contents:" + nodeId;
 /** Build one placement-node resource-index key. */
 export const inventoryPlacementEventKey = (value: string): string => "placement:" + value;
 /** Build one whereabouts-cohort resource-index key. */

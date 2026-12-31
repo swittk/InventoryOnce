@@ -690,13 +690,20 @@ export async function readInventoryScopedGlobalAvailability(input: ReadInventory
       const context = await prepareInventoryScopedCatalog({ storage, keys: inventoryCatalogKeysForSelector(selector), ...(input.catalog === undefined ? {} : { configuredCatalog: input.catalog }) });
       const atEpochMs = input.atEpochMs ?? input.clock.nowEpochMs();
       try {
-        // Determine populated revisions and capture their complete signed pools in one pass.
-        // A narrow selector still needs sibling debt, but siblings must not introduce extra revisions.
+        // Determine populated revisions and, unless the selector is narrower, capture their complete signed pools in one pass.
         const discoveredPools = new Map<string, InventoryScopedStockPosition[]>();
         const selectedRevisions = new Set<string>();
-        if (selector.itemRevisionIds === undefined) {
+        const poolSelector = inventoryRecordedDeficitPoolSelector(selector);
+        // A lot, serial, package or owner selects few revisions. Load only their pools for sibling debt.
+        const narrowed = selector.itemRevisionIds !== undefined ||
+          inventoryStockSelectorIdentity(poolSelector) === inventoryStockSelectorIdentity(selector)
+          ? undefined : await (await storage.readPositionSegment()).queryPositions(selector);
+        if (narrowed !== undefined) {
+          for (const { key } of narrowed) selectedRevisions.add(key.itemRevisionId);
+          selectedRevisions.add(context.catalog.activeItem(selector.itemId).revisionId);
+        } else if (selector.itemRevisionIds === undefined) {
           const physical = await storage.readSegmentedStockPool({
-            selector: inventoryRecordedDeficitPoolSelector(selector), reservationAtEpochMs: atEpochMs, physicalOnly: true,
+            selector: poolSelector, reservationAtEpochMs: atEpochMs, physicalOnly: true,
           });
           const byRevision = inventoryStockRowsByRevision(physical.positions);
           for (const row of physical.positions) {

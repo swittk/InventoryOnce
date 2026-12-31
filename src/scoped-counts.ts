@@ -7,7 +7,7 @@ import { commitInventoryOperation, replayInventoryOperation, resumeInventoryDura
 import { directCountBalances, emptyInventoryCountBook, independentCountMovements, type InventoryCountEvidence, type InventoryCount, type InventoryCountBook, type InventoryCountBookResult, type InventoryCountOperation } from "./counts.js";
 import { assertInventoryEpochMilliseconds, InventoryEventKind, InventoryTraceabilityRelationAction, InventoryTraceabilityRelationKind, type InventoryCommittedEvent, type InventoryEventDraft } from "./events.js";
 import { loadInventoryHistoricalDependencies } from "./historical-dependencies.js";
-import { inventoryRevisionEventKey, inventoryRewrittenRevisionEventKey, type InventoryEventQuery } from "./event-query.js";
+import { inventoryPlacementContentsKey, inventoryRevisionEventKey, inventoryRewrittenRevisionEventKey, type InventoryEventQuery } from "./event-query.js";
 import { createInventoryCountBookDelta, type InventoryCountBookDelta } from "./integrity.js";
 import { inventorySerialIdentity, inventoryStockPositionIdentity, type InventoryMetadata, type InventoryStockPosition, type InventoryStockPositionKey } from "./model.js";
 import { inventoryPlacementAncestry } from "./placement.js";
@@ -631,7 +631,7 @@ async function readScopedCountEvents({
     if (includeContents && !descendantNodeIds.has(nodeId)) {
       descendantNodeIds.add(nodeId);
       pendingDescendantNodes.push(nodeId);
-      enqueueKey("dep:placement-contents:" + nodeId);
+      enqueueKey(inventoryPlacementContentsKey(nodeId));
     }
     if (!ancestorNodeIds.has(nodeId)) {
       ancestorNodeIds.add(nodeId);

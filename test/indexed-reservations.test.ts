@@ -552,6 +552,23 @@ describe("indexed ordinary reservation lifecycle", () => {
     }
   });
 
+  it("reads availability of one lot without loading pools of other revisions", async () => {
+    const storage = createInMemoryInventoryDurableStorage();
+    const options = { catalog: createTabletCatalog(), clock: { nowEpochMs: () => time2 }, deficitPolicy: InventoryDeficitPolicy.Record };
+    const inventory = createInventoryOnce({ ...options, storage });
+    await inventory.stock.receive({ operationId: "other-revision", occurredAtEpochMs: time0,
+      to: loosePosition("a"), itemRevisionId: "item-a-v1", amount: stockAmount("20", "piece") });
+    await inventory.stock.receive({ operationId: "selected-lot", occurredAtEpochMs: time0,
+      to: loosePosition("a", { lotId: "selected" }), amount: stockAmount("3", "piece") });
+    await inventory.stock.issue({ operationId: "sibling-debt", occurredAtEpochMs: time1, from: loosePosition("a"), amount: stockAmount("1", "piece") });
+    const selector = { itemId: "item-a", lotIds: ["selected"] };
+    const expected = await createInventoryOnce({ ...options, storage: canonicalForwardingStorage(storage) }).read.availability(selector);
+    const readPool = vi.spyOn(storage, "readSegmentedStockPool");
+    expect(await inventory.read.availability(selector)).toEqual(expected);
+    expect(readPool.mock.calls.map(([input]) => input.selector.itemRevisionIds ?? input.itemRevisionId)).toEqual([["item-a-v2"]]);
+    readPool.mockRestore();
+  });
+
   it("selects latest exact holds and two distinct active broad identities at every lifecycle cut", async () => {
     const storage = createInMemoryInventoryDurableStorage();
     let now = time0;
