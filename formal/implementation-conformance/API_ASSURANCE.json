@@ -1,18 +1,18 @@
 {
   "counts": {
     "authorityMethods": 14,
-    "callAndConstructSignatures": 761,
+    "callAndConstructSignatures": 762,
     "classMethods": 141,
-    "compilerCallGraphCallables": 9415,
-    "compilerCallGraphEdges": 28141,
+    "compilerCallGraphCallables": 9432,
+    "compilerCallGraphEdges": 28186,
     "compilerCallGraphTestRoots": 88,
     "compilerCallGraphUnresolvedApis": 0,
-    "compilerCallGraphWitnessedApis": 761,
+    "compilerCallGraphWitnessedApis": 762,
     "directExecutableApis": 377,
     "explicitGapApis": 4,
     "facadeMethods": 153,
-    "indirectCallChainApis": 380,
-    "kernelCallables": 225,
+    "indirectCallChainApis": 381,
+    "kernelCallables": 226,
     "maximumTypeDepth": 14,
     "migrationCallables": 15,
     "reachableFields": 3415,
@@ -1671,7 +1671,7 @@
           "path": "src/facade.ts"
         },
         {
-          "occurrences": 8,
+          "occurrences": 13,
           "path": "src/historical-balance.ts"
         },
         {
@@ -2853,7 +2853,7 @@
           "path": "src/scoped-availability.ts"
         },
         {
-          "occurrences": 1,
+          "occurrences": 2,
           "path": "src/scoped-reservations.ts"
         },
         {
@@ -7267,7 +7267,7 @@
           "path": "src/facade.ts"
         },
         {
-          "occurrences": 8,
+          "occurrences": 13,
           "path": "src/historical-balance.ts"
         },
         {
@@ -8453,7 +8453,7 @@
           "path": "src/scoped-availability.ts"
         },
         {
-          "occurrences": 1,
+          "occurrences": 2,
           "path": "src/scoped-reservations.ts"
         },
         {
@@ -14526,7 +14526,7 @@
           "path": "src/facade.ts"
         },
         {
-          "occurrences": 2,
+          "occurrences": 3,
           "path": "src/historical-balance.ts"
         },
         {
@@ -14669,9 +14669,9 @@
               "column": 1,
               "file": "src/historical-balance.ts",
               "hasBody": true,
-              "id": "src/historical-balance.ts:3618:replayInventoryHistoricalBalances",
+              "id": "src/historical-balance.ts:3797:replayInventoryHistoricalBalances",
               "kind": "FunctionDeclaration",
-              "line": 82,
+              "line": 84,
               "name": "replayInventoryHistoricalBalances",
               "reason": "resolved-call"
             },
@@ -14679,9 +14679,9 @@
               "column": 1,
               "file": "src/historical-balance.ts",
               "hasBody": true,
-              "id": "src/historical-balance.ts:14019:readPositionEntries",
+              "id": "src/historical-balance.ts:14394:readPositionEntries",
               "kind": "FunctionDeclaration",
-              "line": 273,
+              "line": 278,
               "name": "readPositionEntries",
               "reason": "resolved-call"
             },
@@ -14843,10 +14843,10 @@
               "column": 3,
               "file": "test/indexed-reservations.test.ts",
               "hasBody": true,
-              "id": "test/indexed-reservations.test.ts:92235:<anonymous@1479>",
+              "id": "test/indexed-reservations.test.ts:93631:<anonymous@1496>",
               "kind": "ArrowFunction",
-              "line": 1479,
-              "name": "<anonymous@1479>",
+              "line": 1496,
+              "name": "<anonymous@1496>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -16148,6 +16148,10 @@
           "path": "src/scoped-fungibility.ts"
         },
         {
+          "occurrences": 1,
+          "path": "src/scoped-reservations.ts"
+        },
+        {
           "occurrences": 2,
           "path": "src/scoped-summaries.ts"
         },
@@ -17259,10 +17263,10 @@
               "column": 67,
               "file": "test/indexed-reservations.test.ts",
               "hasBody": true,
-              "id": "test/indexed-reservations.test.ts:151711:<anonymous@2496>",
+              "id": "test/indexed-reservations.test.ts:153107:<anonymous@2513>",
               "kind": "ArrowFunction",
-              "line": 2496,
-              "name": "<anonymous@2496>",
+              "line": 2513,
+              "name": "<anonymous@2513>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -17787,10 +17791,10 @@
               "column": 128,
               "file": "test/indexed-reservations.test.ts",
               "hasBody": true,
-              "id": "test/indexed-reservations.test.ts:104677:<anonymous@1738>",
+              "id": "test/indexed-reservations.test.ts:106073:<anonymous@1755>",
               "kind": "ArrowFunction",
-              "line": 1738,
-              "name": "<anonymous@1738>",
+              "line": 1755,
+              "name": "<anonymous@1755>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -20234,7 +20238,7 @@
           "path": "src/fungibility.ts"
         },
         {
-          "occurrences": 78,
+          "occurrences": 96,
           "path": "src/historical-balance.ts"
         },
         {
@@ -21757,9 +21761,9 @@
               "column": 1,
               "file": "src/historical-balance.ts",
               "hasBody": true,
-              "id": "src/historical-balance.ts:3618:replayInventoryHistoricalBalances",
+              "id": "src/historical-balance.ts:3797:replayInventoryHistoricalBalances",
               "kind": "FunctionDeclaration",
-              "line": 82,
+              "line": 84,
               "name": "replayInventoryHistoricalBalances",
               "reason": "resolved-call"
             },
@@ -21767,9 +21771,9 @@
               "column": 1,
               "file": "src/historical-balance.ts",
               "hasBody": true,
-              "id": "src/historical-balance.ts:14019:readPositionEntries",
+              "id": "src/historical-balance.ts:14394:readPositionEntries",
               "kind": "FunctionDeclaration",
-              "line": 273,
+              "line": 278,
               "name": "readPositionEntries",
               "reason": "resolved-call"
             },
@@ -25500,7 +25504,7 @@
           "path": "src/fungibility.ts"
         },
         {
-          "occurrences": 31,
+          "occurrences": 35,
           "path": "src/historical-balance.ts"
         },
         {
@@ -26241,10 +26245,10 @@
               "column": 128,
               "file": "test/indexed-reservations.test.ts",
               "hasBody": true,
-              "id": "test/indexed-reservations.test.ts:104677:<anonymous@1738>",
+              "id": "test/indexed-reservations.test.ts:106073:<anonymous@1755>",
               "kind": "ArrowFunction",
-              "line": 1738,
-              "name": "<anonymous@1738>",
+              "line": 1755,
+              "name": "<anonymous@1755>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -26678,6 +26682,10 @@
         {
           "occurrences": 2,
           "path": "src/scoped-counts.ts"
+        },
+        {
+          "occurrences": 1,
+          "path": "src/scoped-reservations.ts"
         },
         {
           "occurrences": 1,
@@ -42082,9 +42090,9 @@
               "column": 43,
               "file": "src/event-query.ts",
               "hasBody": true,
-              "id": "src/event-query.ts:36047:inventoryAssertionEventKey",
+              "id": "src/event-query.ts:36259:inventoryAssertionEventKey",
               "kind": "ArrowFunction",
-              "line": 876,
+              "line": 878,
               "name": "inventoryAssertionEventKey",
               "reason": "resolved-call"
             }
@@ -42093,9 +42101,9 @@
             "column": 43,
             "file": "src/event-query.ts",
             "hasBody": true,
-            "id": "src/event-query.ts:36047:inventoryAssertionEventKey",
+            "id": "src/event-query.ts:36259:inventoryAssertionEventKey",
             "kind": "ArrowFunction",
-            "line": 876,
+            "line": 878,
             "name": "inventoryAssertionEventKey"
           },
           "test": "test/event-query.test.ts"
@@ -42116,9 +42124,9 @@
           "column": 43,
           "file": "src/event-query.ts",
           "hasBody": true,
-          "id": "src/event-query.ts:36047:inventoryAssertionEventKey",
+          "id": "src/event-query.ts:36259:inventoryAssertionEventKey",
           "kind": "ArrowFunction",
-          "line": 876,
+          "line": 878,
           "name": "inventoryAssertionEventKey"
         }
       ],
@@ -43939,6 +43947,10 @@
       ],
       "inputMapping": "Resource/time/kind/correction-lineage filters and a durable-sequence cursor map to one stable retained-event index query.",
       "internalReferences": [
+        {
+          "occurrences": 2,
+          "path": "src/historical-balance.ts"
+        },
         {
           "occurrences": 3,
           "path": "src/historical-dependencies.ts"
@@ -46004,7 +46016,7 @@
               "column": 38,
               "file": "src/event-query.ts",
               "hasBody": true,
-              "id": "src/event-query.ts:35187:inventoryItemEventKey",
+              "id": "src/event-query.ts:35199:inventoryItemEventKey",
               "kind": "ArrowFunction",
               "line": 864,
               "name": "inventoryItemEventKey",
@@ -46015,7 +46027,7 @@
             "column": 38,
             "file": "src/event-query.ts",
             "hasBody": true,
-            "id": "src/event-query.ts:35187:inventoryItemEventKey",
+            "id": "src/event-query.ts:35199:inventoryItemEventKey",
             "kind": "ArrowFunction",
             "line": 864,
             "name": "inventoryItemEventKey"
@@ -46038,7 +46050,7 @@
           "column": 38,
           "file": "src/event-query.ts",
           "hasBody": true,
-          "id": "src/event-query.ts:35187:inventoryItemEventKey",
+          "id": "src/event-query.ts:35199:inventoryItemEventKey",
           "kind": "ArrowFunction",
           "line": 864,
           "name": "inventoryItemEventKey"
@@ -46480,7 +46492,7 @@
               "column": 37,
               "file": "src/event-query.ts",
               "hasBody": true,
-              "id": "src/event-query.ts:35601:inventoryLotEventKey",
+              "id": "src/event-query.ts:35613:inventoryLotEventKey",
               "kind": "ArrowFunction",
               "line": 870,
               "name": "inventoryLotEventKey",
@@ -46491,7 +46503,7 @@
             "column": 37,
             "file": "src/event-query.ts",
             "hasBody": true,
-            "id": "src/event-query.ts:35601:inventoryLotEventKey",
+            "id": "src/event-query.ts:35613:inventoryLotEventKey",
             "kind": "ArrowFunction",
             "line": 870,
             "name": "inventoryLotEventKey"
@@ -46514,7 +46526,7 @@
           "column": 37,
           "file": "src/event-query.ts",
           "hasBody": true,
-          "id": "src/event-query.ts:35601:inventoryLotEventKey",
+          "id": "src/event-query.ts:35613:inventoryLotEventKey",
           "kind": "ArrowFunction",
           "line": 870,
           "name": "inventoryLotEventKey"
@@ -48923,6 +48935,159 @@
       ],
       "status": "covered"
     },
+    "entrypoint.kernel.inventoryPlacementContentsKey": {
+      "adapterCoverage": [
+        "memory",
+        "segmented-memory"
+      ],
+      "callChainWitnesses": [
+        {
+          "chain": [
+            {
+              "column": 1,
+              "file": "test/event-query.test.ts",
+              "hasBody": true,
+              "id": "test-root:test/event-query.test.ts",
+              "kind": "TestRoot",
+              "line": 1,
+              "name": "test/event-query.test.ts"
+            },
+            {
+              "column": 44,
+              "file": "test/event-query.test.ts",
+              "hasBody": true,
+              "id": "test/event-query.test.ts:1021:<anonymous@31>",
+              "kind": "ArrowFunction",
+              "line": 31,
+              "name": "<anonymous@31>",
+              "reason": "external-callback-dispatch"
+            },
+            {
+              "column": 116,
+              "file": "test/event-query.test.ts",
+              "hasBody": true,
+              "id": "test/event-query.test.ts:22342:<anonymous@528>",
+              "kind": "ArrowFunction",
+              "line": 528,
+              "name": "<anonymous@528>",
+              "reason": "external-callback-dispatch"
+            },
+            {
+              "column": 1,
+              "file": "src/event-query.ts",
+              "hasBody": true,
+              "id": "src/event-query.ts:28370:inventoryEventDependencyKeys",
+              "kind": "FunctionDeclaration",
+              "line": 673,
+              "name": "inventoryEventDependencyKeys",
+              "reason": "resolved-call"
+            },
+            {
+              "column": 1,
+              "file": "src/event-query.ts",
+              "hasBody": true,
+              "id": "src/event-query.ts:28863:inventoryEventDependencyKeysForMode",
+              "kind": "FunctionDeclaration",
+              "line": 687,
+              "name": "inventoryEventDependencyKeysForMode",
+              "reason": "resolved-call"
+            },
+            {
+              "column": 46,
+              "file": "src/event-query.ts",
+              "hasBody": true,
+              "id": "src/event-query.ts:35792:inventoryPlacementContentsKey",
+              "kind": "ArrowFunction",
+              "line": 872,
+              "name": "inventoryPlacementContentsKey",
+              "reason": "resolved-call"
+            }
+          ],
+          "target": {
+            "column": 46,
+            "file": "src/event-query.ts",
+            "hasBody": true,
+            "id": "src/event-query.ts:35792:inventoryPlacementContentsKey",
+            "kind": "ArrowFunction",
+            "line": 872,
+            "name": "inventoryPlacementContentsKey"
+          },
+          "test": "test/event-query.test.ts"
+        }
+      ],
+      "directExecutableEntrypoints": [],
+      "directExecutableEvidence": [],
+      "evidenceMode": "indirect-call-chain",
+      "executableEvidence": [
+        "test/formal-implementation-refinement.test.ts",
+        "test/event-query.test.ts",
+        "test/historical-repair-scale.test.ts"
+      ],
+      "family": "read-history",
+      "gaps": [],
+      "implementationTargets": [
+        {
+          "column": 46,
+          "file": "src/event-query.ts",
+          "hasBody": true,
+          "id": "src/event-query.ts:35792:inventoryPlacementContentsKey",
+          "kind": "ArrowFunction",
+          "line": 872,
+          "name": "inventoryPlacementContentsKey"
+        }
+      ],
+      "inputMapping": "Resource/time/kind/correction-lineage filters and a durable-sequence cursor map to one stable retained-event index query.",
+      "internalReferences": [
+        {
+          "occurrences": 5,
+          "path": "src/event-query.ts"
+        },
+        {
+          "occurrences": 2,
+          "path": "src/historical-balance.ts"
+        },
+        {
+          "occurrences": 2,
+          "path": "src/scoped-counts.ts"
+        }
+      ],
+      "invariants": [
+        "OriginalHistoryIsNeverErased",
+        "HistoricalRepairIsAtomic",
+        "HeadReferencesCompleteWorld"
+      ],
+      "models": [
+        "HistoricalRepair",
+        "CorrectionHistory",
+        "PublishedHeadCAS"
+      ],
+      "rejectionRelation": "Empty/invalid filters, reversed ranges, malformed cursor/limit, corrupt index, or incoherent adapter head rejects/falls back without state change.",
+      "resultMapping": "Result is one ascending durable event page from one published head, including matching embedded historical assertions without rewriting event envelopes.",
+      "retryRelation": "Read-only query; repeated calls against one head and cursor are equal.",
+      "signature": {
+        "callSignatures": [
+          {
+            "parameters": [
+              {
+                "name": "nodeId",
+                "optional": false,
+                "type": "string"
+              }
+            ],
+            "result": "string"
+          }
+        ],
+        "callable": true,
+        "constructSignatures": [],
+        "constructable": false,
+        "declaration": "src/event-query.ts",
+        "name": "inventoryPlacementContentsKey"
+      },
+      "stateProjection": [
+        "abstractInventoryState"
+      ],
+      "status": "covered"
+    },
     "entrypoint.kernel.inventoryPlacementEventKey": {
       "adapterCoverage": [
         "memory",
@@ -48984,9 +49149,9 @@
               "column": 43,
               "file": "src/event-query.ts",
               "hasBody": true,
-              "id": "src/event-query.ts:35738:inventoryPlacementEventKey",
+              "id": "src/event-query.ts:35950:inventoryPlacementEventKey",
               "kind": "ArrowFunction",
-              "line": 872,
+              "line": 874,
               "name": "inventoryPlacementEventKey",
               "reason": "resolved-call"
             }
@@ -48995,9 +49160,9 @@
             "column": 43,
             "file": "src/event-query.ts",
             "hasBody": true,
-            "id": "src/event-query.ts:35738:inventoryPlacementEventKey",
+            "id": "src/event-query.ts:35950:inventoryPlacementEventKey",
             "kind": "ArrowFunction",
-            "line": 872,
+            "line": 874,
             "name": "inventoryPlacementEventKey"
           },
           "test": "test/event-query.test.ts"
@@ -49018,9 +49183,9 @@
           "column": 43,
           "file": "src/event-query.ts",
           "hasBody": true,
-          "id": "src/event-query.ts:35738:inventoryPlacementEventKey",
+          "id": "src/event-query.ts:35950:inventoryPlacementEventKey",
           "kind": "ArrowFunction",
-          "line": 872,
+          "line": 874,
           "name": "inventoryPlacementEventKey"
         }
       ],
@@ -50629,10 +50794,10 @@
               "column": 83,
               "file": "test/indexed-reservations.test.ts",
               "hasBody": true,
-              "id": "test/indexed-reservations.test.ts:113606:<anonymous@1916>",
+              "id": "test/indexed-reservations.test.ts:115002:<anonymous@1933>",
               "kind": "ArrowFunction",
-              "line": 1916,
-              "name": "<anonymous@1916>",
+              "line": 1933,
+              "name": "<anonymous@1933>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -50807,9 +50972,9 @@
               "column": 1,
               "file": "src/event-query.ts",
               "hasBody": true,
-              "id": "src/event-query.ts:43520:matchesResourceGroup",
+              "id": "src/event-query.ts:43732:matchesResourceGroup",
               "kind": "FunctionDeclaration",
-              "line": 1059,
+              "line": 1061,
               "name": "matchesResourceGroup",
               "reason": "resolved-call"
             },
@@ -50817,7 +50982,7 @@
               "column": 42,
               "file": "src/event-query.ts",
               "hasBody": true,
-              "id": "src/event-query.ts:35323:inventoryRevisionEventKey",
+              "id": "src/event-query.ts:35335:inventoryRevisionEventKey",
               "kind": "ArrowFunction",
               "line": 866,
               "name": "inventoryRevisionEventKey",
@@ -50828,7 +50993,7 @@
             "column": 42,
             "file": "src/event-query.ts",
             "hasBody": true,
-            "id": "src/event-query.ts:35323:inventoryRevisionEventKey",
+            "id": "src/event-query.ts:35335:inventoryRevisionEventKey",
             "kind": "ArrowFunction",
             "line": 866,
             "name": "inventoryRevisionEventKey"
@@ -50851,7 +51016,7 @@
           "column": 42,
           "file": "src/event-query.ts",
           "hasBody": true,
-          "id": "src/event-query.ts:35323:inventoryRevisionEventKey",
+          "id": "src/event-query.ts:35335:inventoryRevisionEventKey",
           "kind": "ArrowFunction",
           "line": 866,
           "name": "inventoryRevisionEventKey"
@@ -51257,7 +51422,7 @@
               "column": 40,
               "file": "src/event-query.ts",
               "hasBody": true,
-              "id": "src/event-query.ts:35466:inventorySerialEventKey",
+              "id": "src/event-query.ts:35478:inventorySerialEventKey",
               "kind": "ArrowFunction",
               "line": 868,
               "name": "inventorySerialEventKey",
@@ -51268,7 +51433,7 @@
             "column": 40,
             "file": "src/event-query.ts",
             "hasBody": true,
-            "id": "src/event-query.ts:35466:inventorySerialEventKey",
+            "id": "src/event-query.ts:35478:inventorySerialEventKey",
             "kind": "ArrowFunction",
             "line": 868,
             "name": "inventorySerialEventKey"
@@ -51291,7 +51456,7 @@
           "column": 40,
           "file": "src/event-query.ts",
           "hasBody": true,
-          "id": "src/event-query.ts:35466:inventorySerialEventKey",
+          "id": "src/event-query.ts:35478:inventorySerialEventKey",
           "kind": "ArrowFunction",
           "line": 868,
           "name": "inventorySerialEventKey"
@@ -52407,7 +52572,7 @@
           "path": "src/scoped-fungibility.ts"
         },
         {
-          "occurrences": 4,
+          "occurrences": 6,
           "path": "src/scoped-reservations.ts"
         },
         {
@@ -53279,9 +53444,9 @@
               "column": 45,
               "file": "src/event-query.ts",
               "hasBody": true,
-              "id": "src/event-query.ts:35887:inventoryWhereaboutsEventKey",
+              "id": "src/event-query.ts:36099:inventoryWhereaboutsEventKey",
               "kind": "ArrowFunction",
-              "line": 874,
+              "line": 876,
               "name": "inventoryWhereaboutsEventKey",
               "reason": "resolved-call"
             }
@@ -53290,9 +53455,9 @@
             "column": 45,
             "file": "src/event-query.ts",
             "hasBody": true,
-            "id": "src/event-query.ts:35887:inventoryWhereaboutsEventKey",
+            "id": "src/event-query.ts:36099:inventoryWhereaboutsEventKey",
             "kind": "ArrowFunction",
-            "line": 874,
+            "line": 876,
             "name": "inventoryWhereaboutsEventKey"
           },
           "test": "test/event-query.test.ts"
@@ -53313,9 +53478,9 @@
           "column": 45,
           "file": "src/event-query.ts",
           "hasBody": true,
-          "id": "src/event-query.ts:35887:inventoryWhereaboutsEventKey",
+          "id": "src/event-query.ts:36099:inventoryWhereaboutsEventKey",
           "kind": "ArrowFunction",
-          "line": 874,
+          "line": 876,
           "name": "inventoryWhereaboutsEventKey"
         }
       ],
@@ -86024,9 +86189,9 @@
               "column": 1,
               "file": "src/historical-balance.ts",
               "hasBody": true,
-              "id": "src/historical-balance.ts:3618:replayInventoryHistoricalBalances",
+              "id": "src/historical-balance.ts:3797:replayInventoryHistoricalBalances",
               "kind": "FunctionDeclaration",
-              "line": 82,
+              "line": 84,
               "name": "replayInventoryHistoricalBalances",
               "reason": "resolved-call"
             },
@@ -86034,9 +86199,9 @@
               "column": 1,
               "file": "src/historical-balance.ts",
               "hasBody": true,
-              "id": "src/historical-balance.ts:14019:readPositionEntries",
+              "id": "src/historical-balance.ts:14394:readPositionEntries",
               "kind": "FunctionDeclaration",
-              "line": 273,
+              "line": 278,
               "name": "readPositionEntries",
               "reason": "resolved-call"
             },
@@ -86626,7 +86791,7 @@
               "column": 1,
               "file": "src/event-query.ts",
               "hasBody": true,
-              "id": "src/event-query.ts:33522:addInventoryStockPositionDependencyKeys",
+              "id": "src/event-query.ts:33531:addInventoryStockPositionDependencyKeys",
               "kind": "FunctionDeclaration",
               "line": 810,
               "name": "addInventoryStockPositionDependencyKeys",
@@ -87169,10 +87334,10 @@
               "column": 100,
               "file": "test/indexed-reservations.test.ts",
               "hasBody": true,
-              "id": "test/indexed-reservations.test.ts:32307:<anonymous@555>",
+              "id": "test/indexed-reservations.test.ts:33703:<anonymous@572>",
               "kind": "ArrowFunction",
-              "line": 555,
-              "name": "<anonymous@555>",
+              "line": 572,
+              "name": "<anonymous@572>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -87324,10 +87489,10 @@
               "column": 100,
               "file": "test/indexed-reservations.test.ts",
               "hasBody": true,
-              "id": "test/indexed-reservations.test.ts:32307:<anonymous@555>",
+              "id": "test/indexed-reservations.test.ts:33703:<anonymous@572>",
               "kind": "ArrowFunction",
-              "line": 555,
-              "name": "<anonymous@555>",
+              "line": 572,
+              "name": "<anonymous@572>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -88972,7 +89137,7 @@
               "column": 1,
               "file": "src/scoped-counts.ts",
               "hasBody": true,
-              "id": "src/scoped-counts.ts:7762:inventoryStorageSupportsSegmentedCounts",
+              "id": "src/scoped-counts.ts:7793:inventoryStorageSupportsSegmentedCounts",
               "kind": "FunctionDeclaration",
               "line": 112,
               "name": "inventoryStorageSupportsSegmentedCounts",
@@ -88983,7 +89148,7 @@
             "column": 1,
             "file": "src/scoped-counts.ts",
             "hasBody": true,
-            "id": "src/scoped-counts.ts:7762:inventoryStorageSupportsSegmentedCounts",
+            "id": "src/scoped-counts.ts:7793:inventoryStorageSupportsSegmentedCounts",
             "kind": "FunctionDeclaration",
             "line": 112,
             "name": "inventoryStorageSupportsSegmentedCounts"
@@ -89016,7 +89181,7 @@
           "column": 1,
           "file": "src/scoped-counts.ts",
           "hasBody": true,
-          "id": "src/scoped-counts.ts:7762:inventoryStorageSupportsSegmentedCounts",
+          "id": "src/scoped-counts.ts:7793:inventoryStorageSupportsSegmentedCounts",
           "kind": "FunctionDeclaration",
           "line": 112,
           "name": "inventoryStorageSupportsSegmentedCounts"
@@ -89624,10 +89789,10 @@
               "column": 79,
               "file": "test/indexed-reservations.test.ts",
               "hasBody": true,
-              "id": "test/indexed-reservations.test.ts:78894:<anonymous@1282>",
+              "id": "test/indexed-reservations.test.ts:80290:<anonymous@1299>",
               "kind": "ArrowFunction",
-              "line": 1282,
-              "name": "<anonymous@1282>",
+              "line": 1299,
+              "name": "<anonymous@1299>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -92496,7 +92661,7 @@
           "path": "src/scoped-availability.ts"
         },
         {
-          "occurrences": 1,
+          "occurrences": 2,
           "path": "src/scoped-reservations.ts"
         },
         {
@@ -99021,7 +99186,7 @@
           "path": "src/fungibility.ts"
         },
         {
-          "occurrences": 2,
+          "occurrences": 1,
           "path": "src/historical-balance.ts"
         },
         {
@@ -99575,10 +99740,10 @@
               "column": 77,
               "file": "test/indexed-reservations.test.ts",
               "hasBody": true,
-              "id": "test/indexed-reservations.test.ts:119030:<anonymous@1992>",
+              "id": "test/indexed-reservations.test.ts:120426:<anonymous@2009>",
               "kind": "ArrowFunction",
-              "line": 1992,
-              "name": "<anonymous@1992>",
+              "line": 2009,
+              "name": "<anonymous@2009>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -100612,7 +100777,7 @@
           "path": "src/fungibility.ts"
         },
         {
-          "occurrences": 78,
+          "occurrences": 96,
           "path": "src/historical-balance.ts"
         },
         {
@@ -101006,7 +101171,7 @@
           "path": "src/fungibility.ts"
         },
         {
-          "occurrences": 28,
+          "occurrences": 29,
           "path": "src/historical-balance.ts"
         },
         {
@@ -101696,7 +101861,7 @@
           "path": "src/fungibility.ts"
         },
         {
-          "occurrences": 5,
+          "occurrences": 6,
           "path": "src/historical-balance.ts"
         },
         {
@@ -101780,7 +101945,7 @@
           "path": "src/scoped-fungibility.ts"
         },
         {
-          "occurrences": 15,
+          "occurrences": 16,
           "path": "src/scoped-reservations.ts"
         },
         {
@@ -102033,7 +102198,7 @@
           "path": "src/fungibility.ts"
         },
         {
-          "occurrences": 2,
+          "occurrences": 3,
           "path": "src/historical-balance.ts"
         },
         {
@@ -104014,10 +104179,10 @@
               "column": 74,
               "file": "test/indexed-reservations.test.ts",
               "hasBody": true,
-              "id": "test/indexed-reservations.test.ts:128783:<anonymous@2128>",
+              "id": "test/indexed-reservations.test.ts:130179:<anonymous@2145>",
               "kind": "ArrowFunction",
-              "line": 2128,
-              "name": "<anonymous@2128>",
+              "line": 2145,
+              "name": "<anonymous@2145>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -106828,10 +106993,10 @@
               "column": 100,
               "file": "test/indexed-reservations.test.ts",
               "hasBody": true,
-              "id": "test/indexed-reservations.test.ts:32307:<anonymous@555>",
+              "id": "test/indexed-reservations.test.ts:33703:<anonymous@572>",
               "kind": "ArrowFunction",
-              "line": 555,
-              "name": "<anonymous@555>",
+              "line": 572,
+              "name": "<anonymous@572>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -107122,10 +107287,10 @@
               "column": 3,
               "file": "test/indexed-reservations.test.ts",
               "hasBody": true,
-              "id": "test/indexed-reservations.test.ts:92235:<anonymous@1479>",
+              "id": "test/indexed-reservations.test.ts:93631:<anonymous@1496>",
               "kind": "ArrowFunction",
-              "line": 1479,
-              "name": "<anonymous@1479>",
+              "line": 1496,
+              "name": "<anonymous@1496>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -108607,7 +108772,7 @@
           "path": "src/fungibility.ts"
         },
         {
-          "occurrences": 78,
+          "occurrences": 96,
           "path": "src/historical-balance.ts"
         },
         {
@@ -108997,7 +109162,7 @@
           "path": "src/fungibility.ts"
         },
         {
-          "occurrences": 28,
+          "occurrences": 29,
           "path": "src/historical-balance.ts"
         },
         {
@@ -109701,7 +109866,7 @@
           "path": "src/fungibility.ts"
         },
         {
-          "occurrences": 5,
+          "occurrences": 6,
           "path": "src/historical-balance.ts"
         },
         {
@@ -109785,7 +109950,7 @@
           "path": "src/scoped-fungibility.ts"
         },
         {
-          "occurrences": 15,
+          "occurrences": 16,
           "path": "src/scoped-reservations.ts"
         },
         {
@@ -110021,7 +110186,7 @@
           "path": "src/fungibility.ts"
         },
         {
-          "occurrences": 2,
+          "occurrences": 3,
           "path": "src/historical-balance.ts"
         },
         {
@@ -127693,5 +127858,5 @@
     ],
     "truncatedTypes": []
   },
-  "surfaceSha256": "797777e61e4a3e44860c607120a331be7ba153ff38aff51e71be46f20489f2c2"
+  "surfaceSha256": "40818a664f04a040e53fc1ec6c94c561195301af6adb7a22566a67810f5218d8"
 }

@@ -834,6 +834,7 @@
         "entrypoint.kernel.inventoryLotEventKey",
         "entrypoint.kernel.inventoryOutgoingGenealogyEventKey",
         "entrypoint.kernel.inventoryOutgoingLotEventKey",
+        "entrypoint.kernel.inventoryPlacementContentsKey",
         "entrypoint.kernel.inventoryPlacementEventKey",
         "entrypoint.kernel.inventoryRevisionEventKey",
         "entrypoint.kernel.inventoryRewrittenRevisionEventKey",
