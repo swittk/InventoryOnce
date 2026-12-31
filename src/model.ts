@@ -217,35 +217,29 @@ export function assertInventoryIdentity(value: string, label: string): void {
   }
 }
 
-/** Return a normalized copy with extra dimensions sorted and duplicate ids rejected. */
-export function normalizeInventoryStockPositionKey(
-  key: InventoryStockPositionKey
-): InventoryStockPositionKey {
+/** Check every scalar dimension of one position key without copying it. */
+function assertInventoryStockPositionKey(key: InventoryStockPositionKey): void {
   assertInventoryIdentity(key.itemId, "itemId");
   assertInventoryIdentity(key.itemRevisionId, "itemRevisionId");
-  if (key.placementNodeId !== undefined) {
-    assertInventoryIdentity(key.placementNodeId, "placementNodeId");
-  }
+  if (key.placementNodeId !== undefined) assertInventoryIdentity(key.placementNodeId, "placementNodeId");
   assertInventoryPositionPlacementOrWhereabouts(key);
-  for (const [label, value] of [
-    ["lotId", key.lotId],
-    ["serialId", key.serialId],
-    ["packagingRevisionId", key.packagingRevisionId],
-    ["statusId", key.statusId],
-    ["ownerId", key.ownerId],
-    ["custodianId", key.custodianId],
-    ["dispositionAuthorityId", key.dispositionAuthorityId],
-    ["transferId", key.transferId],
-    ["whereaboutsId", key.whereaboutsId],
-    ["lastPlacementNodeId", key.lastPlacementNodeId],
-  ] as const) {
-    if (value !== undefined) assertInventoryIdentity(value, label);
-  }
-  // Copy the caller-owned key so later mutation cannot change retained position truth.
-  if (key.qualifiedDimensions === undefined) return { ...key };
-  const { qualifiedDimensions, ...withoutQualifiedDimensions } = key;
-  // Empty qualified dimensions are semantic omission and must share one durable position identity.
-  if (qualifiedDimensions.length === 0) return withoutQualifiedDimensions;
+  // Replay names the same balance thousands of times, so keep this free of temporary arrays.
+  if (key.lotId !== undefined) assertInventoryIdentity(key.lotId, "lotId");
+  if (key.serialId !== undefined) assertInventoryIdentity(key.serialId, "serialId");
+  if (key.packagingRevisionId !== undefined) assertInventoryIdentity(key.packagingRevisionId, "packagingRevisionId");
+  if (key.statusId !== undefined) assertInventoryIdentity(key.statusId, "statusId");
+  if (key.ownerId !== undefined) assertInventoryIdentity(key.ownerId, "ownerId");
+  if (key.custodianId !== undefined) assertInventoryIdentity(key.custodianId, "custodianId");
+  if (key.dispositionAuthorityId !== undefined) assertInventoryIdentity(key.dispositionAuthorityId, "dispositionAuthorityId");
+  if (key.transferId !== undefined) assertInventoryIdentity(key.transferId, "transferId");
+  if (key.whereaboutsId !== undefined) assertInventoryIdentity(key.whereaboutsId, "whereaboutsId");
+  if (key.lastPlacementNodeId !== undefined) assertInventoryIdentity(key.lastPlacementNodeId, "lastPlacementNodeId");
+}
+
+/** Copy extra dimensions in stable order and reject duplicate ids. */
+function normalizeQualifiedDimensions(
+  qualifiedDimensions: readonly InventoryQualifiedDimension[]
+): readonly InventoryQualifiedDimension[] {
   // Copy each caller-owned element so later alias mutation cannot change retained position truth.
   const dimensions = qualifiedDimensions.map(
     /** Copy one item-defined dimension value into kernel-owned position truth. */
@@ -266,26 +260,32 @@ export function normalizeInventoryStockPositionKey(
     }
     previousDimensionId = dimension.dimensionId;
   }
-  return { ...key, qualifiedDimensions: dimensions };
+  return dimensions;
 }
 
+/** Return a normalized copy with extra dimensions sorted and duplicate ids rejected. */
+export function normalizeInventoryStockPositionKey(
+  key: InventoryStockPositionKey
+): InventoryStockPositionKey {
+  assertInventoryStockPositionKey(key);
+  // Copy the caller-owned key so later mutation cannot change retained position truth.
+  if (key.qualifiedDimensions === undefined) return { ...key };
+  const { qualifiedDimensions, ...withoutQualifiedDimensions } = key;
+  // Empty qualified dimensions are semantic omission and must share one durable position identity.
+  if (qualifiedDimensions.length === 0) return withoutQualifiedDimensions;
+  return { ...key, qualifiedDimensions: normalizeQualifiedDimensions(qualifiedDimensions) };
+}
 
 /** Enforce one honest current physical-placement representation on every stock position. */
 function assertInventoryPositionPlacementOrWhereabouts(
   key: InventoryStockPositionKey
 ): void {
   const hasPlacement = key.placementNodeId !== undefined;
-  const whereaboutsFields = [
-    key.whereaboutsId,
-    key.whereaboutsState,
-    key.lastPlacementNodeId,
-    key.detachedAtEpochMs,
-  ];
   const hasAnyWhereabouts =
-    whereaboutsFields.some(
-      /** Return whether one unresolved-whereabouts field is present. */
-      (value) => value !== undefined
-    ) ||
+    key.whereaboutsId !== undefined ||
+    key.whereaboutsState !== undefined ||
+    key.lastPlacementNodeId !== undefined ||
+    key.detachedAtEpochMs !== undefined ||
     key.missingAtEpochMs !== undefined;
   if (hasPlacement) {
     if (hasAnyWhereabouts) {
@@ -359,9 +359,10 @@ function qualifiedDimensionIdentityTuple(
 
 /** Stable deterministic identity used by projections, locks, maps, and tests. */
 export function inventoryStockPositionIdentity(
-  rawKey: InventoryStockPositionKey
+  key: InventoryStockPositionKey
 ): string {
-  const key = normalizeInventoryStockPositionKey(rawKey);
+  assertInventoryStockPositionKey(key);
+  const { qualifiedDimensions } = key;
   return JSON.stringify([
     key.itemId,
     key.itemRevisionId,
@@ -379,7 +380,8 @@ export function inventoryStockPositionIdentity(
     key.custodianId ?? null,
     key.dispositionAuthorityId ?? null,
     key.transferId ?? null,
-    key.qualifiedDimensions?.map(qualifiedDimensionIdentityTuple) ?? null,
+    qualifiedDimensions === undefined || qualifiedDimensions.length === 0
+      ? null : normalizeQualifiedDimensions(qualifiedDimensions).map(qualifiedDimensionIdentityTuple),
   ]);
 }
 

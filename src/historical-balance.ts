@@ -18,10 +18,14 @@ import {
 import {
   addInventoryMeasurements,
   inventoryMeasurementsAreZero,
-  negateInventoryMeasurements,
-  subtractInventoryMeasurements,
   type InventoryMeasurementVector,
 } from "./measurements.js";
+import {
+  addInventoryMeasurementTotals,
+  inventoryMeasurementTotalsFromVector,
+  materializeInventoryMeasurementTotals,
+  type InventoryMeasurementTotals,
+} from "./measurement-totals.js";
 import { inventoryMeasurementsConflictingAxis } from "./measurement-balance.js";
 import {
   inventoryStockPositionIdentity,
@@ -488,27 +492,29 @@ function replayBalanceHistories({
     for (const positionId of positions.keys()) openings.set(positionId, undefined);
     start = new Map([...positions.keys()].map(/** Complete history starts empty. */ (positionId) => [positionId, {}]));
   } else {
-    /** Balance before the first difference in physical time. */
-    const before = new Map<string, InventoryMeasurementVector | undefined>();
-    for (const [positionId, row] of published) {
-      openings.set(positionId, row?.measurements);
-      before.set(positionId, row?.measurements);
-      start.set(positionId, row === undefined ? {} : { balance: row.measurements });
-    }
+    /** Published balances rewound past every loaded movement, past the edit's time, and past the first difference. */
+    const rewound = new Map<string, RewoundBalance>();
+    for (const [positionId, row] of published) rewound.set(positionId, {
+      opening: rewindFrom(row), beforeEditTime: rewindFrom(row), beforeDifference: rewindFrom(row),
+      primaryAxisId: row?.measurements.primary.axisId,
+    });
     for (let index = 0; index < actual.length; index += 1) {
       const event = actual[index]!;
       for (const { position, measurementsDelta } of event.stockEffects) {
-        const positionId = inventoryStockPositionIdentity(position);
-        const layer = start.get(positionId);
-        if (layer === undefined) continue;
-        openings.set(positionId, withoutMovement(openings.get(positionId), measurementsDelta));
-        if (event.occurredAtEpochMs >= changesFromEpochMs) before.set(positionId, withoutMovement(before.get(positionId), measurementsDelta));
-        if (index >= shared) start.set(positionId, { balance: withoutMovement(layer.balance, measurementsDelta) });
+        const balance = rewound.get(inventoryStockPositionIdentity(position));
+        if (balance === undefined) continue;
+        balance.primaryAxisId ??= measurementsDelta.primary.axisId;
+        addInventoryMeasurementTotals(balance.opening, measurementsDelta, -1n);
+        if (event.occurredAtEpochMs >= changesFromEpochMs) addInventoryMeasurementTotals(balance.beforeEditTime, measurementsDelta, -1n);
+        if (index >= shared) addInventoryMeasurementTotals(balance.beforeDifference, measurementsDelta, -1n);
       }
     }
-    for (const balance of before.values()) {
+    for (const [positionId, { opening, beforeEditTime, beforeDifference, primaryAxisId }] of rewound) {
       // Shortage evidence names the event which opened it, so an entering shortage needs earlier history.
-      if (balance !== undefined && hasShortage(balance)) return undefined;
+      for (const { minor } of beforeEditTime.values()) if (minor < 0n) return undefined;
+      openings.set(positionId, rewoundMeasurements(opening, primaryAxisId));
+      const balance = rewoundMeasurements(beforeDifference, primaryAxisId);
+      start.set(positionId, balance === undefined ? {} : { balance });
     }
     for (const [positionId, { balance }] of start) {
       if (balance === undefined) continue;
@@ -582,9 +588,26 @@ function occurInOrder(events: readonly InventoryCommittedEvent[]): boolean {
   return true;
 }
 
-/** Remove one applied movement from a balance; undefined is zero. */
-function withoutMovement(balance: InventoryMeasurementVector | undefined, movement: InventoryMeasurementVector): InventoryMeasurementVector {
-  return balance === undefined ? negateInventoryMeasurements(movement) : subtractInventoryMeasurements(balance, movement);
+/** One published balance rewound to the three points the comparison needs. */
+interface RewoundBalance {
+  /** Before every loaded movement. */
+  readonly opening: InventoryMeasurementTotals;
+  /** Before the first physical time at which the histories can differ. */
+  readonly beforeEditTime: InventoryMeasurementTotals;
+  /** Before the first movement which differs in replay order. */
+  readonly beforeDifference: InventoryMeasurementTotals;
+  /** Schema of a balance published as zero, learned from its first movement. */
+  primaryAxisId: string | undefined;
+}
+
+/** Start rewinding one published row; an absent row is zero. */
+function rewindFrom(row: InventoryStockPosition | undefined): InventoryMeasurementTotals {
+  return row === undefined ? new Map() : inventoryMeasurementTotalsFromVector(row.measurements);
+}
+
+/** Store one rewound balance, or undefined when it was zero and nothing touched it. */
+function rewoundMeasurements(totals: InventoryMeasurementTotals, primaryAxisId: string | undefined): InventoryMeasurementVector | undefined {
+  return primaryAxisId === undefined || totals.size === 0 ? undefined : materializeInventoryMeasurementTotals(totals, primaryAxisId);
 }
 
 /** True when any measured axis is below zero. */
