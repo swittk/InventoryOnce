@@ -1441,7 +1441,8 @@ interface InventoryHistoricalMovementCoverage {
 /** Reduce an exact balance to the facts that can change what a later movement meant. */
 function inventoryBalanceCoverage(balance: InventoryMeasurementTotals | undefined, primaryAxisId: string): string {
   if (balance === undefined) return "";
-  let coverage = (balance.get(primaryAxisId)?.minor ?? 0n) > 0n ? "+" : "";
+  /** One entry per short axis. */
+  const shortages: string[] = [];
   for (const [axisId, { minor, decimals }] of balance) {
     if (minor >= 0n) continue;
     /** Shortage has one spelling regardless of trailing decimal zeros. */
@@ -1451,9 +1452,11 @@ function inventoryBalanceCoverage(balance: InventoryMeasurementTotals | undefine
       digits /= 10n;
       scale--;
     }
-    coverage += JSON.stringify([axisId, String(digits), scale]);
+    shortages.push(JSON.stringify([axisId, String(digits), scale]));
   }
-  return coverage;
+  // Totals keep axes in first-use order, which can differ between two histories with the same balance.
+  if (shortages.length > 1) shortages.sort();
+  return ((balance.get(primaryAxisId)?.minor ?? 0n) > 0n ? "+" : "") + shortages.join("");
 }
 
 /** Actual and proposed shortage walks for one correction or historical insertion. */

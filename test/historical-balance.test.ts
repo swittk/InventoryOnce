@@ -270,6 +270,29 @@ describe("historical edits compared through their own balances", () => {
     expect(published).toEqual(replayed);
   });
 
+  it("ignores the order in which measured axes became short", async () => {
+    const [item] = catalog.itemRevisions;
+    const weight = item!.independentAxes[0]!;
+    const inventory = createInventoryOnce({
+      catalog: defineInventoryCatalog({ itemRevisions: [defineInventoryItem({ ...item!, independentAxes: [weight, { ...weight, axisId: "area", unit: unitCode("sqm") }] })], activeItemRevisionIds: catalog.activeItemRevisionIds }),
+      storage: createInMemoryInventoryDurableStorage(), clock: { nowEpochMs: () => time0 + 100 }, deficitPolicy: InventoryDeficitPolicy.Record,
+    });
+    const from = { itemId: "cloth", placementNodeId: "shelf" };
+    /** Record one missing piece measured on each axis, in the given order. */
+    const missing = (operationId: string, axes: readonly (readonly [axisId: string, unit: string])[], omittedAssertionIds: readonly string[] = []) => inventory.stock.recordHistorical({
+      operationId, occurredAtEpochMs: time0 + 90, reason: "Found the paper record.", omittedAssertionIds,
+      assertions: axes.map(([axisId, unit], index) => ({
+        assertionId: operationId + "-" + index,
+        assert: (plans) => plans.issue({ occurredAtEpochMs: time0 + 10 + index, from, amount: measuredStockAmount("1", "piece", [{ axisId, value: "1", unit }]) }),
+      })),
+    });
+    await missing("first", [["weight", "kg"], ["area", "sqm"]]);
+    const later = await inventory.stock.issue({ operationId: "later", occurredAtEpochMs: time0 + 40, from, amount: stockAmount("1", "piece") });
+    const { event } = await missing("swapped", [["area", "sqm"], ["weight", "kg"]], ["first-0", "first-1"]);
+    expect(event.historicalImpact?.affectedEventIds).toHaveLength(4);
+    expect(event.historicalImpact?.affectedEventIds).not.toContain(later.event.eventId);
+  });
+
   it.each([20, 200])("edits the newest of %i shared receipts without rereading the others", async (receipts) => {
     /** Rows returned while planning, by document family. */
     const read = new Map<string, number>();
