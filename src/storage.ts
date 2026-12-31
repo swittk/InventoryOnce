@@ -1735,6 +1735,8 @@ export class InMemoryInventoryDurableStorage
         if (owner !== undefined) includePosition(inventoryStockPositionIdentity(owner.key));
       }
     }
+    // An edit can replace the digits of a row without moving stock.
+    for (const { key } of event.historicalImpact?.restatedPositions ?? []) includePosition(inventoryStockPositionIdentity(key));
     const trial = createInMemoryInventorySegmentedPositionStore({ positions, positiveLayerStarts: starts, revision: baseRevision });
     trial.applyStockEffects({ expectedRevision: baseRevision, nextRevision, event, deficitPolicy,
       /** Conserved serial arrivals retain the same binding authority as canonical admission. */

@@ -11,6 +11,7 @@ import { planInventoryFungibilityRecordingAllocationInContext } from "./fungibil
 import { commitInventoryReservationOperation, readInventoryScopedReservationFeasibility, readInventoryScopedGlobalAvailability } from "./scoped-reservations.js";
 import type { InventoryReservationStockContext } from "./reservation-stock.js";
 import { inventoryStorageSupportsSegmentedMetadata } from "./segmented-metadata.js";
+import { inventoryStorageSupportsPositionHistory } from "./position-history.js";
 import { inventoryStorageSupportsSegmentedReservations } from "./reservation-storage.js";
 import type { InventoryPackagingDefinitionRevision } from "./catalog.js";
 import { InventoryApplyingOperationConflictError, InventoryWorldRevisionConflictError, type InventoryDurableOperation } from "./storage.js";
@@ -11741,8 +11742,8 @@ class InventoryOnceReadImplementation implements InventoryOnceReadApi {
     return queryInventoryProjectionEvents((await this.world()).projection, input);
   }
 
-  /** Stream immutable postings at the first observed cut, even if a writer appends between pages. */
-  private async *retainedEvents(keys: readonly string[]): AsyncGenerator<InventoryCommittedEvent> {
+  /** Stream immutable postings at the given or first observed cut, even if a writer appends between pages. */
+  private async *retainedEvents(keys: readonly string[], cut?: number): AsyncGenerator<InventoryCommittedEvent> {
     const { storage } = requireInventoryOnceInternals(this.owner);
     if (!inventoryStorageSupportsEventQuery(storage)) {
       const projection = (await this.world()).projection;
@@ -11750,7 +11751,7 @@ class InventoryOnceReadImplementation implements InventoryOnceReadApi {
         yield projection.events[projection.eventIdsBySequence[String(sequence)]!]!;
       return;
     }
-    let through: number | undefined;
+    let through = cut;
     let afterRecordSequence: number | undefined;
     do {
       const page = await storage.queryInventoryEventsByResourceKeys({
@@ -11793,7 +11794,17 @@ class InventoryOnceReadImplementation implements InventoryOnceReadApi {
         rows.set(id, event);
       else rows.delete(id);
     }
-    for await (const event of this.retainedEvents(inventoryEventDayKeys(from, through))) {
+    const { storage } = requireInventoryOnceInternals(this.owner);
+    let cut: number | undefined;
+    let last = through;
+    // An open-ended window would otherwise name every future day.
+    if (inventoryStorageSupportsPositionHistory(storage) && inventoryStorageSupportsKeyedCatalog(storage)) {
+      cut = (await storage.readSegmentedStockHead()).recordSequence;
+      last = Math.min(through, await storage.readInventoryOccurrenceBound(cut) ?? through);
+      if (from > last) return [];
+    }
+    const keys = inventoryStorageSupportsEventQuery(storage) ? inventoryEventDayKeys(from, last) : [];
+    for await (const event of this.retainedEvents(keys, cut)) {
       if (event.correction) retain(roots, event.correction.correctsEventId, event.correctionReplacement);
       else if (event.historicalRepair) {
         for (const id of event.historicalRepair.omittedAssertionIds) embedded.delete(id);

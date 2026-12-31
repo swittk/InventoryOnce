@@ -12,9 +12,9 @@ import {
   addInventoryMeasurements,
   assertInventoryMeasurementsFollowPrimarySign,
   inventoryMeasurementsAreZero,
-  inventoryMeasurementsEqual,
   inventoryMeasurementsFingerprint,
   nonNegativeInventoryMeasurements,
+  subtractInventoryMeasurements,
   zeroInventoryMeasurements,
 } from "./measurements.js";
 import { InventoryDeficitPolicy } from "./projection.js";
@@ -886,7 +886,7 @@ export class InMemoryInventorySegmentedPositionStore
     for (const row of input.event.historicalImpact?.restatedPositions ?? []) {
       const id = inventoryStockPositionIdentity(row.key);
       const current = nextRows.has(id) ? nextRows.get(id) : this.positions.get(id);
-      if (!current || !inventoryMeasurementsEqual(current.measurements, row.measurements))
+      if (!current || !inventoryMeasurementsAreZero(subtractInventoryMeasurements(current.measurements, row.measurements)))
         throw new Error("Historical precision differs from physical stock.");
       nextRows.set(id, row);
     }

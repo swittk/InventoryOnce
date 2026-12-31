@@ -629,22 +629,27 @@ interface ScaleNeedsEarlierHistoryInput {
 }
 
 /**
- * A row keeps the finest scale used since it was last empty.
- * Its published scale cannot say whether an edited or an earlier movement supplied that precision.
+ * A row keeps the finest scale and every measured axis used since it was last empty.
+ * The published row cannot say whether an edited or an earlier movement supplied them.
  */
 function scaleNeedsEarlierHistory({ evidence, start, actual, proposed }: ScaleNeedsEarlierHistoryInput): boolean {
   for (const [positionId, { balance }] of start) {
     const emptied = actual.get(positionId)!.emptied === true;
-    if (emptied !== (proposed.get(positionId)!.emptied === true) && balance !== undefined && finestScale(balance) > 0) return true;
+    if (emptied !== (proposed.get(positionId)!.emptied === true) && balance !== undefined &&
+        (finestScale(balance) > 0 || balance.independent.length !== 0)) return true;
   }
-  /** Finest remaining scale by balance. */
-  const kept = new Map<string, number>();
+  /** Replacement movement by balance. */
+  const kept = new Map<string, InventoryMeasurementVector>();
   for (const { stockEffects } of evidence.after) {
-    for (const { position, measurementsDelta } of stockEffects) kept.set(inventoryStockPositionIdentity(position), coarsestScale(measurementsDelta));
+    for (const { position, measurementsDelta } of stockEffects) kept.set(inventoryStockPositionIdentity(position), measurementsDelta);
   }
   for (const { stockEffects } of evidence.before) {
     for (const { position, measurementsDelta } of stockEffects) {
-      if (finestScale(measurementsDelta) > (kept.get(inventoryStockPositionIdentity(position)) ?? 0)) return true;
+      const replacement = kept.get(inventoryStockPositionIdentity(position));
+      if (finestScale(measurementsDelta) > (replacement === undefined ? 0 : coarsestScale(replacement))) return true;
+      for (const { axisId } of measurementsDelta.independent) {
+        if (!replacement?.independent.some(/** The edit still measures this axis. */ (axis) => axis.axisId === axisId)) return true;
+      }
     }
   }
   return false;

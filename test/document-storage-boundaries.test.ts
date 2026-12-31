@@ -782,6 +782,10 @@ it('keeps superseded movement dates and exact lot selections scoped after reopen
     expect(await read.effectiveStockMovements(occurrence * day, occurrence * day)).toMatchObject([{ eventId: root.event.eventId }]);
   }
   expect(await read.effectiveStockMovements(2 * day, 2 * day)).toEqual([]);
+  // An open-ended window names only days the journal has reached.
+  const postings = vi.spyOn(port, 'readJournalPostings');
+  expect(await read.effectiveStockMovements(0, Number.MAX_SAFE_INTEGER)).toHaveLength(2);
+  for (const [{ resourceKeys }] of postings.mock.calls) expect(resourceKeys.length).toBeLessThan(10);
   expect(await read.eventsById([root.event.eventId, other.event.eventId])).toEqual(
     new Map([root.event, other.event].map(event => [event.eventId, event])));
 });

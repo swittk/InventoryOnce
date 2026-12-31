@@ -15,6 +15,7 @@ import {
   type InventoryTraceabilityRelationChange,
 } from "./events.js";
 import {
+  addInventoryMeasurements,
   inventoryMeasurementsAreZero,
   inventoryMeasurementsFingerprint,
   subtractInventoryMeasurements,
@@ -326,18 +327,11 @@ function createCorrectionStockEffects(
       actualMeasurements
     );
     const unchanged = inventoryMeasurementsAreZero(delta);
-    // Adding a signed delta preserves the greater scale. A zero delta is omitted entirely.
-    if (actualPosition && desiredPosition) {
-      const before = actualMeasurements.primary.quantity.decimals;
-      const after = desiredMeasurements.primary.quantity.decimals;
-      if (before > after || (unchanged && before < after) || desiredMeasurements.independent.some(
-        /** Independent axes have their own precision. */
-        (axis, index) => {
-          const prior = actualMeasurements.independent[index]!.quantity.decimals;
-          return prior > axis.quantity.decimals || (unchanged && prior < axis.quantity.decimals);
-        }
-      )) restatedPositions.push(desiredPosition);
-    }
+    const desiredText = inventoryMeasurementsFingerprint(desiredMeasurements);
+    // Adding a signed delta keeps the greater scale and leaves an axis the edit removed at zero.
+    if (actualPosition && desiredPosition && desiredText !== inventoryMeasurementsFingerprint(
+      unchanged ? actualMeasurements : addInventoryMeasurements(actualMeasurements, delta)
+    )) restatedPositions.push(desiredPosition);
     if (unchanged) continue;
     if (delta.primary.quantity.amountMinor === 0) {
       throw new Error(
@@ -352,8 +346,7 @@ function createCorrectionStockEffects(
       measurementsDelta: delta,
       metadata: {
         correctionActual: inventoryMeasurementsFingerprint(actualMeasurements),
-        correctionDesired:
-          inventoryMeasurementsFingerprint(desiredMeasurements),
+        correctionDesired: desiredText,
       },
     });
   }

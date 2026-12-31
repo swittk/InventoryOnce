@@ -42,8 +42,8 @@ import {
   addInventoryMeasurements,
   assertInventoryMeasurementsFollowPrimarySign,
   inventoryMeasurementsAreZero,
-  inventoryMeasurementsEqual,
   nonNegativeInventoryMeasurements,
+  subtractInventoryMeasurements,
   zeroInventoryMeasurements,
 } from "./measurements.js";
 import {
@@ -970,7 +970,7 @@ function applyInventoryCommittedEventInternal(
   for (const row of stockEvent.historicalImpact?.restatedPositions ?? []) {
     const id = inventoryStockPositionIdentity(row.key);
     const current = positions[id];
-    if (!current || !inventoryMeasurementsEqual(current.measurements, row.measurements))
+    if (!current || !inventoryMeasurementsAreZero(subtractInventoryMeasurements(current.measurements, row.measurements)))
       throw new Error("Historical precision differs from physical stock.");
     setInventorySparseRecordValue(positions, id, row);
   }

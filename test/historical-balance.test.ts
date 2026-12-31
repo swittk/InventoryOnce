@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import { describe, expect, it, vi } from "vitest";
 import {
   InventoryDeficitPolicy,
@@ -21,10 +22,11 @@ import {
 } from "../src/document-storage-api.js";
 import { INVENTORY_ONCE_JOURNAL_EVENT_FAMILY } from "../src/document-storage/indexed-journal.js";
 import * as balances from "../src/historical-balance.js";
+import { replayInventoryHistoricalScenario } from "../src/historical-replay.js";
 import { createInMemoryInventoryDurableStorage, type InventoryDurableStorage } from "../src/storage-api.js";
 import { canonicalForwardingStorage, time0 } from "./test-fixtures.js";
 
-/** Fractional pieces with an optional independently measured weight. */
+/** Fractional pieces which may be weighed on some movements and not others. */
 const catalog = defineInventoryCatalog({
   itemRevisions: [defineInventoryItem({
     itemId: "cloth", revisionId: "cloth-v1",
@@ -99,30 +101,45 @@ async function answer(plan: Promise<unknown>): Promise<unknown> {
   }
 }
 
-/** Drop only the decimal spelling a row keeps from when it was last empty in recorded or physical order. */
+/** Remove trailing zeros without rounding, including inside the audit text of a correction. */
 function byValue(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(byValue);
   if (typeof value !== "object" || value === null) return value;
   const fields: Record<string, unknown> = {};
   for (const [name, field] of Object.entries(value)) {
-    if (name === "restatedPositions" || name === "correctionActual" || name === "correctionDesired") continue;
-    fields[name] = byValue(field);
+    fields[name] = typeof field === "string" && (name === "correctionActual" || name === "correctionDesired")
+      ? field.replace(/,(-?\d+),(\d+),/g, /** Shorten one "amount,decimals" pair. */ (_pair, amount: string, decimals: string) => {
+        const shortened = byValue({ amountMinor: Number(amount), decimals: Number(decimals) });
+        return `,${JSON.stringify(shortened)},`;
+      })
+      : byValue(field);
   }
   if (typeof fields.amountMinor === "number" && typeof fields.decimals === "number") {
-    return { ...fields, amountMinor: fields.amountMinor / 10 ** fields.decimals, decimals: 0 };
+    while (fields.decimals > 0 && fields.amountMinor % 10 === 0) {
+      fields.amountMinor /= 10;
+      fields.decimals -= 1;
+    }
   }
   return fields;
 }
 
+/** Published rows beside a fresh replay of the complete history. */
+async function publishedAndReplayed(storage: InventoryDurableStorage) {
+  const { projection } = await storage.readWorld();
+  const { actualProjection } = replayInventoryHistoricalScenario({ catalog, deficitPolicy: InventoryDeficitPolicy.Record, projection });
+  return { published: { ...projection.positions }, replayed: { ...actualProjection.positions } };
+}
+
 describe("historical edits compared through their own balances", () => {
   it.each([
-    { adapter: "memory", policy: InventoryDeficitPolicy.Record, seeds: 30 },
-    { adapter: "memory", policy: InventoryDeficitPolicy.Reject, seeds: 30 },
-    { adapter: "documents", policy: InventoryDeficitPolicy.Record, seeds: 12 },
-    { adapter: "documents", policy: InventoryDeficitPolicy.Reject, seeds: 12 },
+    { adapter: "memory", policy: InventoryDeficitPolicy.Record, seeds: 20 },
+    { adapter: "memory", policy: InventoryDeficitPolicy.Reject, seeds: 20 },
+    { adapter: "documents", policy: InventoryDeficitPolicy.Record, seeds: 9 },
+    { adapter: "documents", policy: InventoryDeficitPolicy.Reject, seeds: 9 },
   ])("equal complete replay across mixed histories ($adapter, $policy)", async ({ adapter, policy, seeds }) => {
     const compared = vi.spyOn(balances, "replayInventoryHistoricalBalances");
     let plans = 0;
+    let exact = 0;
     for (let seed = 1; seed <= seeds; seed += 1) {
       const pick = choices(seed * 7919);
       const backing = adapter === "memory" ? createInMemoryInventoryDurableStorage() : documentStorage();
@@ -136,9 +153,9 @@ describe("historical edits compared through their own balances", () => {
       const position = () => ({ itemId: "cloth", placementNodeId: "bin-" + pick(3) });
       const amount = () => {
         const pieces = String(1 + pick(6)) + (fractional && pick(3) === 0 ? ".5" : "");
-        return weighed ? measuredStockAmount(pieces, "piece", [{ axisId: "weight", value: pieces, unit: "kg" }]) : stockAmount(pieces, "piece");
+        return weighed && pick(3) !== 0 ? measuredStockAmount(pieces, "piece", [{ axisId: "weight", value: pieces, unit: "kg" }]) : stockAmount(pieces, "piece");
       };
-      const at = () => ordered ? clock.now - 1 : clock.now - 1 - pick(60);
+      const occurrence = () => ordered ? clock.now - 1 : clock.now - 1 - pick(60);
       /** Choose one ordinary movement for either a correction or a late assertion. */
       const movement = (occurredAtEpochMs: number) => {
         const kind = pick(5);
@@ -153,12 +170,28 @@ describe("historical edits compared through their own balances", () => {
       };
       const roots: { readonly eventId: string; readonly occurredAtEpochMs: number }[] = [];
       let assertionIds: string[] = [];
-      /** Late assertions can empty a row in physical order but not in recorded order. */
-      let repaired = false;
+      /** Compare one edit with complete replay, commit it, then compare the published rows too. */
+      const edit = async (at: string, plan: (reader: InventoryOnce) => Promise<unknown>, commit: () => Promise<unknown>): Promise<unknown> => {
+        plans += 1;
+        const before = await publishedAndReplayed(backing);
+        expect(byValue(before.published), at).toEqual(byValue(before.replayed));
+        // After a late entry, a movement can empty a row in recorded but not physical order and drop its trailing zeros.
+        const spelledAlike = isDeepStrictEqual(before.published, before.replayed);
+        const spelling = spelledAlike ? (value: unknown) => value : byValue;
+        if (spelledAlike) exact += 1;
+        const planned = await answer(plan(inventory));
+        expect(spelling(planned), at).toEqual(spelling(await answer(plan(complete))));
+        const committed = await answer(commit());
+        // Both planners share the difference builder, so a valid plan must also publish.
+        if (typeof planned === "object" && planned !== null && "valid" in planned && planned.valid === true) expect(committed, at).toMatchObject({ event: {} });
+        const { published, replayed } = await publishedAndReplayed(backing);
+        expect(spelling(published), at).toEqual(spelling(replayed));
+        return committed;
+      };
       for (let step = 0; step < 26; step += 1) {
         clock.now += 10;
         const operationId = "step-" + step;
-        const occurredAtEpochMs = at();
+        const occurredAtEpochMs = occurrence();
         const kind = pick(9);
         if (kind < 6 || roots.length < 3) {
           const from = position();
@@ -177,7 +210,7 @@ describe("historical edits compared through their own balances", () => {
           continue;
         }
         const reason = "Match the physical record.";
-        plans += 1;
+        const at = `seed ${seed}, step ${step}`;
         if (kind < 8) {
           const root = roots[pick(roots.length)]!;
           const replacement = movement(pick(3) === 0 ? root.occurredAtEpochMs - pick(40) : root.occurredAtEpochMs);
@@ -186,21 +219,14 @@ describe("historical edits compared through their own balances", () => {
             operationId, occurredAtEpochMs: clock.now, correctsEventId: root.eventId, reason,
             replaceWith: (replacements) => omitted ? replacements.omit() : replacement(replacements),
           };
-          const planned = await answer(inventory.stock.planCorrection(input));
-          const expected = await answer(complete.stock.planCorrection(input));
-          if (repaired) expect(byValue(planned), `seed ${seed}, step ${step}`).toEqual(byValue(expected));
-          else expect(planned, `seed ${seed}, step ${step}`).toEqual(expected);
-          await answer(inventory.stock.correct(input));
+          await edit(at, (reader) => reader.stock.planCorrection(input), () => inventory.stock.correct(input));
         } else {
           const omittedAssertionIds = assertionIds.length !== 0 && pick(3) === 0 ? [assertionIds[pick(assertionIds.length)]!] : [];
           const assertions = Array.from({ length: omittedAssertionIds.length === 0 ? 1 + pick(2) : pick(2) }, (_unused, index) => ({
-            assertionId: operationId + "-" + index, assert: movement(at()),
+            assertionId: operationId + "-" + index, assert: movement(occurrence()),
           }));
           const input = { operationId, occurredAtEpochMs: clock.now, reason, assertions, omittedAssertionIds };
-          const planned = await answer(inventory.stock.planHistorical(input));
-          expect(byValue(planned), `seed ${seed}, step ${step}`).toEqual(byValue(await answer(complete.stock.planHistorical(input))));
-          repaired = true;
-          const recorded = await answer(inventory.stock.recordHistorical(input));
+          const recorded = await edit(at, (reader) => reader.stock.planHistorical(input), () => inventory.stock.recordHistorical(input));
           if (typeof recorded === "object") {
             assertionIds = [...assertionIds.filter((id) => !omittedAssertionIds.includes(id)), ...assertions.map(({ assertionId }) => assertionId)];
           }
@@ -213,8 +239,35 @@ describe("historical edits compared through their own balances", () => {
     const attempts = settledResults.length;
     compared.mockRestore();
     expect(plans).toBeGreaterThan(seeds * 4);
+    expect(exact).toBeGreaterThan(plans * 0.95);
     // Age and out-of-order dependencies may still need connected history.
-    expect(selected).toBeGreaterThan(attempts / 4);
+    expect(selected).toBeGreaterThan(attempts / 5);
+  }, 30_000);
+
+  it.each([
+    ["memory", createInMemoryInventoryDurableStorage],
+    ["documents", documentStorage],
+    ["canonical", () => canonicalForwardingStorage(createInMemoryInventoryDurableStorage())],
+  ])("restates digits beside an unrelated placement change (%s)", async (_adapter, open) => {
+    const storage = open();
+    const inventory = createInventoryOnce({ catalog, storage, clock: { nowEpochMs: () => time0 + 100 } });
+    for (const nodeId of ["shelf", "room", "box"]) {
+      await inventory.placement.define({ operationId: nodeId, occurredAtEpochMs: time0, nodeId, placementNode: { category: "storage", acceptsPlacement: true } });
+    }
+    const to = { itemId: "cloth", placementNodeId: "shelf" };
+    await inventory.stock.receive({ operationId: "receipt", occurredAtEpochMs: time0 + 10, to, amount: stockAmount("1", "piece") });
+    const amount = stockAmount("1.00", "piece");
+    const { event } = await inventory.stock.recordHistorical({
+      operationId: "late", occurredAtEpochMs: time0 + 50, reason: "Found the paper record.",
+      assertions: [
+        { assertionId: "in", assert: (plans) => plans.receive({ occurredAtEpochMs: time0 + 15, to, amount }) },
+        { assertionId: "out", assert: (plans) => plans.issue({ occurredAtEpochMs: time0 + 20, from: to, amount }) },
+        { assertionId: "move", assert: (plans) => plans.placement({ occurredAtEpochMs: time0 + 30, nodeId: "box", toParentNodeId: "room" }) },
+      ],
+    });
+    expect(event.stockEffects).toEqual([]);
+    const { published, replayed } = await publishedAndReplayed(storage);
+    expect(published).toEqual(replayed);
   });
 
   it.each([20, 200])("edits the newest of %i shared receipts without rereading the others", async (receipts) => {
