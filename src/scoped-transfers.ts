@@ -24,7 +24,7 @@ import { applyInventoryReservationStockEvent, readInventoryReservationDependenci
 import { inventoryStorageSupportsSegmentedStockEventCommit, type InventorySegmentedStockEventCommitCapability } from "./segmented-state.js";
 import {
   inventoryStorageSupportsEventQuery, InventoryApplyingOperationConflictError, InventoryWorldRevisionConflictError,
-  type InventoryDurableOperation, type InventoryDurableStorage, type InventoryOperationReceipt,
+  type InventoryOperationRead, type InventoryDurableOperation, type InventoryDurableStorage, type InventoryOperationReceipt,
 } from "./storage.js";
 import {
   applyInventoryTransferLifecycleEvent, assertInventoryTransferPrepareRetainedIntent, createInventoryTransferPrepareEvent, createInventoryTransferDispatchEvent, createInventoryTransferReceiveEvent,
@@ -145,9 +145,9 @@ export async function commitInventoryScopedTransferOperation(
     return transfer;
   };
   /** Look up durable or journal-only identity separately from authoritative intent and repair. */
-  const readRetained = async (): Promise<InventoryDurableOperation | undefined | null> => {
+  const readRetained = async (capture?: InventoryOperationRead): Promise<InventoryDurableOperation | undefined | null> => {
     /** A matching receipt can appear while the exact journal lookup observes a peer publication. */
-    let retained = await storage.readOperation(operationId);
+    let retained = await storage.readOperation(operationId, capture);
     if (retained === undefined) {
       // Without exact journal identity lookup, new native work cannot be distinguished from a kernel retry.
       if (eventQuery === undefined) return null;
@@ -173,15 +173,17 @@ export async function commitInventoryScopedTransferOperation(
   };
 
   for (let attempt = 0; attempt < 8; attempt += 1) {
-    const retained = await replay(await readRetained());
+    const capture: InventoryOperationRead = {};
+    const retained = await replay(await readRetained(capture));
     if (retained === null) return undefined;
     if (retained !== undefined) return retained;
-    const head = await storage.readSegmentedStockHead();
+    const head = await (capture.snapshot ?? storage).readSegmentedStockHead();
     /** Once storage begins publication, non-conflict failures remain visible for explicit repair. */
     let publicationAttempted = false;
     try {
       const transfer = await storage.readSegmentedTransfer(transferId);
       const context = await prepareInventoryScopedCatalog({
+        ...capture,
         storage,
         ...(input.catalog === undefined ? {} : { configuredCatalog: input.catalog }),
         keys: inventoryScopedTransferCatalogKeys(command, transfer),
@@ -198,6 +200,7 @@ export async function commitInventoryScopedTransferOperation(
       publicationAttempted = true;
       let needsWorldProjection = false;
       const committed = await storage.commitSegmentedStockEvent({
+        ...capture,
         operationId, intentFingerprint, recordedAtEpochMs,
         catalogRoot: head.catalogRoot,
         ...(context.initialCatalog === undefined ? {} : { initialCatalog: context.initialCatalog }),

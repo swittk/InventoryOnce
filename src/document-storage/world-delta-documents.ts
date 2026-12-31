@@ -149,7 +149,7 @@ export class InventoryOnceWorldDeltaDocuments {
   /** Freeze one exact plan; report a competing same-id row without modifying the retained row. */
   async stage(input: InventoryOnceWorldDeltaStageInput, id = this.id(input.baseRevision, input.operationId)): Promise<boolean> {
     const row = this.stageRow(input);
-    await this.documents.create(INVENTORY_ONCE_WORLD_DELTA_FAMILY, id, row);
+    if (await this.documents.create(INVENTORY_ONCE_WORLD_DELTA_FAMILY, id, row) === 'created') return true;
     return this.matchesStageRow(row, id);
   }
 
@@ -182,7 +182,7 @@ export class InventoryOnceWorldDeltaDocuments {
     readonly recordedAtEpochMs: number;
   } | 'changed-plan' | 'contended'> {
     const id = this.id(head.revision, event.operationId);
-    await this.documents.create(INVENTORY_ONCE_WORLD_DELTA_FAMILY, id, this.stageRow({
+    const row = this.stageRow({
       operationId: event.operationId,
       intentFingerprint,
       previousDeltaId: head.worldDeltaHeadId,
@@ -191,7 +191,10 @@ export class InventoryOnceWorldDeltaDocuments {
       recordedAtEpochMs,
       event,
       statePlan,
-    }));
+    });
+    // Seed both repair passes only with a confirmed create. A collision belongs to the first writer.
+    if (await this.documents.create(INVENTORY_ONCE_WORLD_DELTA_FAMILY, id, row) === 'created')
+      this.cachedDelta = { id, value: this.decode(row) };
     const retained = await this.readPublished(id);
     if (retained.operationId !== event.operationId || retained.intentFingerprint !== intentFingerprint ||
         retained.previousDeltaId !== head.worldDeltaHeadId || retained.baseRevision !== head.revision ||

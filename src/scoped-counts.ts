@@ -1,3 +1,4 @@
+import type { InventoryOperationRead } from "./storage.js";
 import type { InventoryCatalogLookup } from "./catalog-lookup.js";
 import { inventoryCatalogBootstrapIsAvailable, prepareInventoryScopedCatalog, inventoryCatalogKeysForStockLines, inventoryCatalogKeysForEvents, type InventoryScopedCatalogContext } from "./scoped-catalog-context.js";
 import { InventoryCatalogRecordKind, InventoryCatalogRevisionConflictError, type InventoryCatalogKey } from "./keyed-catalog-contract.js";
@@ -28,7 +29,7 @@ export interface InventorySegmentedCountState {
 }
 
 /** Identities for one indexed count-state read. */
-export interface ReadInventorySegmentedCountStateInput {
+export interface ReadInventorySegmentedCountStateInput extends InventoryOperationRead {
   /** Count whose current row is required. */
   readonly countId: string;
   /** Lifecycle operation whose immutable intent is required. */
@@ -36,7 +37,7 @@ export interface ReadInventorySegmentedCountStateInput {
 }
 
 /** One head-bound count lifecycle publication, optionally changing stock. */
-export interface CommitInventorySegmentedCountOperationInput {
+export interface CommitInventorySegmentedCountOperationInput extends InventoryOperationRead {
   /** Captured versioned catalogue commitment used by the semantic count planner. */
   readonly catalogRoot: string;
   /** Configured genesis definitions while the catalogue root is empty and no journal record exists; eventless world revisions may already exist. */
@@ -226,10 +227,10 @@ export async function runInventoryCountOperation(
 ): Promise<CommitInventoryCountOperationResult | InventoryCountReconciliationPreview> {
   const { storage, operationId, countId, intentFingerprint, clock, deficitPolicy, plan } = input;
   /** Stop stale native or canonical preparation before repricing an already frozen start. */
-  const prepareStartMetadata = async (preparation: PrepareInventorySegmentedCountStartInput): Promise<InventoryMetadata | undefined> => {
+  const prepareStartMetadata = async (preparation: PrepareInventorySegmentedCountStartInput, capture?: InventoryOperationRead): Promise<InventoryMetadata | undefined> => {
     if (!inventoryStorageSupportsSegmentedCounts(storage) || storage.prepareSegmentedCountStart === undefined) return undefined;
     // The existing recovery handler checks exact intent and resumes the retained plan on either route.
-    if (await storage.readOperation(operationId) !== undefined) throw new InventoryCountScopeChangedError();
+    if (await storage.readOperation(operationId, capture) !== undefined) throw new InventoryCountScopeChangedError();
     return storage.prepareSegmentedCountStart(preparation);
   };
   if (inventoryStorageSupportsSegmentedCounts(storage)) {
@@ -246,10 +247,12 @@ export async function runInventoryCountOperation(
     let attempt = 0;
     for (; attempt < 8; attempt += 1) {
       // A peer may retain an eventless start between attempts without advancing the journal.
-      const retained = await replay(await storage.readOperation(operationId));
+      const capture: InventoryOperationRead = {};
+      const retained = await replay(await storage.readOperation(operationId, capture));
       if (retained !== undefined) return retained;
-      const head = await storage.readSegmentedStockHead();
-      const state = await storage.readSegmentedCountState({ countId, operationId });
+      const reader = capture.snapshot ?? storage;
+      const head = await reader.readSegmentedStockHead();
+      const state = await storage.readSegmentedCountState({ ...capture, countId, operationId });
       const book = inventorySegmentedCountBook(state);
       /** Only this declaration, count row and selected evidence contribute catalogue keys. */
       const keys = new Map<string, InventoryCatalogKey>();
@@ -265,6 +268,7 @@ export async function runInventoryCountOperation(
       let context: InventoryScopedCatalogContext;
       try {
         context = await prepareInventoryScopedCatalog({
+          ...capture,
           /** Resolve only definitions from this adapter's captured publication. */
           storage,
           /** Requested and retained count identities bound the catalogue closure. */
@@ -300,7 +304,7 @@ export async function runInventoryCountOperation(
           recordedAtEpochMs, recordSequence: head.recordSequence, book,
           /** Exact ancestry also validates an empty fallback position without materializing the forest. */
           placementAncestry: async (nodeId) => {
-            placementReader ??= Promise.resolve(storage.readPlacementSegment());
+            placementReader ??= Promise.resolve(reader.readPlacementSegment());
             return (await placementReader).ancestry(nodeId);
           },
           /** Freeze adapter-owned pricing from this exact accepted preflight. */
@@ -315,25 +319,29 @@ export async function runInventoryCountOperation(
             expectedRecordSequence: head.recordSequence,
             /** Retain the durable time selected for this attempt. */
             recordedAtEpochMs,
-          }),
+          }, capture),
           /** Count selection uses indexed signed positions and existing subtree postings. */
           positions: async (selector) => {
-            const segment = await storage.readPositionSegment();
+            const segment = await reader.readPositionSegment();
             const positions = await segment.queryPositions(selector);
             if (positions === undefined) throw new InventoryCountScopeUnavailableError();
             return positions;
           },
           /** Reconciliation and absolute preflight use the same revision and sequence fences. */
-          reconciliationEvidence: (count) => readCountEvidence(storage, context, count),
+          reconciliationEvidence: (count) => readCountEvidence(storage, context, count, reader),
         });
-        const currentHead = await storage.readSegmentedStockHead();
-        if (currentHead.worldRevision !== head.worldRevision || currentHead.recordSequence !== head.recordSequence) continue;
+        // Native writes check the captured head in readClaim and CAS. A preview has no write fence.
+        if (!capture.snapshot || mode === "preview") {
+          const currentHead = await storage.readSegmentedStockHead();
+          if (currentHead.worldRevision !== head.worldRevision || currentHead.recordSequence !== head.recordSequence) continue;
+        }
         // A preview stops after the same closing head check as a real write.
         if (mode === "preview") return await reconciliationPreview(storage, operationId, book, logical, head.worldRevision);
         const delta = createInventoryCountBookDelta(book, logical.countResult.book, operationId, countId);
         if (delta === undefined) throw new Error("A count lifecycle operation must retain its count delta.");
         publicationAttempted = true;
         const committed = await storage.commitSegmentedCountOperation({
+          ...capture,
           catalogRoot: head.catalogRoot, ...(context.initialCatalog === undefined ? {} : { initialCatalog: context.initialCatalog }), operationId, intentFingerprint, recordedAtEpochMs,
           expectedWorldRevision: head.worldRevision, expectedRecordSequence: head.recordSequence,
           deficitPolicy, countDelta: delta,
@@ -429,13 +437,14 @@ export async function runInventoryCountOperation(
 async function readCountEvidence(
   storage: InventoryDurableStorage & InventorySegmentedCountStorageCapability,
   context: InventoryScopedCatalogContext,
-  count: InventoryCount
+  count: InventoryCount,
+  reader: Pick<InventorySegmentedStockPlanningCapability, "readPositionSegment">
 ): Promise<InventoryCountEvidence> {
   const { selector, absolutePosition: exactPosition } = count;
   const { recordSequence } = context.head;
   const suffix = await independentCountSuffix(storage, count, recordSequence);
   if (suffix !== undefined) {
-    const segment = await storage.readPositionSegment();
+    const segment = await reader.readPositionSegment();
     let positions: readonly InventoryStockPosition[] | undefined;
     if (exactPosition === undefined) {
       positions = await segment.queryPositions(selector);

@@ -563,6 +563,37 @@ export class InventoryOnceIndexedState {
     private readonly namespaceId: string
   ) {}
 
+  /** One page of exact observations (including absent rows) owned by a single optimistic attempt. */
+  private selected?: Map<string, InventoryOnceAtomicDocument | undefined>;
+
+  /** Discard these facts with the attempt. Publication still compares durable row revisions. */
+  planningState(): InventoryOnceIndexedState {
+    const scope = new InventoryOnceIndexedState(this.documents, this.namespaceId);
+    scope.selected = new Map();
+    return scope;
+  }
+
+  /** Keep broad scans bounded even for commands selecting many thousands of positions. */
+  private remember(id: string, row: InventoryOnceAtomicDocument | undefined): void {
+    if (this.selected && this.selected.size < INVENTORY_STATE_PAGE_SIZE) this.selected.set(id, row);
+  }
+
+  /** Only send the missing slots in this exact batch to storage. */
+  private async batch(ids: readonly string[]) {
+    const selected = this.selected;
+    const missing = selected ? ids.filter(/** Keep missing keys in input order. */ id => !selected.has(id)) : ids;
+    const rows = missing.length ? await this.documents.readMany(INVENTORY_ONCE_STATE_RECORD_FAMILY, missing) : [];
+    if (rows.length !== missing.length) throw new Error('InventoryOnce indexed state batch lost requested key slots.');
+    if (!selected) return rows;
+    // A simultaneous read may fill a slot while the port is waiting. Bind results by identity.
+    const loaded = new Map<string, InventoryOnceAtomicDocument | undefined>();
+    for (let i = 0; i < missing.length; i++) {
+      loaded.set(missing[i]!, rows[i]);
+      this.remember(missing[i]!, rows[i]);
+    }
+    return ids.map(/** Restore the original order and duplicates. */ id => selected.has(id) ? selected.get(id) : loaded.get(id));
+  }
+
   /** Register the single private current-fact class. */
   async ensureSchema(): Promise<void> {
     await this.documents.ensureClass(
@@ -594,9 +625,21 @@ export class InventoryOnceIndexedState {
     return fact;
   }
 
+  /** Get one claim, current interval and optional retry identity in one ordered request. */
+  async reservationFacts(id: string, operationId?: string) {
+    const keys = [this.objectId(Kind.Reservation, id), this.objectId(Kind.ReservationCurrentOperation, id)];
+    if (operationId !== undefined) keys.push(this.objectId(Kind.ReservationOperation, operationId));
+    const rows = await this.batch(keys);
+    return [
+      this.factFromDocument(Kind.Reservation, id, rows[0]),
+      this.factFromDocument(Kind.ReservationCurrentOperation, id, rows[1]),
+      operationId === undefined ? undefined : this.factFromDocument(Kind.ReservationOperation, operationId, rows[2]),
+    ] as const;
+  }
+
   /** Fetch the current count and its retry key together, retaining missing slots in request order. */
   async countPair(countId: string, operationId: string) {
-    const rows = await this.documents.readMany(INVENTORY_ONCE_STATE_RECORD_FAMILY, [
+    const rows = await this.batch([
       this.objectId(Kind.Count, countId),
       this.objectId(Kind.CountOperation, operationId),
     ]);
@@ -608,10 +651,10 @@ export class InventoryOnceIndexedState {
 
   /** Read one current fact by exact native identity. */
   async fact(kind: string, key: string): Promise<InventoryOnceStateFact | undefined> {
-    const raw = await this.documents.read(
-      INVENTORY_ONCE_STATE_RECORD_FAMILY,
-      this.objectId(kind, key)
-    );
+    const id = this.objectId(kind, key);
+    if (this.selected?.has(id)) return this.factFromDocument(kind, key, this.selected.get(id));
+    const raw = await this.documents.read(INVENTORY_ONCE_STATE_RECORD_FAMILY, id);
+    this.remember(id, raw);
     return this.factFromDocument(kind, key, raw);
   }
 
@@ -625,10 +668,7 @@ export class InventoryOnceIndexedState {
     for (let offset = 0; offset < keys.length; offset += INVENTORY_STATE_PAGE_SIZE) {
       const batchKeys = keys.slice(offset, offset + INVENTORY_STATE_PAGE_SIZE);
       const objectIds = batchKeys.map(/** Map each selected key to its exact retained identity. */ (key) => this.objectId(kind, key));
-      const rows = await this.documents.readMany(INVENTORY_ONCE_STATE_RECORD_FAMILY, objectIds);
-      // The document port must retain missing slots so a later row cannot satisfy the wrong key.
-      if (rows.length !== batchKeys.length)
-        throw new Error('InventoryOnce indexed state batch lost requested key slots.');
+      const rows = await this.batch(objectIds);
       for (let index = 0; index < batchKeys.length; index++) {
         facts.push(this.factFromDocument(kind, batchKeys[index]!, rows[index]));
       }
@@ -663,6 +703,8 @@ export class InventoryOnceIndexedState {
       ) {
         throw new Error('InventoryOnce state page escaped its requested scope.');
       }
+      if (this.selected && this.selected.size < INVENTORY_STATE_PAGE_SIZE && row.recordKind === Kind.Position)
+        this.remember(this.objectId(row.recordKind, row.recordKey), raw);
       const { namespaceId: _namespaceId, revision: _revision, ...fact } = row;
       return fact;
     });
@@ -687,9 +729,7 @@ export class InventoryOnceIndexedState {
     for (let offset = 0; offset < plan.rows.length; offset += 32) {
       const batch = plan.rows.slice(offset, offset + 32);
       const ids = batch.map(/** Map each selected row to its exact retained identity. */ (row) => this.objectId(row.recordKind, row.recordKey));
-      const existing = await this.documents.readMany(INVENTORY_ONCE_STATE_RECORD_FAMILY, ids);
-      if (existing.length !== batch.length)
-        throw new Error('InventoryOnce state repair lost exact key slots.');
+      const existing = await this.batch(ids);
       await Promise.all(batch.map(/** Project the selected row for this bounded operation. */ (row, i) => this.write(row, revision, ids[i]!, existing[i])));
     }
   }

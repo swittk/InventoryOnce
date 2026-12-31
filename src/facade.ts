@@ -374,6 +374,7 @@ import {
   inventoryStorageSupportsSegmentedStockPlanning,
   type InventorySegmentedDirectContents,
   type InventorySegmentedStockPlanningCapability,
+  type InventoryOperationRead,
   type InventoryDurableStorage,
   type InventoryOperationReceipt,
   type InventorySegmentedPlacementStorageCapability,
@@ -2393,7 +2394,8 @@ async function commitInventorySegmentedHistoricalEventIfEligible(
   ) => InventoryEventDraft
 ): Promise<InventoryOnceEventResult | undefined> {
   const internals = requireInventoryOnceInternals(owner);
-  const retained = await internals.storage.readOperation(operationId);
+  const capture: InventoryOperationRead = {};
+  const retained = await internals.storage.readOperation(operationId, capture);
   if (retained !== undefined) {
     if (retained.intentFingerprint !== intentFingerprint) throw new Error("Inventory operationId was retried with changed intent.");
     const { receipt, event } = await replayInventoryOperation(internals.storage, retained);
@@ -2421,6 +2423,7 @@ async function commitInventorySegmentedHistoricalEventIfEligible(
   }
   const { head, catalog } = context;
   const committed = await internals.storage.commitSegmentedStockEvent({
+    ...capture,
     catalogRoot: head.catalogRoot,
     ...(inventoryCatalogBootstrapIsAvailable(head.catalogRoot, head.recordSequence) ? { initialCatalog: inventoryCatalogSnapshot(catalog) } : {}),
     operationId,
@@ -2765,11 +2768,11 @@ async function commitInventoryIndexedCompositionOpen(
   const storage = internals.storage;
   if (!inventoryStorageSupportsSegmentedComposition(storage)) return undefined;
   /** Exact retries keep the original event even if source stock or lot metadata has since changed. */
-  const replay = async (preservePlanningFailure?: () => never): Promise<InventoryOnceEventResult | undefined> => {
+  const replay = async (preservePlanningFailure?: () => never, capture?: InventoryOperationRead): Promise<InventoryOnceEventResult | undefined> => {
     /** Only the recovery lookup is diagnostic; intent and retained-plan repair stay authoritative. */
     let operation: InventoryDurableOperation | undefined;
     try {
-      operation = await storage.readOperation(input.operationId);
+      operation = await storage.readOperation(input.operationId, capture);
     } catch (error) {
       if (preservePlanningFailure !== undefined) return preservePlanningFailure();
       throw error;
@@ -2780,16 +2783,18 @@ async function commitInventoryIndexedCompositionOpen(
     return createInventoryOnceEventResult({ receipt, ...(event === undefined ? {} : { event }), replayed: true });
   };
   for (let attempt = 0; attempt < 8; attempt += 1) {
-    const retained = await replay();
+    const capture: InventoryOperationRead = {};
+    const retained = await replay(undefined, capture);
     if (retained !== undefined) return retained;
     /** Real publisher failures stay visible; only pre-publication races may replan. */
     let publicationAttempted = false;
     try {
-      const prepared = await prepareInventoryCompositionOpen({ storage, ...(internals.configuredCatalog === undefined ? {} : { catalog: internals.configuredCatalog }), command: input });
+      const prepared = await prepareInventoryCompositionOpen({ ...capture, storage, ...(internals.configuredCatalog === undefined ? {} : { catalog: internals.configuredCatalog }), command: input });
       const recordedAtEpochMs = internals.clock.nowEpochMs();
       assertInventoryLifecycleTimeWasRecorded(input.occurredAtEpochMs, recordedAtEpochMs, "composition opening");
       publicationAttempted = true;
       const committed = await storage.commitSegmentedStockEvent({
+        ...capture,
         catalogRoot: prepared.catalogRoot, ...(prepared.initialCatalog === undefined ? {} : { initialCatalog: prepared.initialCatalog }), operationId: input.operationId, intentFingerprint,
         recordedAtEpochMs, deficitPolicy: internals.deficitPolicy, event: prepared.event,
         expectedWorldRevision: prepared.worldRevision, expectedRecordSequence: prepared.recordSequence,
@@ -4359,7 +4364,7 @@ function canonicalPolicyStockSource(
 
 /** Read policy facts through published segmented indexes. */
 function segmentedPolicyStockSource(
-  storage: InventorySegmentedStockPlanningCapability,
+  storage: Omit<InventorySegmentedStockPlanningCapability, "commitSegmentedStockEvent">,
   recordedAtEpochMs: number,
   context: InventoryScopedCatalogContext
 ): InventoryPolicyStockSource {
@@ -4437,11 +4442,11 @@ async function commitInventoryScopedMovement({
   const needsRetainedFactCheck = requestedEvent !== undefined || (buildRequestedEvent !== undefined && exactEvent === undefined);
   const requestedEventQuery = needsRetainedFactCheck && inventoryStorageSupportsEventQuery(storage) ? storage : undefined;
   /** Resolve receipts before planning; recovery can preserve its original failure if only the lookup fails. */
-  const readScopedReplay = async (preservePlanningFailure?: () => never): Promise<InventoryOnceEventResult | null | undefined> => {
+  const readScopedReplay = async (preservePlanningFailure?: () => never, capture?: InventoryOperationRead): Promise<InventoryOnceEventResult | null | undefined> => {
     /** Only storage lookup failures are diagnostic; retained intent and repair failures remain authoritative. */
     let existing: InventoryDurableOperation | undefined;
     try {
-      existing = await storage.readOperation(operationId);
+      existing = await storage.readOperation(operationId, capture);
       if (existing === undefined && requestedEventQuery !== undefined) {
         const retained = await requestedEventQuery.queryInventoryEventsByResourceKeys({ resourceKeys: ["event:" + (requestedEvent?.eventId ?? inventoryEventIdForOperation(operationId))], limit: 1 });
         if (retained.events.length !== 0) return null;
@@ -4462,7 +4467,8 @@ async function commitInventoryScopedMovement({
       (!needsRetainedFactCheck || requestedEventQuery !== undefined)) {
     let attempt = 0;
     for (; attempt < 8; attempt += 1) {
-      const replay = await readScopedReplay();
+      const capture: InventoryOperationRead = {};
+      const replay = await readScopedReplay(undefined, capture);
       if (replay === null) break;
       if (replay !== undefined) return replay;
       /** Retain a successfully captured head when later prepublication planning needs conflict recovery. */
@@ -4471,22 +4477,26 @@ async function commitInventoryScopedMovement({
       let publicationAttempted = false;
       try {
         context = await captureInventoryScopedCatalog({
+          ...capture,
           storage, ...(internals.configuredCatalog === undefined ? {} : { configuredCatalog: internals.configuredCatalog }),
           keys: requestedEvent === undefined ? catalogKeys : [...catalogKeys, ...inventoryCatalogKeysForEvent(requestedEvent)],
           requireStockFence: exactEvent === undefined,
         });
         const head = context.head;
+        // Catalogue capture may have retried under a newer root. Never plan with an earlier pool.
+        if (capture.snapshot && (await capture.snapshot.readSegmentedStockHead()).worldRevision !== head.worldRevision) continue;
         const recordedAtEpochMs = clock.nowEpochMs();
         let event: InventoryEventDraft;
         if (exactEvent !== undefined) event = exactEvent(context.catalog);
         else if (planScoped !== undefined) event = await planScoped(context, recordedAtEpochMs);
         else {
           if (planningStorage === undefined || plan === undefined) break;
-          const source = segmentedPolicyStockSource(planningStorage, recordedAtEpochMs, context);
+          const source = segmentedPolicyStockSource(capture.snapshot ?? planningStorage, recordedAtEpochMs, context);
           event = await plan(source, recordedAtEpochMs, context.catalog);
         }
         publicationAttempted = true;
         const committed = await storage.commitSegmentedStockEvent({
+          ...capture,
           catalogRoot: head.catalogRoot,
           ...(context.initialCatalog === undefined ? {} : { initialCatalog: context.initialCatalog }),
           operationId, intentFingerprint, recordedAtEpochMs, deficitPolicy,
@@ -8367,8 +8377,8 @@ async function commitInventoryPlacementTopologyChange(
   if (input.node === undefined && destinationMetadata === undefined &&
       inventoryStorageSupportsSegmentedPlacement(storage) && inventoryStorageSupportsKeyedCatalog(storage)) {
     /** A matching winner may publish during any conflict, including the final bounded attempt. */
-    const readPlacementReplay = async (): Promise<InventoryOnceEventResult | undefined> => {
-      const retained = await storage.readOperation(input.operationId);
+    const readPlacementReplay = async (capture?: InventoryOperationRead): Promise<InventoryOnceEventResult | undefined> => {
+      const retained = await storage.readOperation(input.operationId, capture);
       if (retained === undefined) return undefined;
       if (retained.intentFingerprint !== intentFingerprint) throw new Error("Inventory operationId was retried with changed intent.");
       const { receipt, event } = await replayInventoryOperation(storage, retained);
@@ -8376,11 +8386,13 @@ async function commitInventoryPlacementTopologyChange(
     };
     let attempt = 0;
     for (; attempt < 8; attempt += 1) {
-      const replay = await readPlacementReplay();
+      const capture: InventoryOperationRead = {};
+      const replay = await readPlacementReplay(capture);
       if (replay !== undefined) return replay;
-      const head = await storage.readSegmentedStockHead();
+      const head = await (capture.snapshot ?? storage).readSegmentedStockHead();
       try {
         const committed = await storage.commitSegmentedPlacementChange({
+          ...capture,
           catalogRoot: head.catalogRoot, ...inventoryCommandHeaderFromPlacementInput(input), nodeId: input.nodeId,
           intentFingerprint, recordedAtEpochMs: internals.clock.nowEpochMs(),
           ...(input.expectedParent === undefined ? {} : { expectedParent: input.expectedParent }),
@@ -11459,9 +11471,13 @@ async function findInventoryPositionsFromSegment(
 
 /** One coherent placement read; preserve stable failures and retry mixed revisions. */
 async function readInventorySegmentedPlacementSnapshot<Result>(
-  storage: InventorySegmentedPlacementStorageCapability,
+  storage: InventorySegmentedPlacementStorageCapability & InventoryDurableStorage,
   read: (segment: InventorySegmentedPlacementReader) => InventorySegmentedResult<Result>
 ): Promise<Result> {
+  if (storage.withInventoryReadSnapshot) {
+    return storage.withInventoryReadSnapshot(/** The outer snapshot already confirms the live revision. */
+      async snapshot => read(await snapshot.readPlacementSegment()));
+  }
   return readInventoryPublishedSegment({
     /** Observe the adapter's current placement reader with its receiver. */
     readSegment: () => storage.readPlacementSegment(),

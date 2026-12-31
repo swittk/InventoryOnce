@@ -121,6 +121,14 @@ An exact authorized correction can restore a retired parent and its embodied chi
 The segmented position-store seed may retain positive stock with unknown age. A receipt or conserved arrival that tops up that stock cannot infer its earlier origin. Conserved sources still require known age; an empty destination receives the source age, and a destination with a known age retains the older source or destination start.
 
 
+## Document reads during a command
+
+The document adapter looks up the operation receipt after reading the published head. On a miss, planners can reuse that revision, its catalogue lookup, placement paths and selected stock rows until this attempt ends. A position returned by a page can satisfy a later exact lookup. The adapter keeps at most one page of row observations, including absent keys. It does not serve these rows to the next command.
+
+A receipt miss is valid only for the same adapter, operation ID, revision and fence epoch. Even an abort that leaves the stock revision unchanged advances the epoch. Before writing, the adapter checks the current head. Conditional writes still check the durable claim or row revision. A lost race reloads the winner's evidence. A preview closes its read window without writing.
+
+A successful atomic create establishes the bytes for a new receipt or delta. On collision the writer reads and checks the retained row. The claiming writer advances the stage flags from its own immutable plan. It can apply a single bounded state page directly when the published manifest matches, including any before-images required by the host. Larger plans use ordered pages. An interrupted command can still be finished from durable records by another process.
+
 ## Indexed counts and lot receipts
 
 Adapters may implement `InventorySegmentedCountStorageCapability` behind the existing count facade. `readSegmentedCountState` reads one retained count and lifecycle operation. `commitSegmentedCountOperation` freezes a count delta, optional discrepancy event and eventless or event-bearing receipt under the shared world-revision and event-sequence fence. The reference adapter retains `InventorySegmentedOperationPlan` through the existing stage, publication and repair protocol. Publication exposes count state and stock together; an interruption after publication preserves the same replay receipt.
@@ -134,8 +142,6 @@ Stored positions keep the decimal digits of facts that were later corrected or r
 Subtree counts, uncertain cuts, historical edits across the cut, dependent movements and suffixes beyond one page use occurrence-time replay. The indexed reader follows real serial, transfer, placement and funding dependencies. Relevant correction or repair envelopes and unsupported dependencies can require canonical replay. Repeated head races retry the indexed plan and eventually report contention.
 
 An immediate `counts.replaceAbsolute` has one operation ID and one publication. It selects the exact bucket, validates the observation and computes the discrepancy at one captured revision. The optional pure `prepareSegmentedCountStart` hook may reject missing valuation or add metadata for that discrepancy. The completed count, any stock adjustment and the retry receipt all publish together. A match still advances the world revision once and leaves the journal sequence unchanged. A competing write before the claim forces a fresh plan. Repair and exact retry use the frozen result.
-
-For document storage, the receipt lookup follows capture of the head used to claim the operation. The fence epoch catches intervening claims even when an abort leaves the revision unchanged. A fresh writer verifies the immutable plan once and advances its flags by conditional writes against that exact claim. A lost conditional write returns to durable recovery. Publication still checks all flags and repairs the published indexes.
 
 Ordinary receive, issue, transfer and scrap facts remain independently publishable while a count is open. Reconciliation accounts for their occurrence times. The reference adapter uses canonical coordination for historical corrections intersecting open counts. The document adapter may publish stock-only changes while the count is open. It keeps the observation unchanged. Reconciliation then uses corrected history at the observation time.
 

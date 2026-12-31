@@ -1,3 +1,4 @@
+import type { InventoryOperationRead } from "./storage.js";
 import type { InventoryCommittedEvent } from "./events.js";
 import { inventoryPlacementAncestry } from "./placement.js";
 import { inventoryAvailabilityReservationsByRevision, inventoryAvailabilityRevisionIds, summarizeInventoryAvailabilityRevisionFromPool, summarizeInventoryAvailability, type InventoryAvailabilitySummary } from "./availability.js";
@@ -113,23 +114,24 @@ export async function commitInventoryReservationOperation(input: CommitInventory
     };
     let attempt = 0;
     for (; attempt < 8; attempt += 1) {
-      const retained = await replay(await storage.readOperation(operationId));
+      const capture: InventoryOperationRead = {};
+      const retained = await replay(await storage.readOperation(operationId, capture));
       if (retained !== undefined) return retained;
-      const head = await storage.readSegmentedStockHead();
+      const head = await (capture.snapshot ?? storage).readSegmentedStockHead();
       /** Storage failures after plan publication stay visible for explicit repair. */
       let publicationAttempted = false;
       try {
-        const state = await storage.readSegmentedReservationState({ reservationId, operationId });
+        const state = await storage.readSegmentedReservationState({ ...capture, reservationId, operationId });
         const keys: InventoryCatalogKey[] = [];
         if (input.itemRevisionId !== undefined) keys.push({ kind: InventoryCatalogRecordKind.ItemRevision, id: input.itemRevisionId });
         if (state.reservation !== undefined) keys.push({ kind: InventoryCatalogRecordKind.ItemRevision, id: state.reservation.itemRevisionId });
-        const context = await prepareInventoryScopedCatalog({ storage, keys,
+        const context = await prepareInventoryScopedCatalog({ ...capture, storage, keys,
           ...(input.catalog === undefined ? {} : { configuredCatalog: input.catalog }) });
         if (!inventoryPublicationHeadsMatch(head, context.head)) continue;
         const recordedAtEpochMs = input.clock.nowEpochMs();
         assertInventoryEpochMilliseconds(recordedAtEpochMs, "inventory durable record time");
         const dependencies = await readInventoryReservationDependencies({
-          storage, context, state, atEpochMs: input.atEpochMs, recordedAtEpochMs,
+          ...capture, storage, context, state, atEpochMs: input.atEpochMs, recordedAtEpochMs,
           ...(input.selector === undefined ? {} : { selector: input.selector }),
           ...(input.itemRevisionId === undefined ? {} : { itemRevisionId: input.itemRevisionId }),
           needsStock: input.needsStock !== false,
@@ -188,10 +190,10 @@ export async function commitInventoryReservationOperation(input: CommitInventory
             ...(state.reservation === undefined ? {} : { previousReservation: state.reservation }),
           });
         }
-        const currentHead = await storage.readSegmentedStockHead();
-        if (!inventoryPublicationHeadsMatch(head, currentHead)) continue;
+        if (!capture.snapshot && !inventoryPublicationHeadsMatch(head, await storage.readSegmentedStockHead())) continue;
         publicationAttempted = true;
         const committed = await storage.commitSegmentedReservationOperation({
+          ...capture,
           operationId, intentFingerprint, recordedAtEpochMs, expectedWorldRevision: head.worldRevision,
           expectedRecordSequence: head.recordSequence, catalogRoot: head.catalogRoot,
           ...(context.initialCatalog === undefined ? {} : { initialCatalog: context.initialCatalog }),
@@ -269,7 +271,7 @@ async function canonicalReservationPlan(input: CommitInventoryReservationOperati
 }
 
 /** Capture the exact claim cuts and complete signed pools used by one dependency closure. */
-export interface ReadInventoryReservationDependenciesInput {
+export interface ReadInventoryReservationDependenciesInput extends InventoryOperationRead {
   /** Native indexed readers sharing one accepted publication fence. */
   readonly storage: InventoryReservationDependencyStorage;
   /** Extensible keyed catalogue context bound to that fence. */
@@ -353,7 +355,8 @@ export async function readInventoryReservationDependencies(input: ReadInventoryR
   const nodeUseBy = new Map<string, Promise<number | undefined>>();
   /** Shared lot-only expiry reads retain the item-qualified lot identity. */
   const lotExpiry = new Map<string, Promise<number | undefined>>();
-  const placement = input.needsStock ? await storage.readPlacementSegment() : undefined;
+  const reader = input.snapshot ?? storage;
+  const placement = input.needsStock ? await reader.readPlacementSegment() : undefined;
 
   /** Capture one real ancestry, never an invented detached path. */
   async function ancestry(nodeId: string): Promise<readonly string[]> {
@@ -546,7 +549,7 @@ export async function readInventoryReservationDependencies(input: ReadInventoryR
       const axis = catalog.measurementAxis(item, item.reservationAxisId);
       let pool = capturedPools.get(scope.poolIdentity);
       if (pool === undefined) {
-        const captured = await storage.readSegmentedStockPool({ selector: scope.selector, itemRevisionId: scope.itemRevisionId,
+        const captured = await reader.readSegmentedStockPool({ selector: scope.selector, itemRevisionId: scope.itemRevisionId,
           reservationAtEpochMs: input.recordedAtEpochMs, physicalOnly: true });
         pool = {
           /** Candidate ownership is private; the physical rows retain their captured values. */
@@ -595,7 +598,7 @@ export async function readInventoryReservationDependencies(input: ReadInventoryR
     for (const identity of frontier.keys()) queried.add(identity);
     frontier.clear();
     for (const atEpochMs of cuts) {
-      const selected = await storage.querySegmentedReservations({ positions, atEpochMs });
+      const selected = await storage.querySegmentedReservations({ ...(input.snapshot && { snapshot: input.snapshot }), positions, atEpochMs });
       for (const operation of selected.operations) await retainActiveOperation(operation, atEpochMs);
     }
   }

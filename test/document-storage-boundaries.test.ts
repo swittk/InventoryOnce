@@ -765,9 +765,10 @@ it('reviews a cold direct count without reading its receipt history and retries 
   expect(pages).toHaveBeenCalledTimes(1);
   expect(pages.mock.calls[0]?.[0].resourceKeys).toEqual(['dep:rewritten-revision:' + first.event?.stockEffects[0]?.itemRevisionId]);
   // Force a different writer to append after the reader has already captured the stock cut.
-  const read = cold.readPositionSegment.bind(cold);
-  vi.spyOn(cold, 'readPositionSegment').mockImplementationOnce(async () => {
-    const captured = await read();
+  const read = port.readStateRecords.bind(port);
+  vi.spyOn(port, 'readStateRecords').mockImplementationOnce(async query => {
+    expect(query.recordKind).toBe('position');
+    const captured = await read(query);
     await writer.stock.receive({ operationId: 'physical-later', occurredAtEpochMs: 9, to, amount: stockAmount('8', 'piece') });
     await writer.stock.receive({ operationId: 'recorded-late', occurredAtEpochMs: 6, to, amount: stockAmount('2', 'piece') });
     return captured;
@@ -1549,7 +1550,8 @@ it.each([
   });
   vi.spyOn(port, 'read').mockImplementation(async (family, id) => {
     const observed = await read(family, id);
-    if (entered && !published && !observed && family === INVENTORY_ONCE_HISTORY_CLASS) {
+    // Race after the writer captured its claim head. Its original receipt miss can now be reused.
+    if (entered && !published && family === INVENTORY_ONCE_HEAD_CLASS) {
       entered = false;
       published = await peer.placement.move(peerInput);
       if (race === 'matching-after-move' || race === 'different-intent-after-move')
@@ -2460,9 +2462,12 @@ it.each(['with an event projector', 'with only a world projector'])(
     };
     const short = await run(8);
     // A flat slope alone missed three publications and repeated stage reads on a single command.
-    expect(short[0]).toBeLessThanOrEqual(50);
-    expect(short[1]).toBeLessThanOrEqual(40);
-    expect(short[8]).toBeLessThanOrEqual(25);
+    // Count each requested batch slot, including absent rows. Keep the limit per command.
+    expect(short[0]).toBeLessThanOrEqual(20);
+    expect(short[1]).toBeLessThanOrEqual(18);
+    expect(short[2]).toBeLessThanOrEqual(16);
+    expect(short[3]).toBeLessThanOrEqual(20);
+    expect(short[8]).toBeLessThanOrEqual(17);
     expect(await run(64)).toEqual(short);
     expect(await run(256)).toEqual(short);
   },

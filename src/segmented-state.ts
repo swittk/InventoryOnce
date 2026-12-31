@@ -1,3 +1,4 @@
+import type { InventoryOperationRead } from "./storage.js";
 import { readInventoryPublishedSegment } from "./segment-snapshot.js";
 import type { InventoryPlacementGenealogyRole } from "./scoped-transformation-admission.js";
 import type { InMemoryInventorySegmentedPlacementStore } from "./segmented-placement.js";
@@ -83,7 +84,7 @@ export interface ApplyInventorySegmentedStockEffectsInput {
 }
 
 /** Inputs for one adapter-native stock or direct-contents event commit. */
-export interface CommitInventorySegmentedStockEventInput {
+export interface CommitInventorySegmentedStockEventInput extends InventoryOperationRead {
   /** Captured versioned catalogue commitment used by the scoped event builder. */
   readonly catalogRoot: string;
   /** Complete configured definitions while both the durable catalogue and event journal remain empty. */

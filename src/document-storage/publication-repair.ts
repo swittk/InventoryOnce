@@ -47,7 +47,10 @@ export class InventoryDocumentPublicationRepair<
   constructor(private readonly port: InventoryDocumentPublicationRepairPort<Head, Event>) {}
 
   /** Finish a lagging journal prefix before any state work; share repairs within this adapter instance. */
-  async repair(observed: Head): Promise<Head> {
+  async repair(
+    observed: Head,
+    applyState: (head: Head) => Promise<void> = /** Recovery reads the durable plan. */ head => this.port.applyPublishedState(head),
+  ): Promise<Head> {
     let head = observed;
     while (
       head.journalIndexedThrough !== head.recordSequence ||
@@ -59,7 +62,7 @@ export class InventoryDocumentPublicationRepair<
         head = await this.port.readHead();
         continue;
       }
-      const repair = this.repairStateAfterJournal(head);
+      const repair = this.repairStateAfterJournal(head, applyState);
       this.pending = repair;
       try {
         head = await repair;
@@ -97,12 +100,12 @@ export class InventoryDocumentPublicationRepair<
   }
 
   /** Re-read after each CAS and never expose a state cursor until the entire plan has been applied. */
-  private async repairStateAfterJournal(observed: Head): Promise<Head> {
+  private async repairStateAfterJournal(observed: Head, applyState: (head: Head) => Promise<void>): Promise<Head> {
     let head = await this.repairJournal(observed);
     while (head.stateIndexedRevision !== head.revision) {
       if (head.stateIndexedRevision > head.revision)
         throw new Error('InventoryOnce state index exceeds its published revision.');
-      await this.port.applyPublishedState(head);
+      await applyState(head);
       await this.port.advanceState(head);
       // Another process can advance the head between passes. Its journal must precede its state too.
       head = await this.repairJournal(await this.port.readHead());

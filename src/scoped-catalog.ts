@@ -1,3 +1,4 @@
+import type { InventoryOperationRead } from "./storage.js";
 import type { InventoryWorldState } from "./world.js";
 import { inventoryCatalogExtensionDigest, assertInventoryCatalogRetainsSnapshot, inventoryCatalogFromSnapshot, inventoryCatalogSnapshot, type InventoryCatalog } from "./catalog.js";
 import { createInventoryCatalogDeltaPublicationEvent, type InventoryCommandHeader } from "./commands.js";
@@ -33,7 +34,7 @@ export interface InventoryCatalogPublicationResult {
 }
 
 /** Validated touched publication accepted only at its captured shared fence. */
-export interface CommitInventorySegmentedCatalogOperationInput {
+export interface CommitInventorySegmentedCatalogOperationInput extends InventoryOperationRead {
   /** Touched records and predecessor/result commitments validated by shared keyed admission. */
   readonly catalogDelta: InventoryCatalogDelta;
   /** Stable caller retry identity. */
@@ -203,7 +204,8 @@ export async function commitInventoryCatalogOperation(
   /** Native fences and canonical Begin retries consume the same caller-supplied publication budget. */
   let remainingPublicationAttempts = maxRevisionRetries;
   for (let attempt = 0; attempt < maxRevisionRetries && remainingPublicationAttempts > 0; attempt += 1) {
-    const retained = await replay(await storage.readOperation(header.operationId));
+    const capture: InventoryOperationRead = {};
+    const retained = await replay(await storage.readOperation(header.operationId, capture));
     if (retained !== undefined) return retained;
     const native = inventoryStorageSupportsSegmentedCatalog(storage) ? storage : undefined;
     // Complete declarations and explicitly canonical adapters use their real complete world.
@@ -214,7 +216,7 @@ export async function commitInventoryCatalogOperation(
       world = await storage.readWorld();
       head = { worldRevision: world.revision, recordSequence: world.projection.lastRecordSequence, catalogRoot: world.catalogCommitment };
     } else {
-      head = await native.readSegmentedStockHead();
+      head = await (capture.snapshot ?? native).readSegmentedStockHead();
       if (declaration.kind === "complete") world = await storage.readWorld();
     }
     if (world !== undefined && (world.revision !== head.worldRevision || world.catalogCommitment !== head.catalogRoot)) continue;
@@ -271,6 +273,7 @@ export async function commitInventoryCatalogOperation(
       if (native !== undefined) {
         remainingPublicationAttempts -= 1;
         const result = await native.commitSegmentedCatalogOperation({
+          ...capture,
           catalogDelta, operationId: header.operationId, intentFingerprint, recordedAtEpochMs,
           expectedWorldRevision: head.worldRevision, expectedRecordSequence: head.recordSequence,
           ...(event === undefined ? {} : { event }),

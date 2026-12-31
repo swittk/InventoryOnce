@@ -1,3 +1,4 @@
+import type { InventoryOperationRead } from "./storage.js";
 import type { InventoryCatalogSnapshot } from "./catalog.js";
 import type { InventoryCommittedEvent, InventoryEventDraft } from "./events.js";
 import type { InventoryReservationBookDelta } from "./integrity.js";
@@ -8,7 +9,7 @@ import type { InventorySegmentedResult } from "./segmented-state.js";
 import { inventoryStorageSupportsSegmentedStockPlanning, type InventoryDurableStorage, type InventoryOperationReceipt, type InventorySegmentedStockPlanningCapability } from "./storage.js";
 
 /** Exact reservation state requested without reading another claim or the world. */
-export interface ReadInventorySegmentedReservationStateInput {
+export interface ReadInventorySegmentedReservationStateInput extends InventoryOperationRead {
   /** Stable reservation identity. */
   readonly reservationId: string;
   /** Optional exact lifecycle operation identity. */
@@ -46,7 +47,7 @@ export enum InventoryReservationQuerySelection {
 }
 
 /** Shared occurrence cut and optional revision restriction for claim evidence. */
-interface InventoryReservationQueryCut {
+interface InventoryReservationQueryCut extends InventoryOperationRead {
   /** Requested lifecycle occurrence time, reconstructed by latest eligible lifecycle sequence. */
   readonly atEpochMs: number;
   /** Restrict the result to one exact retained item revision when supplied. */
@@ -84,7 +85,7 @@ export interface InventorySegmentedReservationQueryResult {
 }
 
 /** Frozen publication of one reservation action, optionally paired with its exact physical issue. */
-export interface CommitInventorySegmentedReservationOperationInput {
+export interface CommitInventorySegmentedReservationOperationInput extends InventoryOperationRead {
   /** Accepted predecessor catalogue commitment. */
   readonly catalogRoot: string;
   /** Complete definitions only for an explicitly configured empty-world bootstrap. */
