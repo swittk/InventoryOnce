@@ -319,6 +319,7 @@ describe("historical repair and event-query scale boundaries", () => {
 
   it("replans a raced indexed correction from a coherent head without repeating authoring", async () => {
     const { storage, inventory, rootEventId } = createHistoricalScaleWarehouse(8, "2");
+    const world = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Raced correction materialized the world."));
     const query = storage.queryInventoryEventsByResourceKeys.bind(storage);
     const intercepted = vi.spyOn(storage, "queryInventoryEventsByResourceKeys").mockImplementationOnce(async input => {
       const page = await query(input);
@@ -340,6 +341,7 @@ describe("historical repair and event-query scale boundaries", () => {
       expect(callbacks).toBe(1);
       expect(await storage.readOperation("reduce")).toBeUndefined();
     } finally {
+      world.mockRestore();
       intercepted.mockRestore();
     }
   });

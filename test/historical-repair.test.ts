@@ -77,7 +77,7 @@ describe("late historical repair", () => {
     const operation = vi.spyOn(storage, "readOperation").mockResolvedValueOnce(undefined).mockRejectedValue(probeError);
     /** Fail whichever source supplies the definitions, before authoring or replay. */
     const definitions = canonical ? vi.spyOn(storage, "readWorld").mockRejectedValue(planningError)
-      : vi.spyOn(storage, "readInventoryCatalogSnapshot").mockImplementation(() => { throw planningError; });
+      : vi.spyOn(storage, "readSegmentedStockHead").mockImplementation(() => { throw planningError; });
     /** A failed definition capture cannot invoke either application callback. */
     let callbacks = 0;
     try {

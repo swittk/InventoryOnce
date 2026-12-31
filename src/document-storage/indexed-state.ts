@@ -52,7 +52,7 @@ function inventoryOnceStockIndexFields({ recordKind, payloadJson }: InventoryOnc
   let lotIdentity = '';
   let hasUseBy = false;
   if (payloadJson) {
-    if (recordKind === Kind.Position) {
+    if (recordKind === Kind.Position || recordKind === Kind.WhereaboutsPosition) {
       const { itemId, lotId } = (JSON.parse(payloadJson) as InventoryOnceIndexedPosition).position.key;
       if (lotId !== undefined) lotIdentity = inventoryLotIdentity(itemId, lotId);
     } else if (recordKind === Kind.Lot) {
@@ -207,6 +207,18 @@ export function inventoryOncePositionFact(
   });
 }
 
+/** Index only unresolved stock, using the existing placement index for last-known locations. */
+export function inventoryOnceWhereaboutsPositionFact(id: string, value: InventoryOnceIndexedPosition): InventoryOnceStateFact {
+  const { position } = value;
+  return inventoryOnceStateFact(Kind.WhereaboutsPosition, id, value, {
+    itemId: position.key.itemId,
+    itemRevisionId: position.key.itemRevisionId,
+    serialId: position.key.serialId ?? '',
+    placementNodeId: position.key.lastPlacementNodeId ?? '',
+    positionId: id,
+  });
+}
+
 /** Store one direct edge; descendant paths are always read through parent indexes. */
 export function inventoryOncePlacementFact(
   value: InventoryPlacementRelation
@@ -351,12 +363,9 @@ function worldFacts(world: InventoryWorldState, extraFacts?: InventoryOnceExtraW
   }
   for (const [id, position] of Object.entries(world.projection.positions)) {
     const start = world.projection.positiveLayerStartedAtEpochMsByPositionId[id];
-    add(
-      inventoryOncePositionFact(id, {
-        position,
-        ...(start === undefined ? {} : { layerStartedAtEpochMs: start }),
-      })
-    );
+    const value = { position, ...(start === undefined ? {} : { layerStartedAtEpochMs: start }) };
+    add(inventoryOncePositionFact(id, value));
+    if (position.key.whereaboutsId !== undefined) add(inventoryOnceWhereaboutsPositionFact(id, value));
   }
   for (const value of Object.values(world.projection.placement.relationByNodeId))
     add(inventoryOncePlacementFact(value));

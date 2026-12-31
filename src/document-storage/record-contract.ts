@@ -8,6 +8,8 @@ export const INVENTORY_ONCE_STATE_RECORD_FAMILY = 'state';
 export enum InventoryOnceStateRecordKind {
   /** One exact current stock position. */
   Position = "position",
+  /** Live detached/missing rows by last direct placement, separate from on-shelf positions. */
+  WhereaboutsPosition = "whereabouts-position",
   /** One direct placement edge. */
   Placement = "placement",
   /** One current placement node definition. */

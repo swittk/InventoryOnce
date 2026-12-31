@@ -498,13 +498,7 @@ async function independentCountSuffix(
     const prefix = await storage.readInventoryOccurrenceBound(through);
     if (prefix === undefined || prefix > observedAtEpochMs) return undefined;
   }
-  // Stored rows keep the digits of superseded facts. Replay takes them from the replacements,
-  // so even an edit with no numeric effect can leave a different decimal scale at the same head.
-  const rewritten = await storage.queryInventoryEventsByResourceKeys({
-    resourceKeys: [inventoryRewrittenRevisionEventKey(itemRevisionId)], limit: 1,
-  });
-  if (rewritten.throughRecordSequence !== recordSequence) throw new InventoryCountScopeChangedError();
-  if (rewritten.events.length) return undefined;
+  // Historical edits publish replay precision with the signed position, even for zero deltas.
   if (current) return [];
   // A correction in another item can move the time of an explicitly anchored assertion.
   const edits = await storage.queryInventoryEvents({

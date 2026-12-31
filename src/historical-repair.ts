@@ -1,4 +1,4 @@
-import type { InventoryCatalog } from "./catalog.js";
+import type { InventoryCatalogLookup } from "./catalog-lookup.js";
 import {
   inventoryIntentFingerprint,
   inventoryMetadataFingerprint,
@@ -30,7 +30,7 @@ import { inventorySparseRecordValue } from "./sparse-record.js";
 /** Inputs for one append-only atomic late-history repair envelope. */
 export type CreateInventoryHistoricalRepairInput = InventoryCommandHeader & InventoryHistoricalSource & {
   /** Frozen catalogue used to validate every embedded ordinary assertion. */
-  readonly catalog: InventoryCatalog;
+  readonly catalog: InventoryCatalogLookup;
   /** Durable time this system learns the embedded earlier assertions. */
   readonly recordedAtEpochMs: number;
   /** New ordinary historical assertions with stable identities and optional anchors. */
@@ -131,7 +131,9 @@ export function createInventoryHistoricalRepairEvent(
         omittedAssertionIds: input.omittedAssertionIds ?? [],
         ...(embodimentRetirements.length === 0 ? {} : { embodimentRetirements }),
       },
-      historicalImpact: replay.impact,
+      historicalImpact: delta.restatedPositions.length
+        ? { ...replay.impact, restatedPositions: delta.restatedPositions }
+        : replay.impact,
       ...(input.metadata === undefined ? {} : { metadata: input.metadata }),
     },
   });

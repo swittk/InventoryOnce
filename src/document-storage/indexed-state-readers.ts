@@ -41,7 +41,7 @@ import {
 } from './indexed-state.js';
 import type { InventoryOnceStateRecordQuery } from './document-port.js';
 import { InventoryOnceIndexedReservations } from './indexed-reservations.js';
-import { inventoryStockPoolRowReader, type InventoryStockReportRow } from '../stock-scope.js';
+import { inventoryStockPoolRowReader, inventoryStockRowsByRevision, type InventoryStockReportRow } from '../stock-scope.js';
 
 /** One revision-bound indexed reader; public planners recheck its revision after reading. */
 export class InventoryOnceIndexedReaders {
@@ -100,13 +100,18 @@ export class InventoryOnceIndexedReaders {
   }
 
   /** Enumerate the requested item lot masters, or all masters only when the caller omits the item. */
-  async lots(itemId?: string): Promise<readonly InventoryProjectedLotDefinition[]> {
-    const rows = await this.state.facts({
+  async lots(itemId?: string, lotIds?: readonly string[]): Promise<readonly InventoryProjectedLotDefinition[]> {
+    const rows = itemId !== undefined && lotIds
+      ? await this.state.factsByKeys(Kind.Lot, [...new Set(lotIds)].map(
+          /** Qualify each requested lot with its owning item. */
+          id => inventoryLotIdentity(itemId, id)
+        ))
+      : await this.state.facts({
       recordKind: Kind.Lot,
       ...(itemId === undefined ? {} : { itemId }),
     });
     const lots: InventoryProjectedLotDefinition[] = [];
-    for (const row of rows) lots.push(JSON.parse(row.payloadJson) as InventoryProjectedLotDefinition);
+    for (const row of rows) if (row) lots.push(JSON.parse(row.payloadJson) as InventoryProjectedLotDefinition);
     return lots.sort(
       /** Keep lots in stable item and lot identity order. */
       (left, right) => {
@@ -432,9 +437,17 @@ export class InventoryOnceIndexedReaders {
     raw: InventoryStockSelector
   ): Promise<readonly InventoryOnceIndexedPosition[]> {
     const selector = normalizeInventoryStockSelector(raw);
+    // Qualify lots before reading any candidate page. A lot number alone can name many items.
+    const lotIdentities = selector.lot?.kind === InventoryOptionalIdentityConstraintKind.Allowed
+      ? selector.lot.valueIds?.map(/** Use the same identity as the position writer. */ id => inventoryLotIdentity(selector.itemId, id))
+      : undefined;
+    const unresolved = selector.whereaboutsStates || selector.whereabouts?.kind === InventoryOptionalIdentityConstraintKind.Allowed;
+    // Last-known placement is never a current placement or a member of a current subtree.
+    if (unresolved && (selector.withinPlacementNodeIds || selector.placement?.kind === InventoryOptionalIdentityConstraintKind.Allowed)) return [];
     const query = {
-      recordKind: Kind.Position,
+      recordKind: unresolved ? Kind.WhereaboutsPosition : Kind.Position,
       itemId: selector.itemId,
+      ...(lotIdentities ? { lotIdentities } : {}),
       ...(selector.itemRevisionIds ? { itemRevisionIds: selector.itemRevisionIds } : {}),
     };
     // Serial selectors include negative stock rows; positiveSerial is only for unique live embodiments.
@@ -571,6 +584,17 @@ export class InventoryOnceIndexedReaders {
           await this.state.facts({ recordKind: Kind.Position, placementNodeIds: [placementNodeId] })
         )
       ),
+      /** Only unresolved positions carry this last-placement membership. */
+      whereaboutsPositions: (placementNodeIds) => this.readCaptured(
+        /** Restrict membership to unresolved cohorts in the captured publication. */
+        async () => {
+          const rows = await this.state.facts({
+            recordKind: Kind.WhereaboutsPosition,
+            ...(placementNodeIds ? { placementNodeIds } : {}),
+          });
+          return this.positions(rows);
+        }
+      ),
       /** Read positions using the native selector and this publication's ancestry. */
       queryPositions: (selector) => this.readCaptured(
         /** Evaluate the normal selector against the captured rows and ancestry. */
@@ -594,6 +618,12 @@ export class InventoryOnceIndexedReaders {
   ): Promise<readonly InventoryScopedReservationEvidence[]> {
     // Dependency planners that need only physical rows must not touch claim postings or retained history.
     if (input.physicalOnly) return [];
+    if (input.itemRevisionId === undefined) {
+      const reservations: InventoryScopedReservationEvidence[] = [];
+      for (const [itemRevisionId, rows] of inventoryStockRowsByRevision(positions))
+        reservations.push(...await this.claims({ ...input, itemRevisionId }, rows));
+      return reservations;
+    }
     const index = new InventoryOnceIndexedReservations(this.state);
     const exact = await index.queryExactEvidence({
       itemRevisionId: input.itemRevisionId,

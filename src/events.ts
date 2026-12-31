@@ -43,6 +43,7 @@ import {
   type InventoryPlacementNodeDefinition,
   type InventoryLotDefinition,
   type InventoryMetadata,
+  type InventoryStockPosition,
   type InventoryStockPositionKey,
   type InventoryTraceabilityNodeRef,
   type ItemRevisionId,
@@ -261,6 +262,8 @@ export interface InventoryHistoricalDeficitInterval {
 
 /** Auditable consequences derived while replaying corrected or late historical truth. */
 export interface InventoryHistoricalImpact {
+  /** Nonzero balances whose exact decimal scales cannot be represented by the net movement alone. */
+  readonly restatedPositions?: readonly InventoryStockPosition[];
   /** Effective retained/asserted events whose meaning participated in this replay. */
   readonly affectedEventIds: readonly string[];
   /** Whereabouts cohorts whose retained lifecycle evidence changed. */
@@ -675,6 +678,7 @@ function normalizeInventoryHistoricalImpact(
   );
   return snapshotInventoryOwnedValue({
     affectedEventIds,
+    ...(impact.restatedPositions?.length ? { restatedPositions: impact.restatedPositions } : {}),
     whereaboutsIds: orderedWhereaboutsIds,
     deficits,
   });
@@ -1031,6 +1035,10 @@ export function inventoryEventIntentFingerprint(
       : [
           event.historicalImpact.affectedEventIds,
           event.historicalImpact.whereaboutsIds,
+          event.historicalImpact.restatedPositions?.map(
+            /** Equal quantities with different scales produce different future count evidence. */
+            (row) => [inventoryStockPositionIdentity(row.key), inventoryMeasurementsFingerprint(row.measurements)]
+          ) ?? [],
           event.historicalImpact.deficits.map(
             /** Freeze one typed historical-deficit interval. */
             (deficit) => [

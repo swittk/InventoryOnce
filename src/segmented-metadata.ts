@@ -54,7 +54,7 @@ export interface InventorySegmentedMetadataStorageCapability extends Pick<Invent
   /** List only the requested placement metadata masters in increasing node identity order. */
   listSegmentedPlacementNodes(): InventorySegmentedResult<readonly InventoryProjectedPlacementNodeDefinition[]>;
   /** List lot masters for one item, or explicitly all lot masters, in increasing item/lot order. */
-  listSegmentedLots(itemId?: string): InventorySegmentedResult<readonly InventoryProjectedLotDefinition[]>;
+  listSegmentedLots(itemId?: string, lotIds?: readonly string[]): InventorySegmentedResult<readonly InventoryProjectedLotDefinition[]>;
   /** Read one current first-class transfer lifecycle row. */
   readSegmentedTransfer(transferId: string): InventorySegmentedResult<InventoryTransfer | undefined>;
   /** Read unordered current revision memberships from exact postings; the shared planner orders its results. */

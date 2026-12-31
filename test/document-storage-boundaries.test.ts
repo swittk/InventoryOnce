@@ -243,6 +243,7 @@ it('recovers a staged retry after a speculative append loses CAS and rejects dup
   await inventory.placement.define({ operationId: 'location', occurredAtEpochMs: 2, nodeId: 'source',
     placementNode: { category: 'room', acceptsPlacement: true } });
   const before = await fast.readSegmentedStockHead();
+  expect((await fast.readInventoryCatalogSnapshot(before.catalogRoot)).digest).toEqual(catalog.digest);
   const command = { catalog, operationId: 'movement', occurredAtEpochMs: 3,
     to: { itemId: 'item', itemRevisionId: 'item-v1', placementNodeId: 'source' }, amount: stockAmount('1', 'piece') };
   const original = createInventoryReceiptEvent(command);
@@ -728,7 +729,7 @@ it.each([8, 128])('bounds journal hydration with %i receipts on one balance', as
     ({ itemRevisionId, total }) => ({ itemRevisionId, measurements: total })
   ));
   expect(overview.get('item')?.positions).toHaveLength(1);
-  expect(postings.mock.calls.map(([query]) => query.limit)).toEqual([2]);
+  expect(postings).not.toHaveBeenCalled();
   expect(batches.mock.calls.filter(([family]) => family === 'journal-event')).toHaveLength(0);
   for (const itemIds of [undefined, ['item']]) {
     batches.mockClear();
@@ -737,7 +738,52 @@ it.each([8, 128])('bounds journal hydration with %i receipts on one balance', as
     expect(page.nextCursor).toBeDefined();
     expect(batches.mock.calls.filter(([family]) => family === 'journal-event').map(([, ids]) => ids.length)).toEqual([4]);
   }
+  // A precision-only edit must survive cold reopen without disabling direct reads.
+  const root = (await reader.read.events({ itemIds: ['item'], limit: 1 })).events[0]!;
+  const exportCatalog = vi.spyOn(storage, 'readInventoryCatalogSnapshot');
+  await writer.stock.correct({ operationId: 'restated', occurredAtEpochMs: 5, correctsEventId: root.eventId,
+    reason: 'Supplier precision', replaceWith: plans => plans.receive({ occurredAtEpochMs: 4,
+      to: { itemId: 'item', placementNodeId: 'source' }, amount: stockAmount('1.00', 'piece') }) });
+  batches.mockClear();
+  expect(exportCatalog).not.toHaveBeenCalled();
+  const edited = await reader.counts.planReconciliation({ countId, operationId: 'review', completedAtEpochMs: 25 });
+  expect(edited.event?.stockEffects[0]?.measurementsDelta.primary.quantity).toEqual(parseQuantity('-' + depth + '.00', 'piece'));
+  expect(batches.mock.calls.filter(([family]) => family === 'journal-event')).toHaveLength(0);
   expect(world).not.toHaveBeenCalled();
+});
+
+it('keeps superseded movement dates and exact lot selections scoped after reopen', async () => {
+  const { port } = shortPagePort();
+  const namespaceId = 'movement-window';
+  const { storage, catalog } = await compactInventoryFixture(namespaceId, port);
+  const day = 86_400_000;
+  const clock = clockAt(8 * day);
+  const writer = createInventoryOnce({ storage, catalog, clock });
+  const to = { itemId: 'item', placementNodeId: 'source', lotId: 'source-lot' };
+  const amount = stockAmount('1', 'piece');
+  const root = await writer.stock.receive({ operationId: 'root', occurredAtEpochMs: day, to, amount });
+  const other = await writer.stock.receive({ operationId: 'other', occurredAtEpochMs: 5 * day, to: { ...to, lotId: 'other' }, amount });
+  const cold = createAtomicDocumentInventoryOnceDurableStorage({ documents: port, namespaceId });
+  const { read } = createInventoryOnce({ storage: cold, clock });
+  vi.spyOn(cold, 'readWorld').mockRejectedValue(new Error('Window read requested a snapshot.'));
+  const batches = vi.spyOn(port, 'readMany');
+  const states = vi.spyOn(port, 'readStateRecords');
+  expect(await read.positions({ itemId: 'item', lotIds: ['source-lot'] })).toHaveLength(1);
+  expect(states.mock.calls[0]?.[0].lotIdentities).toHaveLength(1);
+  expect((await read.events({ occurredFromEpochMs: 2 * day, occurredThroughEpochMs: 3 * day })).events).toEqual([]);
+  expect(await read.effectiveStockMovements(2 * day, 3 * day)).toEqual([]);
+  expect((await read.events({ itemIds: ['item'], occurredFromEpochMs: 2 * day, occurredThroughEpochMs: 3 * day })).events).toEqual([]);
+  expect(batches.mock.calls.filter(([family]) => family === 'journal-event')).toHaveLength(0);
+  for (const occurrence of [2, 3]) {
+    await writer.stock.correct({ operationId: 'edit-' + occurrence, occurredAtEpochMs: 6 * day,
+      correctsEventId: root.event.eventId, reason: 'Correct delivery date',
+      replaceWith: plans => plans.receive({ occurredAtEpochMs: occurrence * day, to, amount }) });
+    expect(await read.effectiveStockMovements(day, occurrence * day - 1)).toEqual([]);
+    expect(await read.effectiveStockMovements(occurrence * day, occurrence * day)).toMatchObject([{ eventId: root.event.eventId }]);
+  }
+  expect(await read.effectiveStockMovements(2 * day, 2 * day)).toEqual([]);
+  expect(await read.eventsById([root.event.eventId, other.event.eventId])).toEqual(
+    new Map([root.event, other.event].map(event => [event.eventId, event])));
 });
 
 it('reviews a cold direct count without reading its receipt history and retries a raced position read', async () => {
@@ -761,9 +807,7 @@ it('reviews a cold direct count without reading its receipt history and retries 
   const world = vi.spyOn(cold, 'readWorld').mockRejectedValue(new Error('Direct count requested the world.'));
   const first = await reader.counts.planReconciliation(command);
   expect(first.event?.stockEffects[0]?.measurementsDelta.primary.quantity.amountMinor).toBe(-12);
-  // One exact lookup rules out rewritten history without touching any receipt posting.
-  expect(pages).toHaveBeenCalledTimes(1);
-  expect(pages.mock.calls[0]?.[0].resourceKeys).toEqual(['dep:rewritten-revision:' + first.event?.stockEffects[0]?.itemRevisionId]);
+  expect(pages).not.toHaveBeenCalled();
   // Force a different writer to append after the reader has already captured the stock cut.
   const read = port.readStateRecords.bind(port);
   vi.spyOn(port, 'readStateRecords').mockImplementationOnce(async query => {

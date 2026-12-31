@@ -77,6 +77,18 @@ export interface InventoryScopedStockPool {
   readonly reservations: readonly InventoryScopedReservationEvidence[];
 }
 
+/** Partition an already captured physical pool without a second position query. */
+export function inventoryStockRowsByRevision(rows: readonly InventoryScopedStockPosition[]): Map<string, InventoryScopedStockPosition[]> {
+  const result = new Map<string, InventoryScopedStockPosition[]>();
+  for (const row of rows) {
+    const id = row.position.key.itemRevisionId;
+    let group = result.get(id);
+    if (!group) result.set(id, group = []);
+    group.push(row);
+  }
+  return result;
+}
+
 /** One captured placement path node shared by all stock below it. */
 interface StockPoolPlacementPath {
   /** Identity of this placement in the retained path. */

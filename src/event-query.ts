@@ -463,6 +463,33 @@ export function inventoryEventMatchesQuery(
   return true;
 }
 
+/** UTC days are independent of host timezone, including times before the epoch. */
+const dayMs = 86_400_000;
+
+/** Complete blocks let very long intervals stay indexed without one key per day. */
+const blockDays = 1024;
+
+/** Post a timestamp under its UTC day and its containing block. */
+export function inventoryEventTimeKeys(epochMs: number, recorded = false): readonly string[] {
+  const day = Math.floor(epochMs / dayMs);
+  const prefix = recorded ? "recorded-" : "occurred-";
+  return [prefix + "day:" + day, prefix + "block:" + Math.floor(day / blockDays)];
+}
+
+/** Cover the inclusive interval exactly in days, using blocks only for complete interior spans. */
+export function inventoryEventDayKeys(from: number, through: number, recorded = false): string[] {
+  const last = Math.floor(through / dayMs);
+  const prefix = recorded ? "recorded-" : "occurred-";
+  const keys: string[] = [];
+  for (let day = Math.floor(from / dayMs); day <= last;) {
+    if (day % blockDays === 0 && last - day >= blockDays - 1) {
+      keys.push(prefix + "block:" + day / blockDays);
+      day += blockDays;
+    } else keys.push(prefix + "day:" + day++);
+  }
+  return keys;
+}
+
 /** Index keys grouped by independently intersected public query dimensions. */
 export function inventoryEventQueryResourceKeyGroups(
   query: NormalizedInventoryEventQuery
@@ -500,6 +527,8 @@ export function inventoryEventResourceKeys(
   // Cohort discovery excludes ordinary item stock history and unrelated cohorts in a wide event.
   /** Writer postings need both discovery dimensions from the same retained evidence. */
   const membership = inventoryEventWhereaboutsDiscoveryMembership(event);
+  if (membership.itemIdsByWhereaboutsId.size || event.historicalImpact?.whereaboutsIds.length)
+    keys.add("whereabouts-history");
   for (const [whereaboutsId, itemIds] of membership.itemIdsByWhereaboutsId) {
     // The same public posting covers stock and provenance-only evidence for the exact cohort.
     keys.add(inventoryWhereaboutsEventKey(whereaboutsId));
@@ -518,6 +547,7 @@ export function inventoryEventResourceKeys(
     keys.add(inventoryWhereaboutsEventKey(whereaboutsId));
   }
   for (const assertion of inventoryEventEffectiveAssertions(event)) {
+    for (const key of inventoryEventTimeKeys(assertion.occurredAtEpochMs)) keys.add(key);
     collectOneEventResourceKeys(assertion, keys);
   }
   const result = [...keys];

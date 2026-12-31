@@ -319,6 +319,7 @@ export function inventoryCatalogKeysForEvents(events: readonly InventoryEventDra
       addPositionKeys(transfer.from);
       addPositionKeys(transfer.to);
     }
+    for (const row of current.historicalImpact?.restatedPositions ?? []) addPositionKeys(row.key);
     for (const override of current.positiveLayerProvenanceOverrides ?? []) addPositionKeys(override.position);
     for (const lot of current.lotDefinitions ?? []) addCatalogKey(keys, InventoryCatalogRecordKind.ActiveItem, lot.itemId);
     for (const node of current.placementNodeDefinitions ?? []) {

@@ -42,6 +42,7 @@ import {
   addInventoryMeasurements,
   assertInventoryMeasurementsFollowPrimarySign,
   inventoryMeasurementsAreZero,
+  inventoryMeasurementsEqual,
   nonNegativeInventoryMeasurements,
   zeroInventoryMeasurements,
 } from "./measurements.js";
@@ -539,6 +540,7 @@ function applyInventoryCommittedEventInternal(
   /** Whether any current stock/index/FIFO/serial value can change. */
   const stockProjectionChanges =
     stockEvent.stockEffects.length > 0 ||
+    !!stockEvent.historicalImpact?.restatedPositions?.length ||
     (stockEvent.positiveLayerProvenanceOverrides?.length ?? 0) > 0;
   const correctionEventIdByCorrectedEventId: Record<string, string> =
     mutateProjection
@@ -963,6 +965,14 @@ function applyInventoryCommittedEventInternal(
       effect.position,
       identity
     );
+  }
+  // A historical edit can change digits but cannot use a restatement to move stock.
+  for (const row of stockEvent.historicalImpact?.restatedPositions ?? []) {
+    const id = inventoryStockPositionIdentity(row.key);
+    const current = positions[id];
+    if (!current || !inventoryMeasurementsEqual(current.measurements, row.measurements))
+      throw new Error("Historical precision differs from physical stock.");
+    setInventorySparseRecordValue(positions, id, row);
   }
   applyIndexedIdentityMutations(positionIdsByItemId, itemIndexMutations);
   applyIndexedIdentityMutations(

@@ -171,6 +171,7 @@ import {
   inventoryOnceStatePlanFromWorlds,
   inventoryOnceStatePlan,
   inventoryOncePositionFact,
+  inventoryOnceWhereaboutsPositionFact,
   inventoryOncePlacementFact,
   INVENTORY_STATE_PAGE_SIZE,
   inventoryOnceStateFact,
@@ -1512,10 +1513,10 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
   }
 
   /** Enumerate requested item lot masters, or all lot masters when explicitly asked. */
-  async listSegmentedLots(itemId?: string): Promise<readonly InventoryProjectedLotDefinition[]> {
+  async listSegmentedLots(itemId?: string, lotIds?: readonly string[]): Promise<readonly InventoryProjectedLotDefinition[]> {
     for (let attempt = 0; attempt < 8; attempt++) {
       const head = await this.readHead();
-      const lots = await (await this.indexedReaders(head)).lots(itemId);
+      const lots = await (await this.indexedReaders(head)).lots(itemId, lotIds);
       if ((await this.readHead()).revision === head.revision) return lots;
     }
     throw new Error('InventoryOnce lot metadata changed while reading.');
@@ -2149,6 +2150,8 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
       const positionIds = new Set(
         event.stockEffects.map(/** Map each selected effect to its exact retained identity. */ (effect) => inventoryStockPositionIdentity(effect.position))
       );
+      for (const row of event.historicalImpact?.restatedPositions ?? [])
+        positionIds.add(inventoryStockPositionIdentity(row.key));
       // A change to the first receipt time can move FIFO priority with no stock effect.
       for (const override of event.positiveLayerProvenanceOverrides ?? []) {
         positionIds.add(inventoryStockPositionIdentity(override.position));
@@ -2176,6 +2179,8 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
         before.push(row);
         const value = JSON.parse(row.payloadJson) as InventoryOnceIndexedPosition;
         positions.push(value);
+        if (value.position.key.whereaboutsId !== undefined)
+          before.push(inventoryOnceWhereaboutsPositionFact(id, value));
         if (value.layerStartedAtEpochMs !== undefined) starts[id] = value.layerStartedAtEpochMs;
       }
       /** The shared lifecycle owner checks physical source capacity before the stock trial, as replay does. */
@@ -2217,13 +2222,13 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
         /** Embodied conserved arrivals must stay positive instead of erasing their carrier into debt. */
         boundNodeId: (serialIdentity) => boundNodeIds.get(serialIdentity),
       });
-      const after = Object.entries(segment.materialize().positions).map(/** Map each selected entries to its exact retained identity. */ ([id, position]) => {
+      const after: InventoryOnceStateFact[] = [];
+      for (const [id, position] of Object.entries(segment.materialize().positions)) {
         const start = segment.positiveLayerStart(id);
-        return inventoryOncePositionFact(id, {
-          position,
-          ...(start === undefined ? {} : { layerStartedAtEpochMs: start }),
-        });
-      });
+        const value = { position, ...(start === undefined ? {} : { layerStartedAtEpochMs: start }) };
+        if (position.key.whereaboutsId !== undefined) after.push(inventoryOnceWhereaboutsPositionFact(id, value));
+        after.push(inventoryOncePositionFact(id, value));
+      }
       if (nextTransfer !== undefined) after.push(...inventoryOnceTransferFacts(nextTransfer));
       // Metadata and embodied lifetimes use the same event-final stock as physical publication.
       const placementReader = reader.placementReader();
@@ -2513,7 +2518,7 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
     return record;
   }
 
-  /** Historical callbacks can reuse verified definitions while only stock has advanced. */
+  /** An explicit catalogue export may reuse verified definitions while only stock has advanced. */
   async readInventoryCatalogSnapshot(catalogRoot: string): Promise<InventoryCatalogSnapshot> {
     const verified = this.cachedWorld?.value;
     if (verified?.catalogCommitment === catalogRoot) {

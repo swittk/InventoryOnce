@@ -6,6 +6,8 @@ import type {
 } from '../index.js';
 import {
   createInventoryEventPage,
+  inventoryEventTimeKeys,
+  inventoryEventDayKeys,
   inventoryEventDependencyIndexKeys,
   inventoryEventEffectiveKinds,
   inventoryEventMatchesQuery,
@@ -33,11 +35,29 @@ export const INVENTORY_ONCE_JOURNAL_POSTING_FAMILY = 'journal-posting';
 /** Fields of the original committed-event document encoding. */
 const eventFields: InventoryOnceAtomicClassFields = {
   namespaceId: 'String', recordSequence: 'Number', eventJson: 'String', eventDigest: 'String',
-  occurrenceBound: 'Number',
+  occurrenceBound: 'Number', occurrenceStart: 'Number', recordedStart: 'Number', recordedEnd: 'Number',
 };
 /** Fields of the original journal posting document encoding. */
 const postingFields: InventoryOnceAtomicClassFields = {
   namespaceId: 'String', resourceKey: 'String', recordSequence: 'Number',
+};
+
+/** Time range of one immutable sequence prefix, including superseded timestamps. */
+interface JournalTimes {
+  /** Earliest occurrence on any envelope or assertion. */
+  readonly occurrenceStart: number;
+  /** Latest possible physical observation boundary. */
+  readonly occurrenceBound: number;
+  /** Earliest durable clock time. */
+  readonly recordedStart: number;
+  /** Latest durable clock time. */
+  readonly recordedEnd: number;
+}
+
+/** Before the first append neither time domain constrains a search. */
+const emptyTimes: JournalTimes = {
+  occurrenceStart: Number.MAX_SAFE_INTEGER, occurrenceBound: Number.MIN_SAFE_INTEGER,
+  recordedStart: Number.MAX_SAFE_INTEGER, recordedEnd: Number.MIN_SAFE_INTEGER,
 };
 
 /** Verified scalar row used only on journal reads. */
@@ -81,18 +101,25 @@ interface JournalWindow {
 export class InventoryOnceIndexedJournal {
   /** Remember only the last successfully stored prefix so sequential appends require no extra read. */
   private indexedThrough = 0;
-  /** Even negative epoch timestamps are valid. Sequence zero has no limiting occurrence. */
-  private occurrenceBound = Number.MIN_SAFE_INTEGER;
+  /** Both ranges travel with the last successfully persisted event. */
+  private times = emptyTimes;
 
-  /** Resolve one immutable prefix after a reopen or a peer append. Every committed row carries its prefix bound. */
-  async occurrenceBoundThrough(sequence: number): Promise<number> {
-    if (sequence === 0) return Number.MIN_SAFE_INTEGER;
-    if (sequence === this.indexedThrough) return this.occurrenceBound;
+  /** Every process can recover the bounds with one exact immutable read. */
+  private async timesThrough(sequence: number): Promise<JournalTimes> {
+    if (sequence === 0) return emptyTimes;
+    if (sequence === this.indexedThrough) return this.times;
     const row = await this.documents.read(INVENTORY_ONCE_JOURNAL_EVENT_FAMILY, this.eventId(sequence));
     if (row?.namespaceId !== this.namespaceId || row.recordSequence !== sequence ||
-        typeof row.occurrenceBound !== 'number' || !Number.isSafeInteger(row.occurrenceBound))
-      throw new Error('InventoryOnce journal occurrence bound is unavailable at the published sequence.');
-    return row.occurrenceBound;
+        typeof row.occurrenceBound !== 'number' || typeof row.occurrenceStart !== 'number' ||
+        typeof row.recordedStart !== 'number' || typeof row.recordedEnd !== 'number')
+      throw new Error('InventoryOnce journal time bounds are unavailable at the published sequence.');
+    return { occurrenceStart: row.occurrenceStart, occurrenceBound: row.occurrenceBound,
+      recordedStart: row.recordedStart, recordedEnd: row.recordedEnd };
+  }
+
+  /** Share the exact prefix bound with the count planner. */
+  async occurrenceBoundThrough(sequence: number): Promise<number> {
+    return (await this.timesThrough(sequence)).occurrenceBound;
   }
 
   /** Bind the posting index to one portable document namespace. */
@@ -254,6 +281,7 @@ export class InventoryOnceIndexedJournal {
       ...inventoryEventResourceKeys(event),
       ...inventoryEventDependencyIndexKeys(event),
     ]);
+    for (const key of inventoryEventTimeKeys(event.recordedAtEpochMs, true)) keys.add(key);
     keys.add('identity:event:' + event.eventId);
     // The receipt belongs to the outer event, including seeded and migrated facts.
     keys.add('identity:operation:' + event.operationId);
@@ -263,6 +291,13 @@ export class InventoryOnceIndexedJournal {
       const root = await this.readEventById(correctedId, event.recordSequence - 1);
       for (const key of inventoryEventResourceKeys(root)) keys.add(key);
       for (const key of inventoryEventDependencyIndexKeys(root)) keys.add(key);
+      // The next correction can move a replacement out of a different day than its root.
+      const priorId = event.correction.supersedesCorrectionEventId;
+      if (priorId !== undefined) {
+        const prior = await this.readEventById(priorId, event.recordSequence - 1);
+        if (prior.correctionReplacement)
+          for (const key of inventoryEventTimeKeys(prior.correctionReplacement.occurredAtEpochMs)) keys.add(key);
+      }
       keys.add('filter:corrects:' + correctedId);
     }
     // An assertion can have its earlier resource evidence replaced by a later repair.
@@ -277,18 +312,27 @@ export class InventoryOnceIndexedJournal {
       for (const key of inventoryEventDependencyIndexKeys(assertion.event)) keys.add(key);
     }
     // Never infer the entire prefix from the last event. A late receipt can predate any earlier row.
-    const previous = await this.occurrenceBoundThrough(event.recordSequence - 1);
-    const occurrenceBound = extendInventoryOccurrenceBound(previous, event);
+    const previous = await this.timesThrough(event.recordSequence - 1);
+    let occurrenceStart = Math.min(previous.occurrenceStart, event.occurredAtEpochMs,
+      event.correctionReplacement?.occurredAtEpochMs ?? Infinity);
+    for (const assertion of event.historicalRepair?.assertions ?? [])
+      occurrenceStart = Math.min(occurrenceStart, assertion.event.occurredAtEpochMs);
+    const times: JournalTimes = {
+      occurrenceStart,
+      occurrenceBound: extendInventoryOccurrenceBound(previous.occurrenceBound, event),
+      recordedStart: Math.min(previous.recordedStart, event.recordedAtEpochMs),
+      recordedEnd: Math.max(previous.recordedEnd, event.recordedAtEpochMs),
+    };
     const eventJson = JSON.stringify(event);
     await this.createRow(INVENTORY_ONCE_JOURNAL_EVENT_FAMILY, this.eventId(event.recordSequence), {
       namespaceId: this.namespaceId,
       recordSequence: event.recordSequence,
       eventJson,
       eventDigest: inventoryOnceDurableDigest(eventJson),
-      occurrenceBound,
+      ...times,
     });
     this.indexedThrough = event.recordSequence;
-    this.occurrenceBound = occurrenceBound;
+    this.times = times;
     // Keep bounded parallel writes for independent postings from the same event.
     const postings: Promise<void>[] = [];
     for (const key of keys) {
@@ -310,35 +354,49 @@ export class InventoryOnceIndexedJournal {
     await Promise.all(postings);
   }
 
-  /** Yield bounded pages of exact retained event rows; postings identify only relevant sequences. */
-  private async *pages(
+  /** Seek ordered postings before decoding payloads, including the cursor witness. */
+  private async *sequencePages(
     window: JournalWindow,
     limit: number,
-    resourceKeys?: readonly string[]
-  ): AsyncGenerator<readonly InventoryCommittedEvent[]> {
+    groups: readonly (readonly string[])[],
+    known?: ReadonlySet<number>
+  ): AsyncGenerator<readonly number[]> {
     // Fetch the requested window plus the cursor witness. Grow only when filtering is sparse.
     let pageSize = Math.min(JOURNAL_PAGE_SIZE, limit + 1);
     let first = window.first;
     while (window.step === 1 ? first <= window.last : first >= window.last) {
       const sequences: number[] = [];
-      if (resourceKeys) {
-        const postings = await this.documents.readJournalPostings({
-          namespaceId: this.namespaceId,
-          resourceKeys,
-          from: Math.min(first, window.last),
-          through: Math.max(first, window.last),
-          direction: window.step,
-          limit: pageSize,
-        });
-        for (const document of postings) {
-          const row = readJournalPosting(document);
-          if (row.namespaceId !== this.namespaceId)
-            throw new Error('InventoryOnce journal posting belongs to a different stream.');
-          // Several union keys can point to the same sequence. Once that event has been read,
-          // remaining duplicate postings at the page boundary need not be visited.
-          if (sequences[sequences.length - 1] !== row.recordSequence)
-            sequences.push(row.recordSequence);
+      if (groups.length) {
+        // Each dimension is an ordered union. Intersect scalar sequence numbers before
+        // loading payloads, advancing only over the prefix seen by every dimension.
+        const pages = await Promise.all(groups.map(
+          /** Each posting range can skip directly to the current cursor. */
+          resourceKeys => this.documents.readJournalPostings({
+            namespaceId: this.namespaceId, resourceKeys,
+            from: Math.min(first, window.last), through: Math.max(first, window.last),
+            direction: window.step, limit: pageSize,
+          })
+        ));
+        let boundary = window.last;
+        let furthestStart = first;
+        let common: Set<number> | undefined;
+        for (const page of pages) {
+          if (!page.length) return;
+          const hits = new Set<number>();
+          for (const document of page) {
+            const row = readJournalPosting(document);
+            if (row.namespaceId !== this.namespaceId)
+              throw new Error('InventoryOnce journal posting belongs to a different stream.');
+            if (!common || common.has(row.recordSequence)) hits.add(row.recordSequence);
+          }
+          common = hits;
+          const start = readJournalPosting(page[0]).recordSequence;
+          const end = readJournalPosting(page[page.length - 1]).recordSequence;
+          if ((start - furthestStart) * window.step > 0) furthestStart = start;
+          if ((end - boundary) * window.step < 0) boundary = end;
         }
+        for (const hit of common!) sequences.push(hit);
+        first = (furthestStart - boundary) * window.step > 0 ? furthestStart : boundary + window.step;
       } else {
         for (
           let sequence = first;
@@ -348,67 +406,68 @@ export class InventoryOnceIndexedJournal {
         ) {
           sequences.push(sequence);
         }
+        first = sequences[sequences.length - 1]! + window.step;
       }
-      if (sequences.length === 0) return;
-      const ids: string[] = [];
-      for (const sequence of sequences) ids.push(this.eventId(sequence));
-      const rows = await this.documents.readMany(INVENTORY_ONCE_JOURNAL_EVENT_FAMILY, ids);
-      const events: InventoryCommittedEvent[] = [];
-      for (let index = 0; index < sequences.length; index++)
-        events.push(this.decode(rows[index], sequences[index]!));
-      yield events;
       pageSize = Math.min(JOURNAL_PAGE_SIZE, pageSize * 2);
-      first = sequences[sequences.length - 1]! + window.step;
+      // Advance past known postings even when the whole page overlaps earlier queries.
+      const unread = known ? sequences.filter(/** Exclude previously hydrated dependencies. */ sequence => !known.has(sequence)) : sequences;
+      if (unread.length) yield unread;
     }
+  }
+
+  /** Read one requested page of immutable events in posting order. */
+  private async readEvents(sequences: readonly number[]): Promise<InventoryCommittedEvent[]> {
+    const ids: string[] = [];
+    for (const sequence of sequences) ids.push(this.eventId(sequence));
+    const rows = await this.documents.readMany(INVENTORY_ONCE_JOURNAL_EVENT_FAMILY, ids);
+    const events: InventoryCommittedEvent[] = [];
+    for (let index = 0; index < sequences.length; index++)
+      events.push(this.decode(rows[index], sequences[index]!));
+    return events;
   }
 
   /** Query a stable retained-event snapshot using a library-owned cursor and exact match predicate. */
   async query(input: InventoryEventQuery, through: number): Promise<InventoryEventPage> {
     const query = normalizeInventoryEventQuery(input);
     const window = inventoryEventQuerySequenceWindow(query, through);
-    const groups = inventoryEventQueryResourceKeyGroups(query);
-    // Exact serial/lot postings are usually narrower than a room-wide or item-wide history.
-    // Otherwise prefer the revision/item group over the placement group; the library predicate
-    // still intersects every requested filter and validates the event itself.
-    let preferred: ReadonlySet<string> | undefined;
-    let priority = -1;
-    for (const group of groups) {
-      const first = group.values().next().value;
-      if (first === undefined) continue;
-      const rank = first.startsWith('serial:')
-        ? 3
-        : first.startsWith('lot:')
-        ? 2
-        : first.startsWith('revision:')
-        ? 1
-        : 0;
-      if (rank > priority) {
-        preferred = group;
-        priority = rank;
+    const groups: string[][] = [];
+    for (const group of inventoryEventQueryResourceKeyGroups(query)) groups.push([...group]);
+    if (query.correctsEventIds) {
+      const keys: string[] = [];
+      for (const id of query.correctsEventIds) keys.push('filter:corrects:' + id);
+      groups.push(keys);
+    }
+    if (query.kinds) {
+      const keys: string[] = [];
+      for (const kind of query.kinds) keys.push('filter:kind:' + kind);
+      groups.push(keys);
+    }
+    // Intersect open ranges with the published prefix. Keep narrow resource selectors
+    // when an annual report spans every day of the stream.
+    if (query.occurredFromEpochMs !== undefined || query.occurredThroughEpochMs !== undefined ||
+        query.recordedFromEpochMs !== undefined || query.recordedThroughEpochMs !== undefined) {
+      const times = await this.timesThrough(window.throughRecordSequence);
+      for (const recorded of [false, true]) {
+        const start = recorded ? times.recordedStart : times.occurrenceStart;
+        const end = recorded ? times.recordedEnd : times.occurrenceBound;
+        const from = Math.max(start, (recorded ? query.recordedFromEpochMs : query.occurredFromEpochMs) ?? start);
+        const to = Math.min(end, (recorded ? query.recordedThroughEpochMs : query.occurredThroughEpochMs) ?? end);
+        if (from > to) return createInventoryEventPage(query, through, [], false);
+        if (from <= start && to >= end) continue;
+        groups.push(inventoryEventDayKeys(from, to, recorded));
       }
     }
-    let keys: readonly string[] | undefined = preferred === undefined ? undefined : [...preferred];
-    if (!keys && query.correctsEventIds) {
-      const resourceKeys: string[] = [];
-      for (const id of query.correctsEventIds) resourceKeys.push('filter:corrects:' + id);
-      keys = resourceKeys;
-    }
-    if (!keys && query.kinds) {
-      const resourceKeys: string[] = [];
-      for (const kind of query.kinds) resourceKeys.push('filter:kind:' + kind);
-      keys = resourceKeys;
-    }
     const matches: InventoryCommittedEvent[] = [];
-    for await (const page of this.pages(
+    for await (const sequences of this.sequencePages(
       {
         first: window.firstRecordSequence,
         last: window.lastRecordSequence,
         step: window.step,
       },
       query.limit,
-      keys
+      groups
     )) {
-      for (const event of page) {
+      for (const event of await this.readEvents(sequences)) {
         if (!inventoryEventMatchesQuery(event, query)) continue;
         if (matches.length === query.limit)
           return createInventoryEventPage(query, through, matches, true);
@@ -443,17 +502,12 @@ export class InventoryOnceIndexedJournal {
       throw new Error('Invalid InventoryOnce resource event query.');
     const keys = [...new Set(input.resourceKeys)];
     const events: InventoryCommittedEvent[] = [];
-    for await (const page of this.pages({ first: after + 1, last: through, step: 1 }, limit, keys)) {
-      for (const event of page) {
-        if (events.length === limit) {
-          return {
-            throughRecordSequence: through,
-            events,
-            nextAfterRecordSequence: events[events.length - 1]!.recordSequence,
-          };
-        }
-        events.push(event);
-      }
+    for await (const sequences of this.sequencePages({ first: after + 1, last: through, step: 1 }, limit, [keys], input.knownRecordSequences)) {
+      // A resource union has no residual predicate. The posting alone proves another page.
+      const remaining = limit - events.length;
+      if (remaining) events.push(...await this.readEvents(sequences.length <= remaining ? sequences : sequences.slice(0, remaining)));
+      if (sequences.length > remaining)
+        return { throughRecordSequence: through, events, nextAfterRecordSequence: events[events.length - 1]!.recordSequence };
     }
     return { throughRecordSequence: through, events };
   }

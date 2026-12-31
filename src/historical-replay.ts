@@ -29,7 +29,7 @@ import {
 import { inventoryTraceabilityRelationIdentity, type InventoryTraceabilityState } from "./traceability.js";
 import { projectInventoryTraceabilityEvents } from "./traceability-replay.js";
 import { addExactQuantityDigits } from "./quantity-storage.js";
-import type { InventoryCatalog } from "./catalog.js";
+import type { InventoryCatalogLookup } from "./catalog-lookup.js";
 import { inventoryEventDependencyKeys } from "./event-query.js";
 import { inventorySparseRecordValue } from "./sparse-record.js";
 import { replayEffectiveStockAge } from "./stock-age.js";
@@ -107,7 +107,7 @@ export type InventoryHistoricalSource = {
 /** Inputs for deriving one effective historical scenario without mutating published state. */
 export type ReplayInventoryHistoricalScenarioInput = {
   /** Frozen catalogue validating all retained and embedded assertions. */
-  readonly catalog: InventoryCatalog;
+  readonly catalog: InventoryCatalogLookup;
   /** Configured policy governing whether fungible deficits may become current truth. */
   readonly deficitPolicy: InventoryDeficitPolicy;
   /** Optional current root replacement used by correction planning. */
@@ -144,7 +144,7 @@ export interface InventoryHistoricalReplayResult {
 
 /** Project effective history after separately checking the newly exposed deficits. */
 function projectEffectiveInventoryEvents(
-  catalog: InventoryCatalog,
+  catalog: InventoryCatalogLookup,
   events: readonly InventoryCommittedEvent[]
 ): InventoryProjectionState {
   const effectiveHistory = {

@@ -1,5 +1,5 @@
 import { compareInventoryIdentityText } from "./ordering.js";
-import type { InventoryCatalog } from "./catalog.js";
+import type { InventoryCatalogLookup } from "./catalog-lookup.js";
 import { inventoryIntentFingerprint } from "./canonical.js";
 import {
   inventoryEventIdForOperation,
@@ -43,7 +43,7 @@ import { replayInventoryHistoricalScenario, type InventoryHistoricalSource } fro
 /** Inputs for replacing one retained event assertion without deleting/revising history. */
 export type CreateInventoryCorrectionInput = InventoryCommandHeader & InventoryHistoricalSource & {
   /** Frozen catalogue used to validate original replacement semantics. */
-  readonly catalog: InventoryCatalog;
+  readonly catalog: InventoryCatalogLookup;
   /** Earlier committed event whose current meaning is wrong/incomplete. */
   readonly correctsEventId: string;
   /** Fully declarative replacement event, or omission when the root assertion never happened. */
@@ -193,7 +193,9 @@ export function createInventoryCorrectionEvent(
           : { supersedesCorrectionEventId: currentCorrectionEventId }),
       },
       correctionReplacement: replacement ?? null,
-      historicalImpact: replay.impact,
+      historicalImpact: delta.restatedPositions.length
+        ? { ...replay.impact, restatedPositions: delta.restatedPositions }
+        : replay.impact,
       metadata: {
         ...(input.metadata ?? {}),
         correctedKind: original.kind,
@@ -212,6 +214,8 @@ export function createInventoryCorrectionEvent(
 
 /** Complete current-projection delta shared by correction and historical-repair envelopes. */
 export interface InventoryProjectionDelta {
+  /** Selected balances whose decimal precision the signed delta cannot reproduce. */
+  readonly restatedPositions: readonly InventoryStockPosition[];
   /** Signed current stock delta from actual to desired projection. */
   readonly stockEffects: readonly InventoryStockEffect[];
   /** Exact FIFO layer provenance replacements for touched current positions. */
@@ -230,10 +234,7 @@ export function createInventoryProjectionDelta(
   actualTraceability: InventoryTraceabilityState = actual.traceability
 ): InventoryProjectionDelta {
   return {
-    stockEffects: createCorrectionStockEffects(
-      actual.positions,
-      desired.positions
-    ),
+    ...createCorrectionStockEffects(actual.positions, desired.positions),
     positiveLayerProvenanceOverrides:
       createCorrectionPositiveLayerProvenanceOverrides(actual, desired),
     placementChanges: createCorrectionPlacementChanges(
@@ -290,7 +291,8 @@ function createCorrectionPositiveLayerProvenanceOverrides(
 function createCorrectionStockEffects(
   actual: Readonly<Record<string, InventoryStockPosition>>,
   desired: Readonly<Record<string, InventoryStockPosition>>
-): readonly InventoryStockEffect[] {
+): Pick<InventoryProjectionDelta, "stockEffects" | "restatedPositions"> {
+  const restatedPositions: InventoryStockPosition[] = [];
   const positionIds = new Set<string>();
   for (const identity of Object.keys(actual)) positionIds.add(identity);
   for (const identity of Object.keys(desired)) positionIds.add(identity);
@@ -311,7 +313,20 @@ function createCorrectionStockEffects(
       desiredMeasurements,
       actualMeasurements
     );
-    if (inventoryMeasurementsAreZero(delta)) continue;
+    const unchanged = inventoryMeasurementsAreZero(delta);
+    // Adding a signed delta preserves the greater scale. A zero delta is omitted entirely.
+    if (actualPosition && desiredPosition) {
+      const before = actualMeasurements.primary.quantity.decimals;
+      const after = desiredMeasurements.primary.quantity.decimals;
+      if (before > after || (unchanged && before < after) || desiredMeasurements.independent.some(
+        /** Independent axes have their own precision. */
+        (axis, index) => {
+          const prior = actualMeasurements.independent[index]!.quantity.decimals;
+          return prior > axis.quantity.decimals || (unchanged && prior < axis.quantity.decimals);
+        }
+      )) restatedPositions.push(desiredPosition);
+    }
+    if (unchanged) continue;
     if (delta.primary.quantity.amountMinor === 0) {
       throw new Error(
         "Inventory correction cannot change independent measurements without changing primary stock."
@@ -331,7 +346,7 @@ function createCorrectionStockEffects(
     });
   }
   effects.sort(compareCorrectionStockEffect);
-  return effects;
+  return { stockEffects: effects, restatedPositions };
 }
 
 /** Create exact direct-parent transitions that make current placement equal hypothetical replay. */

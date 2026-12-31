@@ -5933,13 +5933,13 @@ describe("indexed stock planning and availability", () => {
     const partialPools = vi.spyOn(partial, "readSegmentedStockPool");
     try {
       expect(await partialInventory.read.scoped({
-        /** Without a position reader, this request needs canonical revision discovery. */
+        /** The physical pool itself supplies all populated revisions. */
         selector: unrestricted,
         /** Retain the same expiry cut as the canonical oracle. */
         atEpochMs: time2,
       })).toEqual(canonicalUnrestricted);
-      expect(partialWorld).toHaveBeenCalledTimes(1);
-      expect(partialPools).not.toHaveBeenCalled();
+      expect(partialWorld).not.toHaveBeenCalled();
+      expect(partialPools).toHaveBeenCalledTimes(1);
       partialWorld.mockClear();
       partialWorld.mockRejectedValue(new Error("Exact-revision partial adapter requested the whole world."));
       expect(await partialInventory.read.scoped({

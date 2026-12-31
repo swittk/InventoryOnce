@@ -68,10 +68,10 @@ export interface ApplyInventoryRecordedDeficitBurdenInput {
  */
 export function inventoryRecordedDeficitPoolSelector(
   selector: InventoryStockSelector,
-  itemRevisionId: ItemRevisionId
+  itemRevisionId?: ItemRevisionId
 ): InventoryStockSelector {
   return inventoryStockSelector(selector.itemId, {
-    itemRevisionIds: [itemRevisionId],
+    ...(itemRevisionId === undefined ? {} : { itemRevisionIds: [itemRevisionId] }),
     // Direct and subtree predicates intersect. Keep ancestry as a predicate
     // so a warehouse read need not enumerate every descendant.
     ...(selector.placement === undefined ? {} : { placement: selector.placement }),

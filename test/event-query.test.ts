@@ -54,6 +54,7 @@ describe("indexed retained event history", () => {
     /** Every exact physical key must survive whether the writer combines discovery with its ordinary resource pass. */
     expect(keys).toEqual([
       "event:" + received.event.eventId, "item:item-a", "revision:item-a-v2",
+      "occurred-day:" + Math.floor(time0 / 86_400_000), "occurred-block:" + Math.floor(time0 / (86_400_000 * 1024)),
       ...received.event.stockEffects.flatMap(/** Name both ordinary postings for each real receipt row. */ (effect) => [
         "placement:" + effect.position.placementNodeId,
         "position:" + inventoryStockPositionIdentity(effect.position),
