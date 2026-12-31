@@ -293,6 +293,23 @@ describe("historical edits compared through their own balances", () => {
     expect(event.historicalImpact?.affectedEventIds).not.toContain(later.event.eventId);
   });
 
+  it("does not report an unchanged assertion whose operation identity was already used", async () => {
+    const inventory = createInventoryOnce({ catalog, storage: createInMemoryInventoryDurableStorage(), clock: { nowEpochMs: () => time0 + 100 } });
+    const to = { itemId: "cloth", placementNodeId: "shelf" };
+    const amount = stockAmount("1", "piece");
+    await inventory.stock.receive({ operationId: "first", occurredAtEpochMs: time0 + 10, to, amount });
+    const { event } = await inventory.stock.receive({ operationId: "inventory:historical-assertion:op:repair:late", occurredAtEpochMs: time0 + 20, to, amount });
+    await inventory.stock.recordHistorical({
+      operationId: "repair", occurredAtEpochMs: time0 + 50, reason: "Found the paper record.",
+      assertions: [{ assertionId: "late", assert: (plans) => plans.receive({ occurredAtEpochMs: time0 + 30, to, amount }) }],
+    });
+    const planned = await inventory.stock.planCorrection({
+      operationId: "omit", occurredAtEpochMs: time0 + 90, correctsEventId: event.eventId, reason: "Entered twice.",
+      replaceWith: (plans) => plans.omit(),
+    });
+    expect(planned).toMatchObject({ valid: true, impact: { affectedEventIds: [event.eventId] } });
+  });
+
   it.each([20, 200])("edits the newest of %i shared receipts without rereading the others", async (receipts) => {
     /** Rows returned while planning, by document family. */
     const read = new Map<string, number>();

@@ -471,9 +471,12 @@ function replayBalanceHistories({
       assertion, assertionOrder, durableOrder: nextRecordSequence, recordedAtEpochMs: assertion.event.occurredAtEpochMs,
     })
   ) ?? [];
-  const actual = effectiveInventoryHistoryEvents({ ordered });
+  /** Authored operation identities of late assertions renamed in either replay. */
+  const actualOperationIds = new Map<string, string>();
+  const proposedOperationIds = new Map<string, string>();
+  const actual = effectiveInventoryHistoryEvents({ ordered, originalOperationIds: actualOperationIds });
   const proposed = effectiveInventoryHistoryEvents({
-    ordered, assertions, omittedAssertionIds: change.rootReplacement === undefined ? change.omittedAssertionIds : [],
+    ordered, assertions, originalOperationIds: proposedOperationIds, omittedAssertionIds: change.rootReplacement === undefined ? change.omittedAssertionIds : [],
     ...(rootReplacement === undefined ? {} : { rootReplacement }),
   });
   // Without anchors, late assertions follow physical time. Out-of-order receipts can also depend on other balances.
@@ -538,8 +541,8 @@ function replayBalanceHistories({
   for (const [route, age] of actualDepartures) if (!proposedDepartures.has(route) || proposedDepartures.get(route) !== age) return undefined;
 
   const consequences = inventoryHistoricalConsequences({
-    actual: { events: actual, occurrenceByEventId: noAliases, operationIds: noAliases },
-    proposed: { events: proposed, occurrenceByEventId: noAliases, operationIds: noAliases },
+    actual: { events: actual, occurrenceByEventId: noDelays, operationIds: actualOperationIds },
+    proposed: { events: proposed, occurrenceByEventId: noDelays, operationIds: proposedOperationIds },
     deficitPolicy,
     openings: { balances: openings, changesFromEpochMs: complete ? -Infinity : changesFromEpochMs },
   });
@@ -561,8 +564,8 @@ function replayBalanceHistories({
   return { delta: createInventoryProjectionDelta(actualState, proposedState), impact: materializeInventoryHistoricalImpact(consequences) };
 }
 
-/** Selected histories contain no anchor-delayed time or hidden operation identity. */
-const noAliases: ReadonlyMap<string, never> = new Map<string, never>();
+/** Selected histories contain no anchor-delayed time. */
+const noDelays: ReadonlyMap<string, never> = new Map<string, never>();
 
 /** Mutable selected rows accepted by the shared current-difference builder. */
 interface InventoryBalanceProjection extends InventoryProjectionDeltaState {
