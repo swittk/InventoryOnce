@@ -67,10 +67,12 @@ describe("scoped fungibility dependency capture", () => {
     const storage = new Proxy(adapter, {
       /** Interleave through ordinary asynchronous adapter reads while preserving every advertised capability. */
       get(target, property) {
-        if (route === "native" && property === "readSegmentedStockHead") return async () => {
-          await publishHold();
-          return backing.readSegmentedStockHead();
-        };
+        if (route === "native" && property === "withInventoryReadSnapshot")
+          return async (read: Parameters<typeof backing.withInventoryReadSnapshot>[0]) => {
+            // Publish immediately before the adapter captures its head and samples preview time.
+            await publishHold();
+            return backing.withInventoryReadSnapshot(read);
+          };
         if (route === "canonical" && property === "readWorld") return async () => {
           await publishHold();
           return backing.readWorld();
@@ -901,7 +903,8 @@ describe("scoped fungibility dependency capture", () => {
     const bindings = vi.spyOn(backing, "readSegmentedEmbodimentNodeId");
     const readWorld = vi.spyOn(backing, "readWorld").mockImplementation(() => { throw new Error("Unexpected world read"); });
     expect(await inventory.fungibility.plan(request)).toEqual(expected);
-    expect(bindings).toHaveBeenCalledWith({ itemId: "first", serialId: "carrier" });
+    // The selected physical pool already supplied this live carrier.
+    expect(bindings).not.toHaveBeenCalled();
     expect(children).toHaveBeenCalledWith("shelf");
     bindings.mockClear();
     children.mockClear();

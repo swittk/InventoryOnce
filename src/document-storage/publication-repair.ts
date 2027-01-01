@@ -27,12 +27,12 @@ export interface InventoryDocumentPublicationRepairPort<
   readPublishedEvents(head: Head): Promise<readonly Event[] | undefined>;
   /** Idempotently index the event and every posting, failing on conflicting retained identity. */
   appendJournalEvent(event: Event): Promise<void>;
-  /** CAS the observed revision, last event sequence and prior journal cursor together. */
-  advanceJournal(head: Head, through: number): Promise<boolean>;
+  /** Return the updated head only if CAS also fenced the owner. A boolean requires a fresh read. */
+  advanceJournal(head: Head, through: number): Promise<boolean | Head>;
   /** Apply the complete selected state plan idempotently, including each page's pre-write effects. */
   applyPublishedState(head: Head): Promise<void>;
-  /** CAS the observed revision and previous state cursor together. */
-  advanceState(head: Head): Promise<boolean>;
+  /** Advance the state cursor with the same owner check, or request a fresh read. */
+  advanceState(head: Head): Promise<boolean | Head>;
 }
 
 /** Repair committed journal and state prefixes before exposing indexed reads or advancing the authority. */
@@ -92,23 +92,22 @@ export class InventoryDocumentPublicationRepair<
       }
       if (through !== head.recordSequence)
         throw new Error('InventoryOnce journal repair did not reach its published head.');
-      await this.port.advanceJournal(head, through);
+      const advanced = await this.port.advanceJournal(head, through);
       // A losing CAS must repair from the winner's evidence, never reuse this head's plan.
-      head = await this.port.readHead();
+      head = typeof advanced === 'boolean' ? await this.port.readHead() : advanced;
     }
     return head;
   }
 
-  /** Re-read after each CAS and never expose a state cursor until the entire plan has been applied. */
+  /** A successful idle CAS supplies its own observation. An unconfirmed cursor always reloads the head. */
   private async repairStateAfterJournal(observed: Head, applyState: (head: Head) => Promise<void>): Promise<Head> {
     let head = await this.repairJournal(observed);
     while (head.stateIndexedRevision !== head.revision) {
       if (head.stateIndexedRevision > head.revision)
         throw new Error('InventoryOnce state index exceeds its published revision.');
       await applyState(head);
-      await this.port.advanceState(head);
-      // Another process can advance the head between passes. Its journal must precede its state too.
-      head = await this.repairJournal(await this.port.readHead());
+      const advanced = await this.port.advanceState(head);
+      head = typeof advanced === 'boolean' ? await this.repairJournal(await this.port.readHead()) : advanced;
     }
     return head;
   }

@@ -3,6 +3,7 @@ import { InMemoryInventoryReservationIndex } from "./reservation-index.js";
 import { retainedInventoryOperation } from "./operation-replay.js";
 import type { CommitInventoryReservationOperationResult, CommitInventorySegmentedReservationOperationInput, InventorySegmentedReservationStorageCapability, ReadInventorySegmentedReservationStateInput, InventorySegmentedReservationState, QueryInventorySegmentedReservationsInput, InventorySegmentedReservationQueryResult } from "./reservation-storage.js";
 import { InventoryReservationStatus, type InventoryReservation, type InventoryReservationOperation } from "./reservations.js";
+import { matchesInventoryPlacementNode } from "./inventory-reports.js";
 import type { InventoryProjectedPlacementNodeDefinition } from "./projection.js";
 import { applyInventoryTransferLifecycleEvent, type InventoryTransfer } from "./transfers.js";
 import { planInventorySegmentedEmbodiment, type InventorySegmentedEmbodimentPlan, type InventorySegmentedEmbodiedSerial } from "./segmented-embodiment.js";
@@ -468,17 +469,40 @@ export interface InventoryOnceItemWork {
   readonly reservations: readonly InventoryReservation[];
 }
 
+/** Select a single embodied item, one of its serials or all available stock holders. */
+export interface InventoryPlacementNodeListOptions {
+  /** Restrict to live embodied nodes that accept stock. */
+  readonly activeHoldersOnly?: boolean;
+  /** Restrict to definitions backed by this physical item. */
+  readonly embodiedBy?: {
+    /** Owner of the serial namespace. */
+    readonly itemId: string;
+    /** One unit when resolving a physical label. */
+    readonly serialId?: string;
+  };
+}
+
 /** Read-only stock capabilities fenced by one native publication, with optional report indexes. */
 export type InventoryOnceReadSnapshot = Pick<InventoryDurableStorage, "guarantee"> &
   Omit<InventorySegmentedStockPlanningCapability, "commitSegmentedStockEvent"> & {
   /** One exact node definition at the same cut as the placement topology. */
   placementNode?(nodeId: string): Promise<InventoryProjectedPlacementNodeDefinition | undefined>;
   /** Current placement masters at this cut, optionally restricted to available embodied holders. */
-  placementNodes?(activeHoldersOnly?: boolean): Promise<readonly InventoryProjectedPlacementNodeDefinition[]>;
+  placementNodes?(options?: InventoryPlacementNodeListOptions): Promise<readonly InventoryProjectedPlacementNodeDefinition[]>;
   /** Lot masters from the same cut as physical balances. */
   lots?(itemId: string, lotIds?: readonly string[]): Promise<readonly InventoryProjectedLotDefinition[]>;
   /** Query immutable postings through this snapshot's already captured journal prefix. */
   queryInventoryEventsByResourceKeys?: InventoryEventQueryStorageCapability['queryInventoryEventsByResourceKeys'];
+  /** Exact outer event, prior metadata assertion and latest correction at the captured sequence. */
+  readSegmentedEvent?: InventorySegmentedMetadataStorageCapability['readSegmentedEvent'];
+  /** Retained serial binding at this cut, including a retired holder. */
+  readSegmentedEmbodimentNodeId?: InventorySegmentedMetadataStorageCapability['readSegmentedEmbodimentNodeId'];
+  /** Lifetime owner of a lot or placement definition. */
+  readSegmentedMetadataRoot?: InventorySegmentedMetadataStorageCapability['readSegmentedMetadataRoot'];
+  /** Exact transfer in this attempt, before any lifecycle change is published. */
+  readSegmentedTransfer?: InventorySegmentedMetadataStorageCapability['readSegmentedTransfer'];
+  /** No second head read for a history page already bounded by this attempt. */
+  queryInventoryEvents?: InventoryEventQueryStorageCapability['queryInventoryEvents'];
   /** Current edge origins, preserving absent and removed relations. */
   relationOrigins?(ids: readonly string[]): Promise<readonly (string | undefined)[]>;
   /** A complete superset of changed item ids since this revision, or undefined for a full refresh. */
@@ -1107,9 +1131,8 @@ export class InMemoryInventoryDurableStorage
       /** Read one exact node from the current metadata overlay. */
       placementNode: async (id) => this.readSegmentedPlacementNode(id),
       /** Select only live embodied holders when requested. */
-      placementNodes: async (holders) => this.listSegmentedPlacementNodes().filter(
-        /** Preserve all masters for an unfiltered request. */
-        ({ definition, retiredByEventId }) => !holders || (!retiredByEventId && definition.acceptsPlacement !== false && definition.embodiedBy !== undefined)),
+      placementNodes: async options => this.listSegmentedPlacementNodes().filter(
+        /** Preserve all masters for an unfiltered request. */ node => !options || matchesInventoryPlacementNode(node, options)),
       /** Resolve one item's retained lots. */
       lots: async (id, ids) => this.listSegmentedLots(id, ids),
       /** Resolve graph edges from the pending overlay and base. */

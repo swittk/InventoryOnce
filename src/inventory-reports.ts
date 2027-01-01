@@ -1,5 +1,5 @@
 import type { InventoryOnceReadApi } from "./facade.js";
-import type { InventoryCatalog } from "./catalog.js";
+import type { InventoryCatalog, InventoryItemDefinitionRevision } from "./catalog.js";
 import { prepareInventoryCatalogLookup, type InventoryCatalogLookup } from "./catalog-lookup.js";
 import { inventoryPositionIsDeficit } from "./deficits.js";
 import { assertInventoryEpochMilliseconds } from "./events.js";
@@ -9,8 +9,19 @@ import { inventoryStockPoolRowsFromProjection } from "./picking.js";
 import { inventoryStockRevisionTotals } from "./read-model.js";
 import { inventoryCatalogBootstrapIsAvailable } from "./scoped-catalog-context.js";
 import type { InventoryStockReportRow } from "./stock-scope.js";
-import type { InventoryOnceItemWork, InventoryOnceReadSnapshot, InventorySegmentedStockHead } from "./storage.js";
+import type { InventoryProjectedPlacementNodeDefinition } from "./projection.js";
+import type { InventoryPlacementNodeListOptions, InventoryOnceItemWork, InventoryOnceReadSnapshot, InventorySegmentedStockHead } from "./storage.js";
 import type { InventoryWorldState } from "./world.js";
+
+/** Match the same predicates when the whole topology is already resident. */
+export function matchesInventoryPlacementNode(
+  { definition, retiredByEventId }: InventoryProjectedPlacementNodeDefinition,
+  { activeHoldersOnly, embodiedBy }: InventoryPlacementNodeListOptions
+): boolean {
+  if (activeHoldersOnly && (retiredByEventId || definition.acceptsPlacement === false || !definition.embodiedBy)) return false;
+  return !embodiedBy || (definition.embodiedBy?.itemId === embodiedBy.itemId &&
+    (embodiedBy.serialId === undefined || embodiedBy.serialId === definition.embodiedBy.serialId));
+}
 
 /** Physical signed stock with inherited expiry, independent of reservation feasibility. */
 export interface InventoryOncePhysicalStock {
@@ -51,6 +62,8 @@ export interface InventoryOnceReports {
   readonly worldRevision: number;
   /** Last journal record included in this publication. */
   readonly recordSequence: number;
+  /** Exact retained item or the active revision when no revision was selected. */
+  itemDefinition(itemId: string, revisionId?: string): Promise<InventoryItemDefinitionRevision>;
   /** Positions selected from this same cut. */
   readonly positions: InventoryOnceReadApi["positions"];
   /** Quantity and reservation evidence from the same selected rows. */

@@ -1,3 +1,4 @@
+import type { InventoryPlacementNodeListOptions } from "../storage.js";
 import { InventoryOnceStateRecordKind as Kind } from './record-contract.js';
 import { createInventorySparseRecord } from '../sparse-record.js';
 import type { InventoryStockPosition, InventoryStockSelector } from '../index.js';
@@ -88,8 +89,13 @@ export class InventoryOnceIndexedReaders {
   }
 
   /** Enumerate placement masters without loading stock, catalogue records, or journal history. */
-  async placementNodes(activeHoldersOnly = false): Promise<readonly InventoryProjectedPlacementNodeDefinition[]> {
-    const rows = await this.state.facts({ recordKind: Kind.PlacementDefinition, ...(activeHoldersOnly && { activeHolder: true }) });
+  async placementNodes({ activeHoldersOnly, embodiedBy }: InventoryPlacementNodeListOptions = {}): Promise<readonly InventoryProjectedPlacementNodeDefinition[]> {
+    const rows = await this.state.facts({
+      recordKind: Kind.PlacementDefinition,
+      ...(activeHoldersOnly && { activeHolder: true }),
+      ...(embodiedBy && { itemId: embodiedBy.itemId }),
+      ...(embodiedBy?.serialId !== undefined && { serialIds: [embodiedBy.serialId] }),
+    });
     const nodes: InventoryProjectedPlacementNodeDefinition[] = [];
     for (const row of rows) nodes.push(JSON.parse(row.payloadJson) as InventoryProjectedPlacementNodeDefinition);
     return nodes.sort(

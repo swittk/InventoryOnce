@@ -26,6 +26,7 @@ import type {
   InventoryOnceAtomicClassFields,
   InventoryOnceAtomicDocument,
   InventoryOnceIndexedJournalPort,
+  InventoryOnceJournalPostingQuery,
   InventoryOncePublicationDocumentPort,
 } from './document-port.js';
 import { inventoryOnceDurableDigest, inventoryOnceDurableObjectId } from './immutable-blob-store.js';
@@ -144,11 +145,31 @@ export class InventoryOnceIndexedJournal {
   /** Both ranges travel with the last successfully persisted event. */
   private times = emptyTimes;
 
+  /** Reuse a small window of committed bodies across correction planning, admission and posting repair. */
+  private readonly recent = new Map<number, {
+    /** Outer event identity, never a replacement or embedded assertion. */
+    readonly id: string;
+    /** Immutable text avoids retaining any caller-owned decoded object. */
+    readonly json: string;
+    /** Includes the prefix bounds used for a late entry. */
+    readonly row: InventoryOnceAtomicDocument;
+  }>();
+
+  /** Never retain a proposed body or an oversized event. */
+  private published(row: InventoryOnceAtomicDocument | undefined, sequence: number): InventoryCommittedEvent {
+    const event = this.decode(row, sequence);
+    if (row && typeof row.eventJson === 'string' && row.eventJson.length <= 32768) {
+      if (this.recent.size === 8) this.recent.delete(this.recent.keys().next().value!);
+      this.recent.set(sequence, { id: event.eventId, json: row.eventJson, row });
+    }
+    return event;
+  }
+
   /** Every process can recover the bounds with one exact immutable read. */
   private async timesThrough(sequence: number): Promise<JournalTimes> {
     if (sequence === 0) return emptyTimes;
     if (sequence === this.indexedThrough) return this.times;
-    const row = await this.documents.read(INVENTORY_ONCE_JOURNAL_EVENT_FAMILY, this.eventId(sequence));
+    const row = this.recent.get(sequence)?.row ?? await this.documents.read(INVENTORY_ONCE_JOURNAL_EVENT_FAMILY, this.eventId(sequence));
     if (row?.namespaceId !== this.namespaceId || row.recordSequence !== sequence ||
         typeof row.occurrenceBound !== 'number' || typeof row.occurrenceStart !== 'number' ||
         typeof row.recordedStart !== 'number' || typeof row.recordedEnd !== 'number')
@@ -324,10 +345,9 @@ export class InventoryOnceIndexedJournal {
 
   /** Exact retained event by durable sequence, without loading any unrelated history. */
   async readEvent(sequence: number): Promise<InventoryCommittedEvent> {
-    return this.decode(
-      await this.documents.read(INVENTORY_ONCE_JOURNAL_EVENT_FAMILY, this.eventId(sequence)),
-      sequence
-    );
+    const known = this.recent.get(sequence);
+    if (known) return JSON.parse(known.json) as InventoryCommittedEvent;
+    return this.published(await this.documents.read(INVENTORY_ONCE_JOURNAL_EVENT_FAMILY, this.eventId(sequence)), sequence);
   }
 
   /** Read one exact event identity only within the published journal prefix. */
@@ -336,6 +356,8 @@ export class InventoryOnceIndexedJournal {
     through: number
   ): Promise<InventoryCommittedEvent | undefined> {
     if (through === 0) return undefined;
+    for (const [sequence, entry] of this.recent)
+      if (entry.id === eventId) return sequence <= through ? JSON.parse(entry.json) as InventoryCommittedEvent : undefined;
     const rows = await this.documents.readJournalPostings({
       namespaceId: this.namespaceId,
       resourceKeys: ['identity:event:' + eventId],
@@ -487,6 +509,30 @@ export class InventoryOnceIndexedJournal {
     await Promise.all(postings);
   }
 
+  /** Repeated dependency probes in one historical repair often select the same immutable prefix.
+   * Retain sequence numbers only. A changed prefix, cursor or page size gets a different key.
+   */
+  private readonly ranges = new Map<string, readonly number[]>();
+
+  /** Read a bounded union from an already indexed journal cut, including empty ranges. */
+  private async postingSequences(query: InventoryOnceJournalPostingQuery): Promise<readonly number[]> {
+    const key = query.resourceKeys.length <= 32 ? JSON.stringify(query) : undefined;
+    const previous = key && this.ranges.get(key);
+    if (previous) return previous;
+    const page = await this.documents.readJournalPostings(query);
+    const sequences = page.map(/** Keep the ordered sequence and discard any movement payload. */ document => {
+      const row = readJournalPosting(document);
+      if (row.namespaceId !== this.namespaceId)
+        throw new Error('InventoryOnce journal posting belongs to a different stream.');
+      return row.recordSequence;
+    });
+    if (key && key.length <= 4096 && sequences.length <= 256) {
+      if (this.ranges.size >= 16) this.ranges.delete(this.ranges.keys().next().value!);
+      this.ranges.set(key, sequences);
+    }
+    return sequences;
+  }
+
   /** Seek ordered postings before decoding payloads, including the cursor witness. */
   private async *sequencePages(
     window: JournalWindow,
@@ -504,7 +550,7 @@ export class InventoryOnceIndexedJournal {
         // loading payloads, advancing only over the prefix seen by every dimension.
         const pages = await Promise.all(groups.map(
           /** Each posting range can skip directly to the current cursor. */
-          resourceKeys => this.documents.readJournalPostings({
+          resourceKeys => this.postingSequences({
             namespaceId: this.namespaceId, resourceKeys,
             from: Math.min(first, window.last), through: Math.max(first, window.last),
             direction: window.step, limit: pageSize,
@@ -516,15 +562,10 @@ export class InventoryOnceIndexedJournal {
         for (const page of pages) {
           if (!page.length) return;
           const hits = new Set<number>();
-          for (const document of page) {
-            const row = readJournalPosting(document);
-            if (row.namespaceId !== this.namespaceId)
-              throw new Error('InventoryOnce journal posting belongs to a different stream.');
-            if (!common || common.has(row.recordSequence)) hits.add(row.recordSequence);
-          }
+          for (const sequence of page) if (!common || common.has(sequence)) hits.add(sequence);
           common = hits;
-          const start = readJournalPosting(page[0]).recordSequence;
-          const end = readJournalPosting(page[page.length - 1]).recordSequence;
+          const start = page[0]!;
+          const end = page[page.length - 1]!;
           if ((start - furthestStart) * window.step > 0) furthestStart = start;
           // A complete short posting range imposes no limit on the other dimensions.
           if ((!this.documents.fillsPages || page.length === pageSize) && (end - boundary) * window.step < 0) boundary = end;
@@ -552,11 +593,18 @@ export class InventoryOnceIndexedJournal {
   /** Read one requested page of immutable events in posting order. */
   private async readEvents(sequences: readonly number[]): Promise<InventoryCommittedEvent[]> {
     const ids: string[] = [];
-    for (const sequence of sequences) ids.push(this.eventId(sequence));
-    const rows = await this.documents.readMany(INVENTORY_ONCE_JOURNAL_EVENT_FAMILY, ids);
-    const events: InventoryCommittedEvent[] = [];
-    for (let index = 0; index < sequences.length; index++)
-      events.push(this.decode(rows[index], sequences[index]!));
+    const events: InventoryCommittedEvent[] = new Array(sequences.length);
+    for (const [index, sequence] of sequences.entries()) {
+      const known = this.recent.get(sequence);
+      if (known) events[index] = JSON.parse(known.json) as InventoryCommittedEvent;
+      else ids.push(this.eventId(sequence));
+    }
+    if (ids.length) {
+      const rows = await this.documents.readMany(INVENTORY_ONCE_JOURNAL_EVENT_FAMILY, ids);
+      let offset = 0;
+      for (let index = 0; index < sequences.length; index++)
+        if (!events[index]) events[index] = this.published(rows[offset++], sequences[index]!);
+    }
     return events;
   }
 
@@ -611,23 +659,36 @@ export class InventoryOnceIndexedJournal {
     return createInventoryEventPage(query, through, matches, false);
   }
 
+  /** A host projection can require the canonical reducer after an indexed preview.
+   * The second pass can reuse a small movement page at identical published bounds.
+   */
+  private movementPage?: {
+    /** Item-qualified balance, exclusive cursor and inclusive end. */
+    readonly key: string;
+    /** Only immutable posting evidence, never a decoded caller-visible movement. */
+    readonly rows: readonly JournalPosting[];
+  };
+
   /** Page one exact balance from its postings, hydrating only corrections and repairs. */
   async queryPositionHistory(
     { positionId, afterRecordSequence, throughRecordSequence }: InventoryPositionHistoryQuery,
     published: number,
   ): Promise<InventoryPositionHistoryPage> {
     const through = Math.min(throughRecordSequence ?? published, published);
-    const rows = afterRecordSequence >= through ? [] : await this.documents.readJournalPostings({
-      namespaceId: this.namespaceId, resourceKeys: [inventoryPositionHistoryKey(positionId)],
-      from: afterRecordSequence + 1, through, direction: 1, limit: POSITION_HISTORY_PAGE_SIZE,
-    });
-    const postings: JournalPosting[] = [];
-    const edited: number[] = [];
-    for (const row of rows) {
-      const posting = readJournalPosting(row);
-      postings.push(posting);
-      if (posting.movementJson === undefined) edited.push(posting.recordSequence);
+    const key = JSON.stringify([positionId, afterRecordSequence, through]);
+    let postings = this.movementPage?.key === key ? this.movementPage.rows : undefined;
+    if (!postings) {
+      const rows = afterRecordSequence >= through ? [] : await this.documents.readJournalPostings({
+        namespaceId: this.namespaceId, resourceKeys: [inventoryPositionHistoryKey(positionId)],
+        from: afterRecordSequence + 1, through, direction: 1, limit: POSITION_HISTORY_PAGE_SIZE,
+      });
+      postings = rows.map(/** Keep the compact evidence for this published range. */ row => readJournalPosting(row));
+      let size = key.length;
+      for (const row of postings) size += row.resourceKey.length + (row.movementJson?.length ?? 0);
+      if (size <= 32768) this.movementPage = { key, rows: postings };
     }
+    const edited: number[] = [];
+    for (const posting of postings) if (posting.movementJson === undefined) edited.push(posting.recordSequence);
     const events = edited.length === 0 ? [] : await this.readEvents(edited);
     let nextEvent = 0;
     const entries: InventoryPositionHistoryEntry[] = [];
@@ -640,7 +701,7 @@ export class InventoryOnceIndexedJournal {
     const last = postings[postings.length - 1]?.recordSequence;
     return {
       publishedRecordSequence: published, entries,
-      ...(last === undefined || last === through || (this.documents.fillsPages && rows.length < POSITION_HISTORY_PAGE_SIZE) ? {} : { nextAfterRecordSequence: last }),
+      ...(last === undefined || last === through || (this.documents.fillsPages && postings.length < POSITION_HISTORY_PAGE_SIZE) ? {} : { nextAfterRecordSequence: last }),
     };
   }
 

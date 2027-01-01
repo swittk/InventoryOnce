@@ -208,7 +208,7 @@ export async function commitInventoryCatalogOperation(
     const retained = await replay(await storage.readOperation(header.operationId, capture));
     if (retained !== undefined) return retained;
     const native = inventoryStorageSupportsSegmentedCatalog(storage) ? storage : undefined;
-    // Complete declarations and explicitly canonical adapters use their real complete world.
+    // A complete declaration needs every retained definition, but no movements or balances.
     /** When present, this complete snapshot must match the captured publication head below. */
     let world: InventoryWorldState | undefined;
     let head: InventorySegmentedStockHead;
@@ -217,18 +217,21 @@ export async function commitInventoryCatalogOperation(
       head = { worldRevision: world.revision, recordSequence: world.projection.lastRecordSequence, catalogRoot: world.catalogCommitment };
     } else {
       head = await (capture.snapshot ?? native).readSegmentedStockHead();
-      if (declaration.kind === "complete") world = await storage.readWorld();
+      if (declaration.kind === "complete" && !storage.readInventoryCatalogSnapshot) world = await storage.readWorld();
     }
     if (world !== undefined && (world.revision !== head.worldRevision || world.catalogCommitment !== head.catalogRoot)) continue;
     const canonicalReader = native !== undefined || world === undefined ? undefined : new InMemoryInventoryKeyedCatalogStore({ snapshot: world.catalog, catalogRoot: world.catalogCommitment });
-    const reader = native ?? canonicalReader;
-    if (reader === undefined) throw new Error("Catalogue declaration has no captured reader.");
     /** Once publication starts, a real staged storage failure must remain visible. */
     let publicationAttempted = false;
     try {
+      let reader: InventoryCatalogKeyedReader | undefined = native ? capture.snapshot ?? native : canonicalReader;
+      if (reader === undefined) throw new Error("Catalogue declaration has no captured reader.");
       if (declaration.kind === "complete") {
-        if (world === undefined) throw new Error("Complete catalogue publication requires its explicit complete snapshot.");
-        assertInventoryCatalogRetainsSnapshot(declaration.catalog, world.catalog);
+        const snapshot = world?.catalog ?? await storage.readInventoryCatalogSnapshot?.(head.catalogRoot);
+        if (!snapshot) throw new Error("Complete catalogue publication requires its explicit complete snapshot.");
+        assertInventoryCatalogRetainsSnapshot(declaration.catalog, snapshot);
+        // The complete comparison already paid for every keyed record.
+        reader = canonicalReader ?? new InMemoryInventoryKeyedCatalogStore({ snapshot, catalogRoot: head.catalogRoot });
       }
       const extension = declaration.kind === "extension" ? declaration.extension : inventoryCatalogSnapshot(declaration.catalog);
       if (input.requireAbsentActiveItemId !== undefined) {

@@ -21,6 +21,7 @@ import type { InventoryDeficitPolicy, InventoryProjectionState } from "./project
 import {
   inventoryStorageSupportsEventQuery,
   type InventoryDurableStorage,
+  type InventoryOnceReadSnapshot,
 } from "./storage.js";
 
 /** The same application configuration supplies both indexed and complete history. */
@@ -72,12 +73,13 @@ export function inventoryHistoricalContextFromWorld(
 
 /** Resolve synchronous callback definitions without replaying unrelated journal or stock rows. */
 export async function captureInventoryHistoricalContext(
-  reader: Pick<InventoryHistoricalReader, "storage" | "configuredCatalog">
+  reader: Pick<InventoryHistoricalReader, "storage" | "configuredCatalog">,
+  snapshot?: InventoryOnceReadSnapshot,
 ): Promise<InventoryHistoricalContext> {
   const { storage, configuredCatalog } = reader;
   if (inventoryStorageSupportsKeyedCatalog(storage) && inventoryStorageSupportsEventQuery(storage))
     return captureInventoryScopedCatalog({
-      storage, keys: [], requireStockFence: false,
+      storage, keys: [], requireStockFence: false, ...(snapshot && { snapshot }),
       ...(configuredCatalog === undefined ? {} : { configuredCatalog }),
     });
   return inventoryHistoricalContextFromWorld(reader, await storage.readWorld());

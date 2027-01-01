@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { InventoryAllocationMethod, InventoryTraceabilityNodeKind, InventoryDeficitPolicy, inventoryStockSelector, parseQuantity, stockAmount, type InventoryOnce } from '../src/index.js';
 import { createAtomicDocumentInventoryOnceDurableStorage, type InventoryOnceAtomicDocument, type InventoryOnceAtomicDocumentPort } from '../src/document-storage-api.js';
 import { InMemoryInventoryDurableStorage, InventoryDurableOperationState } from '../src/storage-api.js';
@@ -36,7 +36,6 @@ function documentStore() {
       .filter(/** Apply the filters these commands use. */ row => row.recordKind === query.recordKind && row.present === true &&
         (query.afterKey === undefined || String(row.recordKey) > query.afterKey) &&
         (query.beforeKey === undefined || String(row.recordKey) < query.beforeKey) &&
-        (query.catalogIndexBucket === undefined || row.catalogIndexBucket === query.catalogIndexBucket) &&
         (query.serialIds === undefined || query.serialIds.includes(String(row.serialId))) &&
         (query.itemIds === undefined || query.itemIds.includes(String(row.itemId))) &&
         (query.itemId === undefined || row.itemId === query.itemId) &&
@@ -117,6 +116,24 @@ const commands: Readonly<Record<string, (inventory: InventoryOnce, operationId: 
 /** Start with ten pieces on one shelf. */
 const stockShelf = (inventory: InventoryOnce) => inventory.stock.receive({
   operationId: 'opening', occurredAtEpochMs: time0, to: loosePosition('shelf'), amount: stockAmount('10', 'piece'),
+});
+
+it('shares dependency pages only at the same published journal prefix', async () => {
+  const store = documentStore();
+  const writer = store.open().inventory;
+  await stockShelf(writer);
+  const reads = vi.spyOn(store.documents, 'readJournalPostings');
+  const { storage } = store.open();
+  const query = { resourceKeys: ['item:item-a'], limit: 8 };
+  const first = await storage.queryInventoryEventsByResourceKeys(query);
+  expect(first.events).toHaveLength(1);
+  reads.mockClear();
+  expect(await storage.queryInventoryEventsByResourceKeys(query)).toEqual(first);
+  expect(reads).not.toHaveBeenCalled();
+  await writer.stock.receive({ operationId: 'additional', occurredAtEpochMs: time1,
+    to: loosePosition('shelf'), amount: stockAmount('1', 'piece') });
+  expect((await storage.queryInventoryEventsByResourceKeys(query)).events).toHaveLength(2);
+  expect(reads).toHaveBeenCalled();
 });
 
 it('posts an ordinary receipt once under every key that selects it', async () => {

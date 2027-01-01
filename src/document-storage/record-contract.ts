@@ -117,7 +117,6 @@ export const InventoryOnceStateRecordFields: InventoryOnceAtomicClassFields = {
   serialId: "String",
   positionId: "String",
   genealogyFromNodeIdentity: "String",
-  catalogIndexBucket: "String",
   // Secondary columns only. They are derived when writing the current index,
   // never serialized into an immutable plan or used to compute a stock root.
   lotIdentity: "String",
@@ -170,8 +169,6 @@ export type InventoryOnceStateRecordType = {
   readonly positionId: string;
   /** Exact core source-node identity for genealogy; empty for other facts. */
   readonly genealogyFromNodeIdentity: string;
-  /** Exact catalogue relationship bucket; empty for other facts. */
-  readonly catalogIndexBucket: string;
   /** Inclusive lower claim activity bound for database filtering. */
   readonly activeFrom: number;
   /** Exclusive upper claim activity bound for database filtering. */
@@ -251,16 +248,15 @@ export function decodeInventoryOnceStateRecord(
     recordKey: readStoredString(raw, "recordKey"),
     revision: readRevision(raw, "revision"),
     present: readStoredBoolean(raw, "present"),
-    itemId: readStoredString(raw, "itemId"),
-    itemRevisionId: readStoredString(raw, "itemRevisionId"),
-    placementNodeId: readStoredString(raw, "placementNodeId"),
-    parentNodeId: readStoredString(raw, "parentNodeId"),
-    serialId: readStoredString(raw, "serialId"),
-    positionId: readStoredString(raw, "positionId"),
-    genealogyFromNodeIdentity: readStoredString(raw, "genealogyFromNodeIdentity"),
-    catalogIndexBucket: readStoredString(raw, "catalogIndexBucket"),
-    activeFrom: readStoredNumber(raw, "activeFrom"),
-    activeThrough: readStoredNumber(raw, "activeThrough"),
+    itemId: raw.itemId === undefined ? '' : readStoredString(raw, "itemId"),
+    itemRevisionId: raw.itemRevisionId === undefined ? '' : readStoredString(raw, "itemRevisionId"),
+    placementNodeId: raw.placementNodeId === undefined ? '' : readStoredString(raw, "placementNodeId"),
+    parentNodeId: raw.parentNodeId === undefined ? '' : readStoredString(raw, "parentNodeId"),
+    serialId: raw.serialId === undefined ? '' : readStoredString(raw, "serialId"),
+    positionId: raw.positionId === undefined ? '' : readStoredString(raw, "positionId"),
+    genealogyFromNodeIdentity: raw.genealogyFromNodeIdentity === undefined ? '' : readStoredString(raw, "genealogyFromNodeIdentity"),
+    activeFrom: raw.activeFrom === undefined ? 0 : readStoredNumber(raw, "activeFrom"),
+    activeThrough: raw.activeThrough === undefined ? Number.MAX_SAFE_INTEGER : readStoredNumber(raw, "activeThrough"),
     payloadJson: readStoredString(raw, "payloadJson"),
   };
 }

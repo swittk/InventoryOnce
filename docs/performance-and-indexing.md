@@ -1,5 +1,7 @@
 # Performance and indexing contract
 
+The [storage cost checklist](storage-costs.md) maps the public operations to the document reads, conditional writes and retained fields that support them.
+
 InventoryOnce is intended for very large retained ledgers and warehouses. Historical repair is opt-in; applications that never use it must not pay history-replay cost on ordinary current reads or writes.
 
 ## Hard contracts

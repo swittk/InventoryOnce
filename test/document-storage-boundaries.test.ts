@@ -71,7 +71,6 @@ function shortPagePort() {
             input.afterKey !== undefined && row.recordKey <= input.afterKey ||
             input.beforeKey !== undefined && row.recordKey >= input.beforeKey ||
             input.countSourceKey !== undefined && row.countSourceKey !== input.countSourceKey ||
-            input.catalogIndexBucket !== undefined && row.catalogIndexBucket !== input.catalogIndexBucket ||
             input.parentNodeId !== undefined && input.parentNodeId !== row.parentNodeId ||
             input.placementNodeIds && !input.placementNodeIds.includes(String(row.placementNodeId)) ||
             input.itemId !== undefined && input.itemId !== row.itemId ||
@@ -740,7 +739,8 @@ it.each([8, 128])('bounds journal hydration with %i receipts on one balance', as
     const page = await reader.read.events({ ...(itemIds ? { itemIds } : {}), direction: InventoryEventQueryDirection.Descending, limit: 3 });
     expect(page.events).toHaveLength(3);
     expect(page.nextCursor).toBeDefined();
-    expect(batches.mock.calls.filter(([family]) => family === 'journal-event').map(([, ids]) => ids.length)).toEqual([4]);
+    // The second query selects the very same bodies through an item posting.
+    expect(batches.mock.calls.filter(([family]) => family === 'journal-event').map(([, ids]) => ids.length)).toEqual(itemIds ? [] : [4]);
   }
   // A precision-only edit must survive cold reopen without disabling direct reads.
   const root = (await reader.read.events({ itemIds: ['item'], limit: 1 })).events[0]!;
@@ -960,6 +960,8 @@ it('edits quantity and lot metadata independently without reading the world', as
 it('keeps a host balance correct through native receipt and canonical stock correction', async () => {
   const { port } = shortPagePort();
   const namespaceId = 'native-and-canonical-balance';
+  const postingReads = vi.spyOn(port, 'readJournalPostings');
+  const exactReads = vi.spyOn(port, 'read');
   const storage = new AtomicDocumentInventoryOnceDurableStorage({ documents: port, namespaceId, extension: {
     /** Both publication paths update one balance fact. */
     factKinds: ['test-summary'],
@@ -984,6 +986,14 @@ it('keeps a host balance correct through native receipt and canonical stock corr
     correctsEventId: received.event.eventId, replaceWith: plans => plans.receive({ occurredAtEpochMs: 1, to, amount: stockAmount('2', 'piece') }) });
   expect((await inventory.read.positions({ itemId: 'supply' }))[0]?.measurements.primary.quantity.amountMinor).toBe(2);
   expect(await facts.value('test-summary', 'balance')).toBe(2);
+  // The native preview and canonical reducer need the same published position range.
+  expect(postingReads.mock.calls.filter(([query]) => query.resourceKeys[0]?.startsWith('position:'))).toHaveLength(1);
+  // No immutable plan manifest should be read again at every progress checkpoint.
+  let planReads = 0;
+  for (const [index, [family]] of exactReads.mock.calls.entries()) {
+    if (family === 'blob' && (await exactReads.mock.results[index]?.value)?.kind === 'operation-plan-v1') planReads++;
+  }
+  expect(planReads).toBeLessThanOrEqual(2);
 });
 
 it('keeps world-only projection facts in step with ordinary receipts', async () => {
@@ -1064,7 +1074,7 @@ it('reports failed asynchronous initialization through the first storage operati
 });
 
 it.each([false, true])('keeps the predecessor after a partial indexed state write (canonical %s)', async (canonical) => {
-  const { port } = shortPagePort();
+  const { port, rows } = shortPagePort();
   const observed: (string | undefined)[] = [];
   let positionKey: string | undefined;
   let failAfterPosition = false;
@@ -1072,7 +1082,7 @@ it.each([false, true])('keeps the predecessor after a partial indexed state writ
     ...port,
     async compareAndSet(family, id, expected, replacement) {
       const written = await port.compareAndSet(family, id, expected, replacement);
-      if (written && failAfterPosition && replacement.recordKind === 'position') {
+      if (written && failAfterPosition && rows.get(JSON.stringify([family, id]))?.recordKind === 'position') {
         failAfterPosition = false;
         throw new Error('state writer interrupted after applying the position');
       }
@@ -1789,7 +1799,7 @@ it('does not return an in-flight selector after a sibling observes replacement',
   expect(observeReplacement).toBeUndefined();
 });
 
-it('retains both index columns across initial-world indexing, native writes and reopening', async () => {
+it('uses sparse genealogy indexes and catalogue key ranges across initial indexing, native writes and reopening', async () => {
   const { port, rows } = shortPagePort();
   const namespaceId = 'current-indexed-columns';
   const catalog = createTabletCatalog();
@@ -1812,7 +1822,15 @@ it('retains both index columns across initial-world indexing, native writes and 
 
   const reopened = createAtomicDocumentInventoryOnceDurableStorage({ documents: port, namespaceId });
   const current = createTestInventory(reopened, catalog);
+  const memberships = vi.spyOn(port, 'readStateRecords');
   expect(await current.read.packagingRevisions({ itemId: 'item-a' })).toEqual(initialPackages);
+  const pages = memberships.mock.calls.filter(([q]) => q.recordKind === 'catalog-index');
+  expect(pages.length).toBeGreaterThan(0);
+  for (const [query] of pages) {
+    expect(query.afterKey).toBeTruthy();
+    expect(query.beforeKey).toBeTruthy();
+  }
+  memberships.mockRestore();
   expect(await current.read.positions({ itemId: 'item-a' })).toMatchObject([{ key: { serialId: 'native-output' } }]);
   const queries = vi.spyOn(port, 'readStateRecords');
   expect(await current.read.positions({ itemId: 'item-a', serialIds: ['initial-output', 'native-output'] }))
@@ -1836,13 +1854,14 @@ it('retains both index columns across initial-world indexing, native writes and 
 
   const stored = [...rows.values()].filter(row => row.namespaceId === namespaceId && row.recordKind !== undefined);
   expect(stored.length).toBeGreaterThan(0);
-  for (const row of stored) {
-    expect(typeof row.genealogyFromNodeIdentity).toBe('string');
-    expect(typeof row.catalogIndexBucket).toBe('string');
+  const positions = stored.filter(row => row.recordKind === 'position' && row.present);
+  expect(positions.length).toBeGreaterThan(0);
+  for (const position of positions) {
+    expect(position).not.toHaveProperty('genealogyFromNodeIdentity');
+    expect(position).not.toHaveProperty('positionId');
+    expect(position).not.toHaveProperty('activeThrough');
   }
-  expect(stored).toContainEqual(expect.objectContaining({
-    recordKind: 'position', present: true, genealogyFromNodeIdentity: '', catalogIndexBucket: '',
-  }));
+  expect(stored.some(row => row.recordKind === 'traceability-relation' && row.genealogyFromNodeIdentity)).toBe(true);
 });
 
 it.each(['operation', 'migration'] as const)('retries a canonical %s after an unrelated claim only advances the fence epoch', async (kind) => {
@@ -2655,3 +2674,39 @@ it.each(['with no extension', 'with an opted-in world projector'])(
     expect(world.reservations.reservations.hold!.selector.placementNodeIds).toEqual(['shelf']);
   },
 );
+
+it('clears selected dimensions without loading a world or rewriting a completed retry', async () => {
+  const { port, rows } = shortPagePort();
+  const storage = createAtomicDocumentInventoryOnceDurableStorage({ documents: port, namespaceId: 'clear' });
+  const inventory = createTestInventory(storage);
+  const full = vi.spyOn(storage, 'readWorld');
+  const amount = stockAmount('5', 'piece');
+  const to = loosePosition('store', {
+    ownerId: 'owner', custodianId: 'custodian', dispositionAuthorityId: 'authority',
+    statusId: 'quarantine', qualifiedDimensions: [{ dimensionId: 'grade', valueId: 'A' }],
+  });
+  await inventory.stock.receive({ operationId: 'seed', occurredAtEpochMs: time0, to, amount });
+  const common = { amount, occurredAtEpochMs: time1 };
+  await inventory.stock.clearOwner({ ...common, operationId: 'owner', from: to });
+  const { ownerId, ...unowned } = to;
+  await inventory.stock.clearCustodian({ ...common, operationId: 'custody', from: unowned });
+  const { custodianId, ...released } = unowned;
+  await inventory.stock.clearDispositionAuthority({ ...common, operationId: 'authority', from: released });
+  const { dispositionAuthorityId, ...held } = released;
+  await inventory.stock.clearStatus({ ...common, operationId: 'status', from: held });
+  const { statusId, ...from } = held;
+  const command = { ...common, operationId: 'grade', dimensionId: 'grade', from };
+  const first = await inventory.stock.clearQualifiedDimension(command);
+  const insert = vi.spyOn(port, 'create');
+  const update = vi.spyOn(port, 'compareAndSet');
+  expect(await inventory.stock.clearQualifiedDimension(command)).toEqual({ ...first, replayed: true });
+  expect(insert).not.toHaveBeenCalled();
+  expect(update).not.toHaveBeenCalled();
+  expect(full).not.toHaveBeenCalled();
+  for (const row of rows.values()) {
+    if (row.recordKind !== 'position') continue;
+    expect(row).not.toHaveProperty('positionId');
+    expect(row).not.toHaveProperty('activeFrom');
+    expect(row).not.toHaveProperty('activeThrough');
+  }
+});

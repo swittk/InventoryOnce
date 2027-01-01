@@ -40,6 +40,7 @@ import {
   type InventoryOnceAtomicDocumentPort,
   type InventoryOnceStateRecordQuery,
   type InventoryOnceAtomicDocument,
+  type InventoryOnceAtomicScalar,
 } from './document-port.js';
 import { inventoryOnceDurableDigest, inventoryOnceDurableObjectId } from './immutable-blob-store.js';
 import {
@@ -69,7 +70,12 @@ function inventoryOnceStockIndexFields({ recordKind, payloadJson }: InventoryOnc
       activeHolder = !retiredByEventId && definition.acceptsPlacement !== false && definition.embodiedBy !== undefined;
     }
   }
-  return { lotIdentity, hasUseBy, countSourceKey, ...(recordKind === Kind.PlacementDefinition && { activeHolder }) };
+  return {
+    ...(lotIdentity && { lotIdentity }),
+    ...(countSourceKey && { countSourceKey }),
+    ...(hasUseBy && { hasUseBy }),
+    ...(activeHolder && { activeHolder }),
+  };
 }
 
 /** One exact stored stock row and its native positive-layer provenance. */
@@ -134,7 +140,7 @@ export function inventoryOnceStateRoot(
 /** Unused query columns need no space in an immutable repair plan. */
 const emptyIndexes = {
   itemId: '', itemRevisionId: '', placementNodeId: '', parentNodeId: '', serialId: '',
-  positionId: '', genealogyFromNodeIdentity: '', catalogIndexBucket: '',
+  positionId: '', genealogyFromNodeIdentity: '',
   activeFrom: 0, activeThrough: Number.MAX_SAFE_INTEGER,
 };
 
@@ -171,7 +177,6 @@ export function inventoryOnceStateFact(
     serialId: indexes.serialId ?? '',
     positionId: indexes.positionId ?? '',
     genealogyFromNodeIdentity: indexes.genealogyFromNodeIdentity ?? '',
-    catalogIndexBucket: indexes.catalogIndexBucket ?? '',
     activeFrom: indexes.activeFrom ?? 0,
     activeThrough: indexes.activeThrough ?? Number.MAX_SAFE_INTEGER,
     payloadJson: JSON.stringify(value),
@@ -203,8 +208,7 @@ export function inventoryOnceCatalogIndexFacts(
     return inventoryOnceStateFact(
       Kind.CatalogIndex,
       bucket + ':' + inventoryOnceCatalogRevisionCursorKey(record.id),
-      { kind: record.kind, id: record.id },
-      { catalogIndexBucket: bucket }
+      { kind: record.kind, id: record.id }
     );
   });
 }
@@ -219,7 +223,6 @@ export function inventoryOncePositionFact(
     itemRevisionId: value.position.key.itemRevisionId,
     placementNodeId: value.position.key.placementNodeId ?? '',
     serialId: value.position.key.serialId ?? '',
-    positionId: id,
   });
 }
 
@@ -231,7 +234,6 @@ export function inventoryOnceWhereaboutsPositionFact(id: string, value: Inventor
     itemRevisionId: position.key.itemRevisionId,
     serialId: position.key.serialId ?? '',
     placementNodeId: position.key.lastPlacementNodeId ?? '',
-    positionId: id,
   });
 }
 
@@ -597,10 +599,22 @@ export class InventoryOnceIndexedState {
   /** Reports keep a single page. Commands reuse each selected predecessor through publication. */
   private command = false;
 
-  /** Discard these facts with the attempt. Publication still compares durable row revisions. */
-  planningState(command = false): InventoryOnceIndexedState {
+  /** Share at most one page of raw keys between callers that opened exactly the same repaired revision. */
+  private recent?: {
+    /** Each change of published revision drops both hits and misses. */
+    readonly revision: number;
+    /** Read-only port rows, never decoded customer objects or open queries. */
+    readonly rows: Map<string, InventoryOnceAtomicDocument | undefined>;
+  };
+
+  /** Each attempt keeps its own pending requests. Publication still compares durable row revisions. */
+  planningState(command = false, revision?: number): InventoryOnceIndexedState {
     const scope = new InventoryOnceIndexedState(this.documents, this.namespaceId);
     scope.command = command;
+    if (revision !== undefined) {
+      if (this.recent?.revision !== revision) this.recent = { revision, rows: new Map() };
+      scope.recent = this.recent;
+    }
     scope.selected = new Map();
     scope.positions = new Map();
     return scope;
@@ -608,7 +622,16 @@ export class InventoryOnceIndexedState {
 
   /** Keep broad report scans bounded without evicting an in-flight command’s inputs. */
   private remember(id: string, row: InventoryOnceAtomicDocument | undefined): void {
-    if (this.selected && (this.command || this.selected.size < INVENTORY_STATE_PAGE_SIZE)) this.selected.set(id, row);
+    // Every pool must establish interval coverage. Keep its singleton even after a large catalogue page.
+    if (this.selected && (this.command || this.selected.size < INVENTORY_STATE_PAGE_SIZE ||
+        row?.recordKind === Kind.ReservationIndexVersion)) this.selected.set(id, row);
+    // The durable index never deletes an identity. A miss is valid for the opening cut.
+    // A concurrent repair can already be exposing newer rows. Those must never enter this cut.
+    const recent = this.recent;
+    if (recent && recent.rows.size < INVENTORY_STATE_PAGE_SIZE &&
+        (!row || (typeof row.revision === 'number' && row.revision <= recent.revision &&
+          typeof row.payloadJson === 'string' && row.payloadJson.length <= 8192)))
+      recent.rows.set(id, row);
   }
 
   /** Coalesce concurrent key lookups from independent pools on one planning fence. */
@@ -629,7 +652,13 @@ export class InventoryOnceIndexedState {
       if (rows.length !== ids.length) throw new Error('InventoryOnce indexed state batch lost requested key slots.');
       return rows;
     }
-    const missing = ids.filter(/** Preserve requested order. */ id => !selected.has(id) && !this.positions?.has(id));
+    const missing: string[] = [];
+    const recent = this.recent?.rows;
+    for (const id of ids) {
+      if (selected.has(id) || this.positions?.has(id)) continue;
+      if (recent?.has(id)) selected.set(id, recent.get(id));
+      else missing.push(id);
+    }
     if (!missing.length) return ids.map(/** Restore each known slot. */ id => this.positions?.get(id) ?? selected.get(id));
     if (!this.pending) {
       const queued = new Set<string>();
@@ -749,6 +778,13 @@ export class InventoryOnceIndexedState {
     return !length || (this.documents.fillsPages === true && length < limit);
   }
 
+  /** Share repeated carrier and pool lookups only inside one fenced read or command.
+   * Keep one page of small selections in total, counting misses to bound negative queries too.
+   */
+  private selections?: Map<string, readonly InventoryOnceStateFact[]>;
+  /** Number of retained rows or empty selections at the current cut. */
+  private selectionSize = 0;
+
   /** Return one bounded indexed page, with an optional smaller caller limit. */
   async page(
     input: Omit<InventoryOnceStateRecordQuery, 'namespaceId' | 'limit'> & {
@@ -756,12 +792,18 @@ export class InventoryOnceIndexedState {
       readonly limit?: number;
     }
   ): Promise<readonly InventoryOnceStateFact[]> {
+    // Only the first page can be requested repeatedly by independent pool planners.
+    const key = this.selected && !input.afterKey &&
+      (input.recordKind === Kind.Position || input.recordKind === Kind.Placement)
+      ? JSON.stringify(input) : undefined;
+    const cached = key && this.selections?.get(key);
+    if (cached) return cached;
     const rows = await this.documents.readStateRecords({
       ...input,
       namespaceId: this.namespaceId,
       limit: input.limit ?? INVENTORY_STATE_PAGE_SIZE,
     });
-    return rows.map(/** Map each selected raw to its exact retained identity. */ (raw) => {
+    const facts = rows.map(/** Map each selected raw to its exact retained identity. */ (raw) => {
       const row = decodeInventoryOnceStateRecord(raw);
       if (
         row.namespaceId !== this.namespaceId ||
@@ -770,11 +812,22 @@ export class InventoryOnceIndexedState {
       ) {
         throw new Error('InventoryOnce state page escaped its requested scope.');
       }
-      if (this.positions && row.recordKind === Kind.Position && (this.command || this.positions.size < INVENTORY_STATE_PAGE_SIZE))
-        this.positions.set(this.objectId(row.recordKind, row.recordKey), raw);
+      if (row.recordKind === Kind.Position) {
+        if (this.positions && (this.command || this.positions.size < INVENTORY_STATE_PAGE_SIZE))
+          this.positions.set(this.objectId(row.recordKind, row.recordKey), raw);
+      } else if (this.selected && (this.command || this.selected.size < INVENTORY_STATE_PAGE_SIZE)) {
+        this.remember(this.objectId(row.recordKind, row.recordKey), raw);
+      }
       const { namespaceId: _namespaceId, revision: _revision, ...fact } = row;
       return fact;
     });
+    if (key && key.length <= 8192 && this.selectionSize + Math.max(1, facts.length) <= INVENTORY_STATE_PAGE_SIZE &&
+        facts.every(/** Keep oversized payloads out of the report cache. */ row => row.payloadJson.length <= 8192)) {
+      this.selections ??= new Map();
+      this.selections.set(key, facts);
+      this.selectionSize += Math.max(1, facts.length);
+    }
+    return facts;
   }
 
   /** Stream a selected index through bounded pages, without a world snapshot. */
@@ -851,9 +904,12 @@ export class InventoryOnceIndexedState {
     objectId: string,
     observed: InventoryOnceAtomicDocument | undefined
   ): Promise<void> {
-    const document = {
-      ...fact,
+    // Ordinary rows pay only for their actual indexes. Interval comparisons need both endpoints.
+    const document: InventoryOnceAtomicDocument = {
+      ...compactInventoryRepairFact(fact),
       ...inventoryOnceStockIndexFields(fact),
+      ...((fact.recordKind === Kind.Count || fact.recordKind === Kind.Reservation) &&
+        { activeFrom: fact.activeFrom, activeThrough: fact.activeThrough }),
       namespaceId: this.namespaceId,
       revision,
     };
@@ -887,15 +943,19 @@ export class InventoryOnceIndexedState {
           }
           return;
         }
-        if (
-          await this.documents.compareAndSet(
-            INVENTORY_ONCE_STATE_RECORD_FAMILY,
-            objectId,
-            { revision: previous.revision },
-            document
-          )
-        )
-          return;
+        // CAS patches fields in place. Clear a retired lookup even if the new sparse row omits it.
+        const patch: Record<string, InventoryOnceAtomicScalar> = { revision };
+        for (const [key, value] of Object.entries(document))
+          if (previousRaw[key] !== value) patch[key] = value;
+        for (const key of Object.keys(previousRaw)) {
+          if (document[key] !== undefined || key === 'objectId') continue;
+          const reset = key === 'activeThrough' ? Number.MAX_SAFE_INTEGER : key === 'activeFrom' ? 0
+            : key === 'hasUseBy' || key === 'activeHolder' ? false : '';
+          if (previousRaw[key] !== reset) patch[key] = reset;
+        }
+        if (await this.documents.compareAndSet(
+          INVENTORY_ONCE_STATE_RECORD_FAMILY, objectId, { revision: previous.revision }, patch
+        )) return;
       }
       // Only an actual competing create or CAS loss needs another point read.
       previousRaw = await this.documents.read(INVENTORY_ONCE_STATE_RECORD_FAMILY, objectId);
