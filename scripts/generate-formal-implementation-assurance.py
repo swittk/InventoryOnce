@@ -104,6 +104,39 @@ families['journal-position-movements']={
  'retryRelation':'Pure helper; equal inputs return equal movements.',
 }
 
+# Describe a retained receipt lookup instead of an event page.
+families['operation-read']={
+ **families['read-history'],
+ 'inputMapping':'One operation identity maps to its retained durable record.',
+ 'stateProjection':['abstractOperationResult'],
+ 'resultMapping':'Returns the applying, completed or aborted operation with its intent fingerprint and any receipt and event, or undefined when the identity is unused. It does not reissue the command.',
+ 'retryRelation':'Read-only point lookup; it acquires no operation identity. The result can change as that operation advances.',
+ 'rejectionRelation':'An unused identity returns undefined, not a rejection. Missing or contradictory retained evidence rejects.',
+ 'executableEvidence':[M,S,'test/journal-event-body.test.ts'],
+}
+
+# Describe joined association changes instead of an event page.
+families['lot-association-read']={
+ **families['read-history'],
+ 'models':['TraceabilityGraph',*families['read-history']['models']],
+ 'invariants':['AssociationEndpointsRemainKnown',*families['read-history']['invariants']],
+ 'inputMapping':'One item identity maps to the retained association changes leaving its lots, including changes made by corrections and historical repairs.',
+ 'stateProjection':['abstractTraceabilityState'],
+ 'resultMapping':'Returns every matching change newest first with its source event. Only the add that created the live relation is marked current.',
+ 'retryRelation':'Read-only query over one published revision; repeated reads without publication are equal.',
+ 'rejectionRelation':'An item without associations returns an empty list. Missing journal evidence or repeated concurrent publication rejects without a partial list.',
+ 'executableEvidence':[M,'test/journal-event-body.test.ts','test/traceability-corrections.test.ts'],
+}
+
+# Keep the issue planner's evidence while describing a quote that publishes nothing.
+families['stock-policy-preview']={
+ **families['stock-policy-issue'],
+ 'stateProjection':['abstractInventoryState','abstractReservationState'],
+ 'resultMapping':'Returns the allocations, groups and uncommitted event draft the issue planner selects at one reported world revision. It publishes no event and retains no receipt.',
+ 'retryRelation':'Read-only plan that acquires no operation identity. Repeated calls at the same revision and time select the same allocations. Publication of a reviewed quote is fenced separately by atRevision.',
+ 'rejectionRelation':'Reject mode rejects on shortfall. Record mode includes the proposed deficit in the draft. Package ambiguity, expiry and physical allocation constraints reject as they do for the issue.',
+}
+
 # Map one facade API key to its formal assurance family.
 def facade_family(key):
  group,method=key.split('.',1)
@@ -124,8 +157,10 @@ def facade_family(key):
  if group=='snapshot': return 'read-snapshot'
  if group=='read':
   if method=='snapshot': return 'read-snapshot'
-  if method in {'events','lotAssociations','operation'}: return 'read-history'
-  if method=='planAllocations': return 'stock-policy-issue'
+  if method=='events': return 'read-history'
+  if method=='operation': return 'operation-read'
+  if method=='lotAssociations': return 'lot-association-read'
+  if method=='planAllocations': return 'stock-policy-preview'
   return 'read-current'
  if group=='stock':
   if method.startswith('receive'): return 'stock-receipt'

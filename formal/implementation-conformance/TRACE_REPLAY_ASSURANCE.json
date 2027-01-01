@@ -245,7 +245,8 @@
         "stock-policy-transfer",
         "read-current",
         "operation-result-helper",
-        "placement-candidates"
+        "placement-candidates",
+        "stock-policy-preview"
       ],
       "refinementMode": "state-result-refinement",
       "resultProjection": "Independent arithmetic, event order, revision, and replay stutter agree.",
@@ -908,7 +909,9 @@
         "historical-repair",
         "read-history",
         "journal-index-key",
-        "journal-position-movements"
+        "journal-position-movements",
+        "operation-read",
+        "lot-association-read"
       ],
       "refinementMode": "bounded-property",
       "resultProjection": "Planning never writes; coherent bundles publish one repair envelope and exact current delta; exact replay is stable; changed intent, stale heads, serialized deficits, and invalid histories reject without partial truth. Indexed retained-event queries return stable durable-order pages whose embedded assertions remain discoverable by resource, kind, time, and correction lineage.",
@@ -968,7 +971,8 @@
       "operationFamilies": [
         "stock-policy-issue",
         "allocation-helper",
-        "operation-result-helper"
+        "operation-result-helper",
+        "stock-policy-preview"
       ],
       "refinementMode": "state-result-refinement",
       "resultProjection": "Lot choice, allocation, decrement, rejection, and replay agree.",
@@ -2593,7 +2597,8 @@
         "PublishedHeadCAS"
       ],
       "operationFamilies": [
-        "stock-policy-issue"
+        "stock-policy-issue",
+        "stock-policy-preview"
       ],
       "refinementMode": "state-result-refinement",
       "resultProjection": "First execution and exact replay return the same explicit deficit amount, position, primary shortfall, receipt revision, and event identity; changed intent is rejected.",
@@ -2914,7 +2919,8 @@
         "read-current",
         "allocation-helper",
         "durable-protocol",
-        "placement-candidates"
+        "placement-candidates",
+        "stock-policy-preview"
       ],
       "refinementMode": "bounded-property",
       "resultProjection": "One fenced published event keeps ordered request picks, carried FIFO origins, exact receipt on replay and the canonical physical availability observation.",

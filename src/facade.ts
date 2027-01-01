@@ -2241,8 +2241,8 @@ export class InventoryOnce {
           expectedWorldRevision?: number;
         }, ...args: unknown[]) => {
           const actual = key === "begin" ? input.baseRevision : input.expectedWorldRevision;
-          if (actual === undefined && key === "commitSegmentedStockEvent") {
-            // Exact commands can omit a planning fence. Supply the reviewed one to the atomic CAS.
+          if (actual === undefined && (key === "commitSegmentedStockEvent" || key === "commitSegmentedPlacementChange")) {
+            // Exact commands and parent moves can omit a planning fence. Supply the reviewed one to the atomic CAS.
             return Reflect.apply(method, target, [{ ...input, expectedWorldRevision: revision }, ...args]);
           }
           if (actual !== revision) throw conflict?.() ?? new Error("Inventory changed after review.");
@@ -12312,7 +12312,7 @@ class InventoryOnceReadImplementation implements InventoryOnceReadApi {
       }[] = [];
       const ids = new Map<string, number>();
       for await (const event of this.retainedEvents([inventoryOutgoingLotEventKey(itemId)], undefined, snapshot)) {
-        if (event.kind !== InventoryEventKind.Traceability) continue;
+        // Corrections and late repairs also add or remove links.
         for (const change of event.traceabilityChanges) {
           const { kind, from, to } = change;
           if (kind !== InventoryTraceabilityRelationKind.Association || from.kind !== InventoryTraceabilityNodeKind.Lot || from.itemId !== itemId) continue;

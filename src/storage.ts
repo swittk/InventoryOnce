@@ -659,6 +659,8 @@ export interface CommitInventorySegmentedPlacementInput extends InventoryCommand
   readonly intentFingerprint: string;
   /** Captured versioned catalogue commitment; a pure parent move needs no definition rows. */
   readonly catalogRoot: string;
+  /** Reviewed publication required by the caller; omission accepts the current one. */
+  readonly expectedWorldRevision?: number;
   /** Wall-clock commit time selected by the façade clock. */
   readonly recordedAtEpochMs: number;
   /** Existing independent placement node moving between known direct parents. */
@@ -2783,6 +2785,8 @@ export class InMemoryInventoryDurableStorage
       }
     }
     if (this.failpoint !== undefined || this.applyingMigrationManifests.size !== 0) return undefined;
+    if (input.expectedWorldRevision !== undefined && input.expectedWorldRevision !== this.positionSegment.revision())
+      return undefined;
 
     // A pure parent move leaves stock identities and count rows unchanged. Counts that
     // depend on changing ancestry still reconstruct the retained topology at observation time.

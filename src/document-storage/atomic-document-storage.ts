@@ -771,6 +771,9 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
       ) {
         throw new Error('InventoryOnce world delta chain is not contiguous.');
       }
+      // Counts and reservation operations are rebuilt from these stored rows, not from the event.
+      if (inventoryOnceDurableDigest(row.stateChangesJson) !== row.stateChangesSha256)
+        throw new Error('InventoryOnce world delta state digest mismatch.');
       reversed.push(row);
       deltaId = row.previousDeltaId;
       nextRevision = row.baseRevision;
@@ -1242,6 +1245,8 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
     if (existing) return replayPlacement(existing);
     if (head.fenceKind !== InventoryOnceFenceKind.None)
       assertHeadCanClaimOperation(head, head.revision);
+    if (input.expectedWorldRevision !== undefined && input.expectedWorldRevision !== head.revision)
+      return undefined;
     if (input.catalogRoot !== head.catalogRoot)
       throw new InventoryCatalogRevisionConflictError(input.catalogRoot, head.catalogRoot);
     const planned = await this.readEventPlan(

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { InventoryAllocationMethod, InventoryTraceabilityNodeKind, InventoryDeficitPolicy, inventoryStockSelector, parseQuantity, stockAmount, type InventoryOnce } from '../src/index.js';
 import { createAtomicDocumentInventoryOnceDurableStorage, type InventoryOnceAtomicDocument, type InventoryOnceAtomicDocumentPort } from '../src/document-storage-api.js';
-import { InventoryDurableOperationState } from '../src/storage-api.js';
+import { InMemoryInventoryDurableStorage, InventoryDurableOperationState } from '../src/storage-api.js';
 import { inventoryStockPositionIdentity } from '../src/kernel.js';
 import { clockAt, createTabletCatalog, createTestInventory, loosePosition, time0, time1, time2 } from './test-fixtures.js';
 
@@ -71,23 +71,26 @@ function documentStore() {
 /** Stop at one numbered write, either before it happens or just after it is stored. */
 function stopAt(documents: DocumentWrites, stop: number, after: boolean) {
   /** Writes attempted by this process. */
-  let writes = 0;
+  let attempted = 0;
   /** Count one write around its durable effect. */
   async function write<T>(apply: () => Promise<T>): Promise<T> {
-    const selected = ++writes >= stop;
+    const selected = ++attempted >= stop;
     if (selected && !after) throw new Error('process stopped');
     const result = await apply();
     if (selected) throw new Error('process stopped');
     return result;
   }
+  /** Conditional writes of the stopped process. */
+  const writes: DocumentWrites = {
+    /** Store the selected row. */
+    create: (...input) => write(/** Apply this create. */ () => documents.create(...input)),
+    /** Change the selected row. */
+    compareAndSet: (...input) => write(/** Apply this change. */ () => documents.compareAndSet(...input)),
+  };
   return {
     /** Whether the command reached the selected write. */
-    reached: () => writes >= stop,
-    /** Conditional writes of the stopped process. */
-    writes: {
-      create: (...input) => write(/** Store the selected row. */ () => documents.create(...input)),
-      compareAndSet: (...input) => write(/** Change the selected row. */ () => documents.compareAndSet(...input)),
-    } satisfies DocumentWrites,
+    reached: () => attempted >= stop,
+    writes,
   };
 }
 
@@ -252,4 +255,52 @@ it('reports only the newest live add after removing and restoring a lot associat
   await inventory.traceability.associate({ ...link, operationId: 'restore' });
   const rows = await store.open().inventory.read.lotAssociations('item-a');
   expect(rows.map(row => [row.event.operationId, row.current])).toEqual([['restore', true], ['remove', false], ['add', false]]);
+});
+
+it('lists lot associations changed by a correction or a late repair', async () => {
+  const { inventory } = documentStore().open();
+  await stockShelf(inventory);
+  /** Link one lot to one outside reference. */
+  const link = (id: string) => ({
+    occurredAtEpochMs: time1,
+    from: { kind: InventoryTraceabilityNodeKind.Lot, itemId: 'item-a', id: 'lot-1' } as const,
+    to: { kind: InventoryTraceabilityNodeKind.External, id } as const,
+  });
+  const added = await inventory.traceability.associate({ ...link('wrong'), operationId: 'add' });
+  await inventory.stock.correct({
+    operationId: 'fix', occurredAtEpochMs: time1, reason: 'Wrong supplier', correctsEventId: added.receipt.eventId!,
+    replaceWith: /** Name the right supplier. */ plans => plans.associate(link('right')),
+  });
+  await inventory.stock.recordHistorical({
+    operationId: 'late', occurredAtEpochMs: time1, reason: 'Found later',
+    assertions: [{ assertionId: 'found', assert: /** Record the missing link. */ plans => plans.associate(link('found')) }],
+  });
+  expect((await inventory.read.lotAssociations('item-a')).map(row => [row.event.operationId, row.change.action, row.change.to.id, row.current])).toEqual([
+    ['late', 'add', 'found', true], ['fix', 'invalidate', 'wrong', false], ['fix', 'add', 'right', true], ['add', 'add', 'wrong', false],
+  ]);
+});
+
+it.each(['document', 'memory'])('moves a placement only at its reviewed revision in %s storage', async kind => {
+  const inventory = kind === 'document' ? documentStore().open().inventory
+    : createTestInventory(new InMemoryInventoryDurableStorage(), createTabletCatalog(), clockAt(time2));
+  await stockShelf(inventory);
+  for (const nodeId of ['room', 'box'])
+    await inventory.placement.define({ operationId: nodeId, occurredAtEpochMs: time1, nodeId, placementNode: { acceptsPlacement: true } });
+  const { worldRevision } = await inventory.read.head();
+  const reviewed = inventory.atRevision(worldRevision).placement;
+  const move = { operationId: 'move', occurredAtEpochMs: time1, nodeId: 'box', into: 'room' };
+  expect((await reviewed.move(move)).receipt.worldRevision).toBe(worldRevision + 1);
+  expect((await reviewed.move(move)).replayed).toBe(true);
+  await expect(reviewed.unplace({ operationId: 'stale', occurredAtEpochMs: time1, nodeId: 'box' })).rejects.toThrow('changed after review');
+  expect((await inventory.read.head()).worldRevision).toBe(worldRevision + 1);
+});
+
+it('rejects a stored count that no longer matches its publication digest', async () => {
+  const store = documentStore();
+  const { inventory } = store.open();
+  await stockShelf(inventory);
+  await count(inventory, 'counted', '10');
+  for (const [id, row] of store.family('world-delta')) if (row.operationId === 'counted')
+    store.family('world-delta').set(id, { ...row, stateChangesJson: String(row.stateChangesJson).replaceAll('Shelf count', 'Other count') });
+  await expect(store.open().storage.readWorld()).rejects.toThrow('digest mismatch');
 });
