@@ -59,7 +59,7 @@ export interface InventoryEventQuery {
   readonly lots?: readonly InventoryEventLotRef[];
   /** Events touching any of these placement nodes. */
   readonly placementNodeIds?: readonly string[];
-  /** Only changes to the direct parent of these nodes, excluding stock movements and child moves. */
+  /** Direct-parent changes an event itself published for these nodes, excluding stock, child moves and moves embedded in a repair or correction. */
   readonly movedPlacementNodeIds?: readonly string[];
   /** Events touching any of these unresolved whereabouts cohorts. */
   readonly whereaboutsIds?: readonly string[];

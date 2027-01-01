@@ -216,7 +216,7 @@ export class InventoryOnceIndexedJournal {
     );
   }
 
-  /** A losing writer can already occupy the sequence. Its competitor keeps the body here until it is published. */
+  /** A losing writer can already occupy the sequence. Its competitor stores the body here first. The row stays after repair. */
   private contendedEventId(sequence: number, digest: string): string {
     return inventoryOnceDurableObjectId(
       JSON.stringify(['inventory-journal-contended', this.namespaceId, sequence, digest])
@@ -254,7 +254,7 @@ export class InventoryOnceIndexedJournal {
   }
 
   /**
-   * Store the only full body of an event before its publication is attempted.
+   * Store the full body of an event before its publication is attempted.
    * Nothing reads beyond the published sequence, so a body whose operation loses stays invisible.
    */
   async prepare(event: InventoryCommittedEvent): Promise<InventoryOnceJournalEventReference> {
