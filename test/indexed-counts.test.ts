@@ -820,7 +820,8 @@ describe("indexed physical count lifecycle", () => {
           await inventory.stock.recordHistorical({ operationId: "edit", occurredAtEpochMs: time1, reason: "Restate digits.",
             omittedAssertionIds: ["first"], assertions: [assertion("second", corrected!)] });
         }
-        await inventory.counts.start({ countId: "sheet", operationId: "open", selector: { itemId: "item-a" }, startedAtEpochMs: time1 });
+        const selector = later ? { itemId: "item-a", withinPlacementNodeIds: ["store"] } : { itemId: "item-a" };
+        await inventory.counts.start({ countId: "sheet", operationId: "open", selector, startedAtEpochMs: time1 });
         await inventory.counts.observe({ countId: "sheet", operationId: "observe", observedAtEpochMs: time1,
           observations: [{ position: { ...to, itemRevisionId: "item-a-v2" }, measurements: observed("1") }] });
         if (!canonical) vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("A rewritten direct count loaded unrelated history."));
@@ -878,7 +879,8 @@ describe("indexed physical count lifecycle", () => {
   });
 
   it("matches subtree replay for dense direct receipts, zero balances and unobserved lots", async () => {
-    const inventory = createTestInventory();
+    const storage = createInMemoryInventoryDurableStorage();
+    const inventory = createTestInventory(storage);
     const store = loosePosition("store");
     for (let index = 0; index < 48; index += 1) {
       await inventory.stock.receive({ operationId: "receipt-" + index, occurredAtEpochMs: time0,
@@ -889,6 +891,7 @@ describe("indexed physical count lifecycle", () => {
     const [position] = await inventory.read.positions({ itemId: "item-a", lotIds: ["lot-1"] });
     if (!position) throw new Error("Expected an observed lot.");
     const results = [];
+    vi.spyOn(storage, "queryInventoryEventsByResourceKeys").mockRejectedValue(new Error("A current count replayed receipts."));
     for (const countId of ["direct", "subtree"]) {
       const selector = countId === "direct" ? { itemId: "item-a", placementNodeIds: ["store"] }
         : { itemId: "item-a", withinPlacementNodeIds: ["store"] };
@@ -1488,6 +1491,9 @@ describe("indexed physical count lifecycle", () => {
         /** Preserve both complete measurement vectors and real physical keys. */
         observations: before.map(({ key, measurements }) => ({ position: key, measurements })),
       });
+      // Make this a historical cut so the reader has to reconstruct the earlier carrier route.
+      await inventory.stock.receive({ operationId: "later-receipt", occurredAtEpochMs: time2 + 1,
+        to: loosePosition("outside"), amount: stockAmount("1", "piece") });
       /** Count real parent-field accesses while forwarding every immutable adapter value unchanged. */
       let reads = 0;
       const keys = new Set<string>();

@@ -911,7 +911,7 @@ it('publishes fenced stock history with FIFO overrides, open counts and cold rep
   expect((await reopened.counts.reconcile(command)).event?.stockEffects).toEqual(preview.event?.stockEffects);
 });
 
-it('retains canonical publication when a stock replacement omits a lot master', async () => {
+it('edits quantity and lot metadata independently without reading the world', async () => {
   const { port } = shortPagePort();
   const { storage, catalog } = await compactInventoryFixture('history-lot-master', port);
   const inventory = createInventoryOnce({ storage, catalog, clock: clockAt(30) });
@@ -932,12 +932,25 @@ it('retains canonical publication when a stock replacement omits a lot master', 
     .toMatchObject([{ ancestry: ['source', 'yard'], effectiveUseByEpochMs: 500 }]);
   expect(await inventory.read.datedPositions(['item'], 450)).toMatchObject([{ effectiveUseByEpochMs: 500, expired: false }]);
   const begin = vi.spyOn(storage, 'begin');
+  const world = vi.spyOn(storage, 'readWorld').mockRejectedValue(new Error('Correction read the world.'));
+  await inventory.stock.correct({ operationId: 'adjust-receipt', correctsEventId: received.event.eventId,
+    occurredAtEpochMs: 7, reason: 'Recounted',
+    replaceWith: plans => plans.receive({ occurredAtEpochMs: 4, to, amount: stockAmount('3', 'piece'), lot: { expiresAtEpochMs: 500 } }) });
+  const edit = await inventory.lots.correct({ operationId: 'change-expiry', occurredAtEpochMs: 8, itemId: 'item',
+    lotId: 'lot', reason: 'Check label', lot: { expiresAtEpochMs: 600 } });
+  expect(edit.event.stockEffects).toEqual([]);
+  expect(edit.event.correctionReplacement?.stockEffects[0]?.measurementsDelta.primary.quantity.amountMinor).toBe(3);
+  expect(await inventory.read.datedPositions(['item'], 500)).toMatchObject([{ effectiveUseByEpochMs: 600 }]);
   await inventory.stock.correct({ operationId: 'remove-definition', correctsEventId: received.event.eventId,
     occurredAtEpochMs: 7, reason: 'Lot evidence retracted',
     replaceWith: plans => plans.receive({ occurredAtEpochMs: 4, to, amount: stockAmount('2', 'piece') }) });
   expect(await inventory.read.datedPositions(['item'], 500)).toEqual([]);
-  expect(begin).toHaveBeenCalledTimes(1);
-  expect(Object.values((await storage.readWorld()).projection.lots)).toHaveLength(0);
+  expect(begin).not.toHaveBeenCalled();
+  expect(world).not.toHaveBeenCalled();
+  world.mockRestore();
+  const cold = createAtomicDocumentInventoryOnceDurableStorage({ namespaceId: 'history-lot-master', documents: port });
+  expect(await cold.readWorld()).toEqual(await storage.readWorld());
+  expect(Object.values((await cold.readWorld()).projection.lots)).toHaveLength(0);
 });
 
 it('keeps a host balance correct through native receipt and canonical stock correction', async () => {

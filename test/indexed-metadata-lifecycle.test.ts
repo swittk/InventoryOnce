@@ -2,7 +2,7 @@ import { inventoryOutgoingGenealogyEventKey } from "../src/event-query.js";
 import { inventoryTraceabilityRelationIdentity } from "../src/traceability.js";
 import { describe, expect, it, vi } from "vitest";
 import {
-  createInventoryOnce, defineScalarInventoryItem, InventoryDeficitPolicy, InventoryEventKind,
+  createInventoryOnce, defineScalarInventoryItem, InventoryEventKind,
   InventoryTraceabilityNodeKind, InventoryTraceabilityRelationAction,
   InventoryTraceabilityRelationKind, publishInventoryCatalogIfChanged, stockAmount,
 } from "../src/index.js";
@@ -10,9 +10,6 @@ import {
   createInMemoryInventoryDurableStorage, InventoryDurableOperationState, InventoryStorageWriteStage,
   repairInventoryDurableOperations, type InventoryDurableStorage,
 } from "../src/storage-api.js";
-import { createInventoryCorrectionEvent } from "../src/corrections.js";
-import { commitInventoryOperation } from "../src/coordinator.js";
-import { inventoryEventIntentFingerprint } from "../src/events.js";
 import { canonicalForwardingStorage, clockAt, createTabletCatalog, createTestInventory, loosePosition, time0, time1, time2, time3 } from "./test-fixtures.js";
 
 /** Publish the same metadata lifecycle through a real native or canonical adapter. */
@@ -76,7 +73,7 @@ async function publishMetadataLifecycle(storage: InventoryDurableStorage) {
 
 describe("indexed metadata lifecycle", () => {
 
-  it("routes journal-owned lot omission through canonical metadata publication before native reads", async () => {
+  it("removes and restores a journal-owned lot without materializing the world", async () => {
     /** The native journal may be ahead of its materialized world after standalone metadata. */
     const native = createInMemoryInventoryDurableStorage();
     /** Build the same real prefix through the canonical adapter for correction planning. */
@@ -93,46 +90,16 @@ describe("indexed metadata lifecycle", () => {
     };
     const original = await nativeInventory.lots.define(definition);
     expect(await canonicalInventory.lots.define(definition)).toEqual(original);
-    /** The canonical planner derives a valid omission from the same retained event prefix. */
-    const before = await canonical.readWorld();
-    const omission = createInventoryCorrectionEvent({
-      catalog, projection: before.projection, operationId: "omit-journal-owned-lot",
-      occurredAtEpochMs: time2, correctsEventId: original.event.eventId,
-      reason: "This standalone lot declaration did not occur.",
-    });
-    /** Use the complete immutable event as the low-level operation's exact intent. */
-    const intentFingerprint = inventoryEventIntentFingerprint(omission);
-    const head = native.readSegmentedStockHead();
-    const retainedLot = native.readSegmentedLotDefinition({ itemId: "item-a", lotId: "OMITTED" });
-    expect(retainedLot?.rootEventId).toBe(original.event.eventId);
-    /** Eligibility must consult the retained journal without materializing native state first. */
-    const world = vi.spyOn(native, "readWorld").mockRejectedValue(new Error("Native correction eligibility read the world."));
-    try {
-      expect(await native.commitSegmentedStockEvent({
-        catalogRoot: head.catalogRoot, operationId: omission.operationId, intentFingerprint,
-        recordedAtEpochMs: time3, expectedWorldRevision: head.worldRevision,
-        expectedRecordSequence: head.recordSequence, deficitPolicy: InventoryDeficitPolicy.Record,
-        event: omission,
-      })).toBeUndefined();
-      expect(native.readSegmentedStockHead()).toEqual(head);
-      expect(native.readSegmentedLotDefinition({ itemId: "item-a", lotId: "OMITTED" })).toEqual(retainedLot);
-      expect(await native.readOperation(omission.operationId)).toBeUndefined();
-      expect(world).not.toHaveBeenCalled();
-    } finally {
-      world.mockRestore();
-    }
-    /** The existing canonical owner removes the master before returning successful publication. */
-    const result = await commitInventoryOperation({
-      catalog, storage: native, operationId: omission.operationId, intentFingerprint, clock,
-      deficitPolicy: InventoryDeficitPolicy.Record,
-      /** Reuse the valid frozen correction without revising its assertion. */
-      plan: () => ({ event: omission }),
-    });
-    expect(result.event).toMatchObject(omission);
-    expect(result.receipt.worldRevision).toBe(head.worldRevision + 1);
-    expect(native.readSegmentedLotDefinition({ itemId: "item-a", lotId: "OMITTED" })).toBeUndefined();
+    const world = vi.spyOn(native, "readWorld").mockRejectedValue(new Error("Metadata read the world."));
+    const omit = { operationId: "omit", itemId: "item-a", lotId: "OMITTED", occurredAtEpochMs: time2, reason: "Duplicate." };
+    const restore = { ...omit, operationId: "restore", occurredAtEpochMs: time3, lot: definition.lot };
+    expect(await nativeInventory.lots.correct(omit)).toEqual(await canonicalInventory.lots.correct(omit));
     expect(native.listSegmentedLots("item-a")).toEqual([]);
-    expect((await native.readOperation(omission.operationId))?.state).toBe(InventoryDurableOperationState.Completed);
+    expect(await nativeInventory.lots.correct(restore)).toEqual(await canonicalInventory.lots.correct(restore));
+    expect(native.listSegmentedLots("item-a")).toMatchObject([{ rootEventId: original.event.eventId }]);
+    expect(world).not.toHaveBeenCalled();
+    world.mockRestore();
+    expect(await native.readWorld()).toEqual(await canonical.readWorld());
   });
 
   it.each([
@@ -142,6 +109,7 @@ describe("indexed metadata lifecycle", () => {
     const clock = clockAt();
     await publishInventoryCatalogIfChanged({ storage, catalog: createTabletCatalog(), clock, operationId: "correction-catalog", occurredAtEpochMs: time0 });
     const inventory = createInventoryOnce({ storage, clock });
+    vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Metadata correction read the world."));
     if (kind === "lot") {
       /** Both item identities exist so a misplaced assertion is observable without a catalogue rejection. */
       const otherItem = defineScalarInventoryItem({ itemId: "item-b", revisionId: "item-b-v1", axisId: "pieces", unit: "piece" });
@@ -482,7 +450,7 @@ describe("indexed metadata lifecycle", () => {
     expect(world).not.toHaveBeenCalled();
   });
 
-  it.each(["correction", "omission"])("retains outgoing genealogy historical fallback after %s", async (kind) => {
+  it.each(["correction", "omission"])("reads only effective outgoing genealogy after %s", async (kind) => {
     const storage = createInMemoryInventoryDurableStorage();
     const inventory = createTestInventory(storage);
     /** One actual transformation supplies the retained genealogy and stock history. */
@@ -519,10 +487,6 @@ describe("indexed metadata lifecycle", () => {
     /** The exact reverse operation distinguishes historical publication from setup and later reads. */
     const operationId = "genealogy-history-reverse";
     const world = vi.spyOn(storage, "readWorld");
-    /** A stable historical-scope decline must reach a successful canonical Begin. */
-    const canonicalBegin = vi.spyOn(storage, "begin");
-    /** Observe the native response without replacing its real historical admission checks. */
-    const nativePublication = vi.spyOn(storage, "commitSegmentedStockEvent");
     try {
       const result = await inventory.stock.transform({
         /** Retain the identity used to match both publisher observations. */
@@ -534,29 +498,7 @@ describe("indexed metadata lifecycle", () => {
         /** Publish the only effective genealogy relation from B to A. */
         produce: [line("A")],
       });
-      const acceptedIndex = canonicalBegin.mock.calls.findIndex(
-        /** Select this reverse operation's actual Begin result. */
-        ([input]) => input.operationId === operationId,
-      );
-      const accepted = canonicalBegin.mock.results[acceptedIndex];
-      expect(accepted?.type).toBe("return");
-      if (accepted?.type !== "return") throw new Error("Expected canonical historical genealogy admission.");
-      expect(await accepted.value).toMatchObject({
-        /** The historical fallback creates the original reverse-operation plan. */
-        created: true,
-        /** The accepted operation must be this exact public transformation. */
-        operation: {
-          /** Match the command's durable identity. */
-          operationId,
-        },
-      });
-      for (const [index, [input]] of nativePublication.mock.calls.entries()) {
-        if (input.operationId !== operationId) continue;
-        const attempted = nativePublication.mock.results[index];
-        expect(attempted?.type).toBe("return");
-        if (attempted?.type === "return") expect(await attempted.value).toBeUndefined();
-      }
-      expect(world).toHaveBeenCalled();
+      expect(world).not.toHaveBeenCalled();
       expect(result.event.traceabilityChanges).toEqual([{
         /** The new effective edge replaces no other surviving relation. */
         action: InventoryTraceabilityRelationAction.Add,
@@ -578,8 +520,6 @@ describe("indexed metadata lifecycle", () => {
         createdByEventId: result.event.eventId,
       }]);
     } finally {
-      nativePublication.mockRestore();
-      canonicalBegin.mockRestore();
       world.mockRestore();
     }
   });

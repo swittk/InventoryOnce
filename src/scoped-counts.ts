@@ -438,7 +438,7 @@ async function readCountEvidence(
   storage: InventoryDurableStorage & InventorySegmentedCountStorageCapability,
   context: InventoryScopedCatalogContext,
   count: InventoryCount,
-  reader: Pick<InventorySegmentedStockPlanningCapability, "readPositionSegment">
+  reader: Pick<InventorySegmentedStockPlanningCapability, "readPositionSegment" | "readPlacementSegment">
 ): Promise<InventoryCountEvidence> {
   const { selector, absolutePosition: exactPosition } = count;
   const { recordSequence } = context.head;
@@ -459,7 +459,19 @@ async function readCountEvidence(
           /** Retain the exact schema of every signed position, including unobserved lots. */
           ({ key }) => ({ position: key, itemRevisionId: key.itemRevisionId })
         ));
-        return { catalog: await context.catalogForKeys(keys), expectedByPosition };
+        const catalog = await context.catalogForKeys(keys);
+        if (selector.withinPlacementNodeIds === undefined) return { catalog, expectedByPosition };
+        // Current rows are already subtree-filtered. An observed zero-stock position
+        // can be absent from those rows, so validate every declared location as well.
+        const paths = new Map<string, readonly string[]>();
+        const placement = await reader.readPlacementSegment();
+        const nodes = new Set(count.observations.map(/** One ancestry read per observed node. */ ({ position }) => position.placementNodeId));
+        if (exactPosition) nodes.add(exactPosition.placementNodeId);
+        for (const id of nodes) if (id !== undefined) paths.set(id, await placement.ancestry(id));
+        return { catalog, expectedByPosition,
+          /** Only declared positions need an ancestry lookup during reconciliation. */
+          placement: (nodeId) => paths.get(nodeId)! };
+
       }
     }
   }
@@ -469,10 +481,15 @@ async function readCountEvidence(
   } catch (error) {
     // An edit can erase its entire delta or replace the original precision. Load the
     // connected envelopes, including removed assertions, before applying the observation cut.
-    if (!(error instanceof InventoryCountScopeUnavailableError) || selector.withinPlacementNodeIds !== undefined) throw error;
+    if (!(error instanceof InventoryCountScopeUnavailableError)) throw error;
+    // A child may have no declaration of its own. The revision postings also find
+    // erased and reparented stock before the historical forest is reconstructed.
+    const resourceKeys = [inventoryRevisionEventKey(count.itemRevisionId), inventoryRewrittenRevisionEventKey(count.itemRevisionId)];
+    for (const id of selector.withinPlacementNodeIds ?? [])
+      resourceKeys.push("dep:placement-definition:" + id, "dep:placement-edge:" + id);
     const component = await loadInventoryHistoricalDependencies({
       storage, projection: { lastRecordSequence: recordSequence }, seedEvents: [],
-      resourceKeys: [inventoryRevisionEventKey(count.itemRevisionId), inventoryRewrittenRevisionEventKey(count.itemRevisionId)],
+      resourceKeys,
     });
     if (component === undefined) throw new InventoryCountScopeChangedError();
     events = component;
@@ -487,13 +504,14 @@ async function independentCountSuffix(
   recordSequence: number
 ): Promise<readonly InventoryCommittedEvent[] | undefined> {
   const { selector, itemRevisionId, observedAtEpochMs, observedThroughRecordSequence: through } = count;
-  if (selector.withinPlacementNodeIds !== undefined || observedAtEpochMs === undefined || through === undefined ||
+  if (observedAtEpochMs === undefined || through === undefined ||
       storage.readInventoryOccurrenceBound === undefined) return undefined;
   const latest = await storage.readInventoryOccurrenceBound(recordSequence);
   /** Every retained fact already happened by the observation, so no suffix needs reversing. */
   const current = latest !== undefined && latest <= observedAtEpochMs;
   if (!current) {
-    if (through >= recordSequence) return undefined;
+    // Reversing a placement move requires the physical forest at observation time.
+    if (selector.withinPlacementNodeIds !== undefined || through >= recordSequence) return undefined;
     // Only the indexed suffix can be reversed. An earlier out-of-order fact requires historical replay.
     const prefix = await storage.readInventoryOccurrenceBound(through);
     if (prefix === undefined || prefix > observedAtEpochMs) return undefined;

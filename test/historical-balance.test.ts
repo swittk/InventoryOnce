@@ -341,7 +341,7 @@ describe("historical edits compared through their own balances", () => {
     const storage = createInMemoryInventoryDurableStorage();
     const inventory = createInventoryOnce({ catalog, storage, clock: { nowEpochMs: () => time0 + 200 }, deficitPolicy: InventoryDeficitPolicy.Record });
     const amount = stockAmount("1", "piece");
-    for (const nodeId of ["bin", "rack", "rack-north", "rack-south", "shelf", "shelf-north", "shelf-south"]) {
+    for (const nodeId of ["box", "bin", "rack", "rack-north", "rack-south", "shelf", "shelf-north", "shelf-south"]) {
       await inventory.placement.define({ operationId: nodeId, occurredAtEpochMs: time0, nodeId, placementNode: { category: "storage", acceptsPlacement: true } });
     }
     /** Move one node north, then record its earlier move south. */
@@ -360,6 +360,11 @@ describe("historical edits compared through their own balances", () => {
       const { actualProjection } = replayInventoryHistoricalScenario({ catalog, deficitPolicy: InventoryDeficitPolicy.Record, projection });
       return [projection, actualProjection].map(({ placement }) => inventoryPlacementAncestry(placement, nodeId)[1]);
     };
+    // A receipt already recorded cannot retroactively move a subsequent command ahead of the earlier move.
+    await inventory.placement.move({ operationId: "north", occurredAtEpochMs: time0 + 30, nodeId: "box", into: "rack-north" });
+    await receiveLate("box");
+    await inventory.placement.move({ operationId: "south", occurredAtEpochMs: time0 + 20, nodeId: "box", into: "rack-south" });
+    expect(await parents("box")).toEqual(["rack-south", "rack-south"]);
     await moveTwice("rack");
     await receiveLate("rack");
     expect(await parents("rack")).toEqual(["rack-north", "rack-north"]);
@@ -397,6 +402,14 @@ describe("historical edits compared through their own balances", () => {
     const read = new Map<string, number>();
     const storage = documentStorage((family, rows) => read.set(family, (read.get(family) ?? 0) + rows));
     const inventory = createInventoryOnce({ catalog, storage, clock: { nowEpochMs: () => time0 + 10_000 }, deficitPolicy: InventoryDeficitPolicy.Reject });
+    // A prior repair cannot pull a later receipt across its insertion boundary.
+    if (receipts === 200) await inventory.stock.recordHistorical({
+      operationId: "earlier-repair", occurredAtEpochMs: time0, reason: "Found the original delivery.",
+      assertions: [{ assertionId: "earlier", assert: (plans) => plans.receive({
+        occurredAtEpochMs: time0 - 1, to: { itemId: "cloth", placementNodeId: "shelf", lotId: "other" },
+        amount: stockAmount("1", "piece"),
+      }) }],
+    });
     const eventIds: string[] = [];
     for (let index = 0; index < receipts; index += 1) {
       const { event } = await inventory.stock.receive({

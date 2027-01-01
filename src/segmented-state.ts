@@ -104,6 +104,8 @@ export interface CommitInventorySegmentedStockEventInput extends InventoryOperat
   readonly deficitPolicy: InventoryDeficitPolicy;
   /** Domain-validated stock or direct-contents placement event draft. */
   readonly event: InventoryEventDraft;
+  /** Only a retained definition changed. The physical movement is identical. */
+  readonly metadataOnlyCorrection?: true;
   /** Planner-owned genealogy context, independent of application event metadata. */
   readonly placementGenealogyRole?: InventoryPlacementGenealogyRole;
 }

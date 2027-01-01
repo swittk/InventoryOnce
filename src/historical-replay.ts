@@ -566,6 +566,7 @@ export function effectiveInventoryHistoryEvents({
     // Explicit embedded prerequisites may precede authored order. An unanchored assertion
     // can append only past every effective time already merged.
     if (assertion.afterEventId === undefined &&
+        (base.at(-1)?.recordSequence ?? 0) < entry.durableOrder &&
         assertion.event.occurredAtEpochMs >= latestMergedOccurrenceAt) {
       merged.push({ event: assertion.event, recordedAtEpochMs, effectiveOccurredAtEpochMs: assertion.event.occurredAtEpochMs });
       latestMergedOccurrenceAt = assertion.event.occurredAtEpochMs;
@@ -844,6 +845,7 @@ function insertHistoricalAssertion({
         const candidate = target[index]!;
         if (isLaterConflictingHistoricalEntry(candidate, effectiveOccurredAtEpochMs, dependencies)) {
           bringForwardHistoricalPredecessors({
+            durableOrder: pending.durableOrder,
             target,
             firstLater: index,
             occurredAt: effectiveOccurredAtEpochMs,
@@ -865,6 +867,7 @@ function insertHistoricalAssertion({
     // Strictly later conflicts still use the existing predecessor relocation.
     for (let scanIndex = insertionIndex + 1; scanIndex < target.length; scanIndex += 1) {
       const nextEntry = target[scanIndex]!;
+      if ("recordSequence" in nextEntry.event && nextEntry.event.recordSequence > pending.durableOrder) break;
       if (embeddedEvents.has(nextEntry.event) && historicalEntryOccurredBy(nextEntry, effectiveOccurredAtEpochMs)) {
         const nextPending = pendingByEvent.get(nextEntry.event);
         if (nextPending !== undefined && nextEntry.event.occurredAtEpochMs === occurredAt &&
@@ -872,6 +875,7 @@ function insertHistoricalAssertion({
             comparePendingHistoricalAssertion(pending, nextPending) < 0 &&
             historicalEntrySharesDependency(nextEntry, dependencies)) {
           const predecessors = bringForwardHistoricalPredecessors({
+            durableOrder: pending.durableOrder,
             target, firstLater: scanIndex, occurredAt: effectiveOccurredAtEpochMs, dependencies,
             anchoredTieAssertions: embeddedEvents, callerBoundary: { pending, pendingByEvent },
           });
@@ -894,6 +898,7 @@ function insertHistoricalAssertion({
       if (ordinaryTieBlocksInsertion || isLaterConflictingHistoricalEntry(nextEntry, effectiveOccurredAtEpochMs, dependencies)) {
         // Pull strictly earlier facts ahead of this boundary instead of carrying the tied fact across it.
         const predecessors = bringForwardHistoricalPredecessors({
+          durableOrder: pending.durableOrder,
           target,
           firstLater: scanIndex,
           occurredAt: effectiveOccurredAtEpochMs,
@@ -907,11 +912,13 @@ function insertHistoricalAssertion({
   } else {
     for (let index = 0; index < target.length; index += 1) {
       const entry = target[index]!;
+      if ("recordSequence" in entry.event && entry.event.recordSequence > pending.durableOrder) break;
       if (historicalEntryOccurredBy(entry, occurredAt)) {
         insertionIndex = index;
       } else if (isLaterConflictingHistoricalEntry(entry, occurredAt, dependencies)) {
         // First put any backdated predecessors ahead of this later fact.
         const predecessors = bringForwardHistoricalPredecessors({
+          durableOrder: pending.durableOrder,
           target,
           firstLater: index,
           occurredAt,
@@ -942,6 +949,8 @@ interface InventoryHistoricalCallerBoundary {
 
 /** Inputs for moving eligible earlier related facts ahead of a later resource conflict. */
 interface BringForwardHistoricalPredecessorsInput {
+   /** Only facts already recorded at this repair can be its displaced predecessors. */
+   readonly durableOrder: number;
   /** Mutable replay entry sequence ordered up to the current effective point. */
   readonly target: InventoryHistoricalReplayEntry[];
   /** First later resource conflict or ordinary tie blocking direct insertion. */
@@ -962,6 +971,7 @@ interface BringForwardHistoricalPredecessorsInput {
 
 /** Move earlier related facts and their earlier predecessors ahead of the first later dependency. */
 function bringForwardHistoricalPredecessors({
+  durableOrder,
   target,
   firstLater,
   occurredAt,
@@ -992,7 +1002,10 @@ function bringForwardHistoricalPredecessors({
   for (let index = firstLater; index < target.length; index += 1) {
     const entry = target[index]!;
     const { event } = entry;
-    if (!historicalEntryOccurredBy(entry, occurredAt)) continue;
+     // A subsequent ordinary command was applied to the repaired state. Moving it before
+     // the conflict would retroactively change that command's published result on rebuild.
+     if ("recordSequence" in event && event.recordSequence > durableOrder) continue;
+     if (!historicalEntryOccurredBy(entry, occurredAt)) continue;
     // Only strictly earlier facts may cross an ordinary tie fixed by the requested anchor.
     if (ordinaryTieBoundary && entry.effectiveOccurredAtEpochMs === occurredAt) continue;
     // An embedded tie may be required by an earlier caller's own anchor chain.
@@ -1716,7 +1729,7 @@ function inventoryHistoricalEventsMatch(
 
 /** Cohort identities named by changed effective assertions before or after repair. */
 function inventoryChangedHistoricalWhereaboutsIds(
-  changed: ReadonlyMap<string, InventoryChangedHistoricalEvent>
+  changed: ReadonlyMap<string, readonly (InventoryEventDraft | undefined)[]>
 ): readonly string[] {
   const result = new Set<string>();
   for (const versions of changed.values()) {
@@ -1745,4 +1758,17 @@ function inventoryHistoricalIntentFingerprint(
   const operationId = originalOperationIds.get(event.eventId);
   if (operationId !== undefined) intent.operationId = operationId;
   return inventoryEventIntentFingerprint(intent);
+}
+
+
+/** A definition-only edit has identical physical effects, order, shortage coverage and opening layers. */
+export function inventoryDefinitionCorrectionOutcome(
+  rootId: string, active: InventoryEventDraft, replacement: InventoryEventDraft,
+): InventoryHistoricalOutcome {
+  const changed = inventoryEventIntentFingerprint(active) !== inventoryEventIntentFingerprint(replacement);
+  return {
+    delta: { stockEffects: [], restatedPositions: [], positiveLayerProvenanceOverrides: [], placementChanges: [], traceabilityChanges: [] },
+    impact: { affectedEventIds: changed ? [rootId] : [], deficits: [],
+      whereaboutsIds: changed ? inventoryChangedHistoricalWhereaboutsIds(new Map([[rootId, [active]]])) : [] },
+  };
 }

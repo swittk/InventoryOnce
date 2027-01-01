@@ -50,6 +50,7 @@ import {
 } from "./projection.js";
 import {
   assertPositionInsideSelector,
+  type InventoryPlacementScope,
   inventoryStockPositionMatchesNormalizedSelector,
   inventoryStockSelectorIdentity,
   normalizeInventoryStockSelector,
@@ -377,12 +378,8 @@ export function createInventoryCountReconciliationPlan(
 }
 
 /** Only an indexed planner can establish a direct balance and the complete suffix at one head. */
-export type InventoryCountEvidence = Pick<CreateInventoryCountReconciliationPlanInput, "catalog" | "events"> | {
-  /** Definitions needed by the observed and current positions. */
-  readonly catalog: InventoryCatalogLookup;
-  /** Every eligible direct balance at the physical cut, including rows omitted by the operator. */
-  readonly expectedByPosition: ReadonlyMap<string, InventoryStockPosition>;
-};
+export type InventoryCountEvidence = Pick<CreateInventoryCountReconciliationPlanInput, "catalog" | "events"> |
+  (Pick<CreateInventoryCountReconciliationPlanInput, "catalog"> & InventoryCountBalances);
 
 /** Both evidence sources use identical lifecycle, discrepancy and idempotency semantics. */
 export function planInventoryCountReconciliation(
@@ -513,7 +510,7 @@ interface InventoryCountBalances {
   /** Index by full identity so unobserved positions also produce discrepancies in constant time per row. */
   readonly expectedByPosition: ReadonlyMap<string, InventoryStockPosition>;
   /** Only subtree selectors need topology to validate observation membership. */
-  readonly placement?: InventoryProjectionState["placement"];
+  readonly placement?: InventoryPlacementScope;
 }
 
 /** Direct non-serialized flows have no carrier, transfer or FIFO edges to resolve at the cut. */

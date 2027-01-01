@@ -674,12 +674,8 @@ describe("generic placement topology", () => {
       expect(backing.readSegmentedStockHead()).toEqual(before);
       expect(await backing.readOperation("introduced-invalid-ordinary")).toBeUndefined();
       expect(await inventory.read.placementNode("INVALID-CURRENT-NODE")).toBeUndefined();
-      /** Planning reads alone cannot identify which publisher accepts the correction. */
+      /** Both paths must publish the same serial retirement. */
       const world = vi.spyOn(backing, "readWorld");
-      /** Observe the actual canonical admission after all setup and rejected declarations. */
-      const canonicalBegin = vi.spyOn(backing, "begin");
-      /** A native attempt may decline, but must not accept this historical correction. */
-      const nativePublication = vi.spyOn(backing, "commitSegmentedStockEvent");
       try {
         const command: Parameters<typeof inventory.stock.correct>[0] = {
           /** Keep exact correction identity for the later retained replay. */
@@ -692,30 +688,7 @@ describe("generic placement topology", () => {
           }),
         };
         const corrected = await inventory.stock.correct(command);
-        /** Match the accepted canonical plan before any public follow-up reads can obscure attribution. */
-        const acceptedIndex = canonicalBegin.mock.calls.findIndex(
-          /** Ignore no other identity when selecting the correction's Begin result. */
-          ([input]) => input.operationId === command.operationId,
-        );
-        const accepted = canonicalBegin.mock.results[acceptedIndex];
-        expect(accepted?.type).toBe("return");
-        if (accepted?.type !== "return") throw new Error("Expected canonical correction admission.");
-        expect(await accepted.value).toMatchObject({
-          /** This original correction creates its own retained plan. */
-          created: true,
-          /** The accepted plan belongs to this exact public correction. */
-          operation: {
-            /** Match the same durable identity returned by the public command. */
-            operationId: command.operationId,
-          },
-        });
-        for (const [index, [input]] of nativePublication.mock.calls.entries()) {
-          if (input.operationId !== command.operationId) continue;
-          const attempted = nativePublication.mock.results[index];
-          expect(attempted?.type).toBe("return");
-          if (attempted?.type === "return") expect(await attempted.value).toBeUndefined();
-        }
-        expect(world).toHaveBeenCalled();
+        if (!canonical) expect(world).not.toHaveBeenCalled();
         expect(corrected.event.correction?.correctsEventId).toBe(root.event.eventId);
         expect(await inventory.read.placementNode(nodeId)).toEqual({
           /** The original metadata root owns the assertion and the exact correction owns its retirement. */
@@ -735,8 +708,6 @@ describe("generic placement topology", () => {
         expect(await inventory.stock.correct(command)).toEqual({ ...corrected, replayed: true });
         expect(backing.readSegmentedStockHead()).toEqual(completed);
       } finally {
-        nativePublication.mockRestore();
-        canonicalBegin.mockRestore();
         world.mockRestore();
       }
     });

@@ -2583,7 +2583,7 @@ describe("late historical repair", () => {
               amount: stockAmount("1", "piece"),
             }),
         });
-        expect(begin).toHaveBeenCalled();
+        expect(begin).not.toHaveBeenCalled();
       } finally {
         begin.mockRestore();
       }

@@ -47,6 +47,8 @@ export function inventoryTransferRevisionDependencyKeys(transfer: InventoryTrans
 
 /** Exact metadata and explicitly requested master lists, independent of complete stock or journal state. */
 export interface InventorySegmentedMetadataStorageCapability extends Pick<InventorySegmentedCompositionStorageCapability, "readSegmentedLotDefinition"> {
+  /** Resolve a retained definition owner even when the latest correction removed its row. */
+  readSegmentedMetadataRoot?(kind: "lot" | "placement", identity: string): InventorySegmentedResult<string | undefined>;
   /** Read one current placement definition and retained lifetime state by identity. */
   readSegmentedPlacementNode(nodeId: string): InventorySegmentedResult<InventoryProjectedPlacementNodeDefinition | undefined>;
   /** Read the exact retained serial binding, including a retired node identity. */

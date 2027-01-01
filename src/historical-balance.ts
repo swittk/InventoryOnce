@@ -322,8 +322,9 @@ interface LateAssertionMovesConnectedFactsInput {
 async function lateAssertionMovesConnectedFacts({
   storage, entries, evidence, root, changesFromEpochMs, settledThroughSequence,
 }: LateAssertionMovesConnectedFactsInput): Promise<boolean> {
-  // Without late assertions a correction keeps every other fact in durable order.
-  if (root !== undefined && !await hasRepairBetween(storage, -Infinity, Infinity)) return false;
+  // A repair can only reorder facts that were already present when it was recorded.
+  // An earlier repair cannot make this root a predecessor of another balance.
+  if (root !== undefined && !await hasRepairBetween(storage, -Infinity, Infinity, root.recordSequence + 1)) return false;
   /** Unsettled facts by event; a correction replaces only the time. */
   const facts = new Map<string, {
     /** Durable sequence of the original fact. */
@@ -717,9 +718,10 @@ async function hasRepairBetween(
   storage: InventoryEventQueryStorageCapability,
   fromEpochMs: number,
   throughEpochMs: number,
+  recordSequenceFrom = 1,
 ): Promise<boolean> {
   const { events } = await storage.queryInventoryEvents({
-    kinds: [InventoryEventKind.HistoricalRepair], limit: 1,
+    kinds: [InventoryEventKind.HistoricalRepair], recordSequenceFrom, limit: 1,
     ...(fromEpochMs === -Infinity ? {} : { occurredFromEpochMs: fromEpochMs }),
     ...(throughEpochMs === Infinity ? {} : { occurredThroughEpochMs: throughEpochMs }),
   });

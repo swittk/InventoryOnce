@@ -1,3 +1,4 @@
+import { planInventoryLotDefinitions } from "../projection.js";
 import { replayInventoryOperation } from "../coordinator.js";
 import type { InventoryEventDraft } from '../events.js';
 import type { InventoryReservationBook } from '../reservations.js';
@@ -52,7 +53,6 @@ import {
   materializeInventoryDurableMigrationWorld,
   materializeInventoryDurableOperationWorld,
   applyInventoryCountBookDelta,
-  applyInventoryLotDefinitionAssertion,
   resumeInventoryDurableOperation,
   assertInventoryScopedTransformationAdmission,
   planInventorySegmentedEmbodiment,
@@ -191,35 +191,13 @@ import { InventoryOnceIndexedReaders } from './indexed-state-readers.js';
 import { InventoryOnceIndexedReservations } from './indexed-reservations.js';
 import { InventoryOnceIndexedRevisionDependencies } from './indexed-revision-dependencies.js';
 
-/** Historical publication can update exact fungible positions, including age-only changes. */
-function changesOnlyHistoricalStock(event: InventoryEventDraft): boolean {
-  if (event.transferLifecycle !== undefined || event.traceabilityChanges.length !== 0 ||
-      (event.lotDefinitions?.length ?? 0) !== 0 || (event.placementNodeDefinitions?.length ?? 0) !== 0 ||
-      (event.placementChanges?.length ?? 0) !== 0) return false;
-  // An unchanged final quantity does not prove that an embedded serial lifetime stayed unchanged.
-  for (const { position } of event.stockEffects) {
-    if (position.serialId !== undefined || position.transferId !== undefined) return false;
-  }
-  for (const { position } of event.positiveLayerProvenanceOverrides ?? []) {
-    if (position.serialId !== undefined || position.transferId !== undefined) return false;
-  }
-  return true;
-}
-
 /** Select facts whose exact stock, metadata and lifecycle rows share one publication. */
 function isEligibleWorldDeltaDraft(
   event: CommitInventorySegmentedStockEventInput['event']
 ): boolean {
-  if (event.correction !== undefined || event.historicalRepair !== undefined) {
-    if (!changesOnlyHistoricalStock(event)) return false;
-    if (event.correctionReplacement && !changesOnlyHistoricalStock(event.correctionReplacement)) return false;
-    // Removed assertions can own metadata or an embodied retirement outside the resulting delta.
-    if (event.historicalRepair?.omittedAssertionIds.length) return false;
-    for (const assertion of event.historicalRepair?.assertions ?? []) {
-      if (!changesOnlyHistoricalStock(assertion.event)) return false;
-    }
-    return true;
-  }
+  // Historical deltas have already replayed their dependencies. The same stock,
+  // serial, placement and relation owners project the exact changes below.
+  if (event.correction !== undefined || event.historicalRepair !== undefined) return true;
   if ((event.positiveLayerProvenanceOverrides?.length ?? 0) > 0) return false;
   if (
     event.catalogDigest !== undefined ||
@@ -314,6 +292,8 @@ export type InventoryOnceDocumentExtension<CountEvidence = never> = InventoryOnc
        * publish from indexed rows. Leave unset when any fact reads state that can change without an event.
        */
       readonly factsChangeOnlyWithEvents?: boolean;
+      /** Opt in only when projectEvent can maintain facts for a definition-only correction. */
+      readonly projectsMetadataCorrections?: true;
       /** Return one final replacement or tombstone per changed (recordKind, recordKey); undefined requires projectWorld. */
       projectEvent?(
         event: InventoryCommittedEvent,
@@ -331,6 +311,8 @@ export type InventoryOnceDocumentExtension<CountEvidence = never> = InventoryOnc
       readonly factsChangeOnlyWithEvents?: never;
       /** No host event projection to maintain. */
       readonly projectEvent?: never;
+      /** No extension projection. */
+      readonly projectsMetadataCorrections?: never;
     }
 );
 
@@ -1290,7 +1272,8 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
     // their complete projector because an older assertion can change their entire interpretation.
     if ((input.event.correction !== undefined || input.event.historicalRepair !== undefined) &&
         (input.expectedWorldRevision === undefined || input.expectedRecordSequence === undefined ||
-         this.extension?.projectWorld !== undefined)) return undefined;
+         (this.extension?.projectWorld !== undefined &&
+          !(input.metadataOnlyCorrection && this.extension.projectsMetadataCorrections)))) return undefined;
     // The core lifecycle reducer needs both captured fences for its exact pre-event sources.
     if (
       input.event.transferLifecycle !== undefined &&
@@ -1479,6 +1462,12 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
       StateKind.Lot,
       inventoryLotIdentity(input.itemId, input.lotId)
     );
+  }
+
+  /** Read the immutable owner even when its current assertion was removed. */
+  async readSegmentedMetadataRoot(kind: "lot" | "placement", identity: string): Promise<string | undefined> {
+    await this.readHead();
+    return this.state.value<string>(kind === "lot" ? StateKind.LotRoot : StateKind.PlacementDefinitionRoot, identity);
   }
 
   /** Read one current placement master without unrelated physical or journal state. */
@@ -2142,8 +2131,7 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
         for (const id of [event.correction.correctsEventId, event.correction.supersedesCorrectionEventId]) {
           if (id === undefined) continue;
           const source = await this.journal.findEventById(id, head.recordSequence);
-          if (!source || !changesOnlyHistoricalStock(source) ||
-              (source.correctionReplacement && !changesOnlyHistoricalStock(source.correctionReplacement))) return undefined;
+          if (!source) return undefined;
           correctionSources.set(id, source);
         }
       }
@@ -2327,40 +2315,33 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
             })
           );
       }
-      // Read only touched lots. A removed definition keeps its original root, so an
-      // ordinary receipt cannot silently create a new owner for the same identity.
-      const lots = new Map<string, InventoryProjectedLotDefinition>();
-      for (const definition of event.lotDefinitions ?? []) {
-        const identity = inventoryLotIdentity(definition.itemId, definition.lotId);
-        let current = lots.get(identity);
-        let retainedRootEventId = current?.rootEventId;
-        if (!current) {
-          const row = await state.fact(StateKind.Lot, identity);
-          const root = await state.fact(StateKind.LotRoot, identity);
-          if (row) before.push(row);
-          if (root) before.push(root);
-          current =
-            row === undefined
-              ? undefined
-              : (JSON.parse(row.payloadJson) as InventoryProjectedLotDefinition);
-          retainedRootEventId =
-            root === undefined ? undefined : (JSON.parse(root.payloadJson) as string);
+      // The original and superseded assertions can both own a lot absent from the new event.
+      if (event.lotDefinitions?.length || correctionSources) {
+        const selected = new Set<string>();
+        for (const source of [event, ...(correctionSources?.values() ?? [])]) {
+          for (const { itemId, lotId } of source.lotDefinitions ?? []) selected.add(inventoryLotIdentity(itemId, lotId));
         }
-        lots.set(
-          identity,
-          applyInventoryLotDefinitionAssertion({
-            definition,
-            eventId: event.eventId,
-            ...(current === undefined ? {} : { current }),
-            ...(retainedRootEventId === undefined ? {} : { retainedRootEventId }),
-          })
-        );
-      }
-      for (const [identity, lot] of lots) {
-        after.push(
-          inventoryOnceStateFact(StateKind.Lot, identity, lot, { itemId: lot.definition.itemId })
-        );
-        after.push(inventoryOnceStateFact(StateKind.LotRoot, identity, lot.rootEventId));
+        const lots = new Map<string, InventoryProjectedLotDefinition>();
+        const roots = new Map<string, string>();
+        for (const identity of selected) {
+          const row = await state.fact(StateKind.Lot, identity);
+          if (row) lots.set(identity, JSON.parse(row.payloadJson) as InventoryProjectedLotDefinition);
+          else {
+            const root = await state.value<string>(StateKind.LotRoot, identity);
+            if (root !== undefined) roots.set(identity, root);
+          }
+        }
+        const changes = planInventoryLotDefinitions(event, correctionSources?.values() ?? [],
+          /** Only selected current rows can be replaced. */
+          (identity) => lots.get(identity),
+          /** Omitted lots retain their first owner. */
+          (identity) => roots.get(identity));
+        for (const { identity, itemId, rootEventId, lot } of changes) {
+          const prior = lots.get(identity);
+          if (prior) before.push(inventoryOnceStateFact(StateKind.Lot, identity, prior, { itemId }));
+          else if (!roots.has(identity)) after.push(inventoryOnceStateFact(StateKind.LotRoot, identity, rootEventId));
+          if (lot) after.push(inventoryOnceStateFact(StateKind.Lot, identity, lot, { itemId }));
+        }
       }
       if (event.traceabilityChanges.length > 0) {
         const changes = await assertInventoryScopedTransformationAdmission({

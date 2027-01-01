@@ -316,8 +316,7 @@ describe("adapter-native standalone topology events", () => {
     expect(segment.parentNodeId("unknown-node")).toBeUndefined();
   });
 
-  /** A metadata-root correction must be committed through the canonical world. */
-  it("publishes a metadata-root correction through canonical storage", async () => {
+  it("publishes a metadata-root correction through indexed storage", async () => {
     const storage = createInMemoryInventoryDurableStorage();
     const inventory = createTestInventory(storage);
     await inventory.placement.define({
@@ -345,12 +344,7 @@ describe("adapter-native standalone topology events", () => {
     expect(correction.event.placementChanges).toEqual([]);
     expect(correction.event.placementNodeDefinitions).toEqual([]);
     expect(native).toHaveBeenCalledTimes(1);
-    const attempted = native.mock.results[0];
-    if (attempted === undefined || attempted.type !== "return") {
-      throw new Error("Native correction admission was not attempted.");
-    }
-    expect(await attempted.value).toBeUndefined();
-    expect(canonical).toHaveBeenCalled();
+    expect(canonical).not.toHaveBeenCalled();
     native.mockRestore();
     canonical.mockRestore();
     const world = await inventory.read.world();
@@ -358,8 +352,7 @@ describe("adapter-native standalone topology events", () => {
     expect(world.projection.lastRecordSequence).toBe(correction.event.recordSequence);
   });
 
-  /** A lot-master omission has no stock delta but still requires canonical publication. */
-  it("declines segmented stock publication when a correction removes a lot metadata root", async () => {
+  it("removes a lot metadata root without reading unrelated stock", async () => {
     const storage = createInMemoryInventoryDurableStorage();
     const inventory = createTestInventory(storage);
     const defined = await inventory.lots.define({
@@ -381,12 +374,8 @@ describe("adapter-native standalone topology events", () => {
     });
     expect(correction.event.stockEffects).toEqual([]);
     expect(correction.event.lotDefinitions).toEqual([]);
-    const attempted = native.mock.results[0];
-    if (attempted === undefined || attempted.type !== "return") {
-      throw new Error("Expected native stock publication admission to be attempted.");
-    }
-    expect(await attempted.value).toBeUndefined();
-    expect(canonical).toHaveBeenCalled();
+    expect(native).toHaveBeenCalledTimes(1);
+    expect(canonical).not.toHaveBeenCalled();
     native.mockRestore();
     canonical.mockRestore();
     const world = await inventory.read.world();

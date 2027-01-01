@@ -182,6 +182,7 @@ import {
 } from "./scoped-revision-transitions.js";
 import { createInventoryCorrectionEvent } from "./corrections.js";
 import {
+  inventoryDefinitionCorrectionOutcome,
   InventoryHistoricalReplayConflictError,
   type InventoryHistoricalReplayConflict,
 } from "./historical-replay.js";
@@ -197,6 +198,7 @@ import {
   type InventoryHistoricalPlanningContext,
 } from "./historical-dependencies.js";
 import {
+  InventoryEventQueryDirection,
   inventoryEventDayKeys,
   queryInventoryProjectionEvents,
   type InventoryEventPage,
@@ -2407,72 +2409,157 @@ function inventoryCorrectionDependencies(
   };
 }
 
-/**
- * Try one state-dependent correction/repair envelope through adapter-native stock/journal state.
- * Exact world and journal fences make a stale plan decline cleanly to normal coordinator replanning.
- */
-async function commitInventorySegmentedHistoricalEventIfEligible(
+/** Replan a stale correction from indexed facts. Only a stable adapter decline needs the coordinator. */
+async function commitInventorySegmentedHistoricalEventIfEligible<Context extends InventoryHistoricalPlanningContext & {
+  /** Only an edit proven to preserve every physical effect may reuse a host's current cost queues. */
+  readonly metadataOnlyCorrection?: boolean;
+}>(
   owner: InventoryOnce,
   operationId: string,
   intentFingerprint: string,
-  dependencies: InventoryHistoricalDependencies,
-  planEvent: (
-    context: InventoryHistoricalPlanningContext,
-    recordedAtEpochMs: number
-  ) => InventoryEventDraft
+  prepare: () => Promise<Context>,
+  planEvent: (context: Context, recordedAtEpochMs: number) => InventoryEventDraft,
 ): Promise<InventoryOnceEventResult | undefined> {
   const internals = requireInventoryOnceInternals(owner);
-  const capture: InventoryOperationRead = {};
-  const retained = await internals.storage.readOperation(operationId, capture);
-  if (retained !== undefined) {
-    if (retained.intentFingerprint !== intentFingerprint) throw new Error("Inventory operationId was retried with changed intent.");
-    const { receipt, event } = await replayInventoryOperation(internals.storage, retained);
-    return createInventoryOnceEventResult({ receipt, ...(event === undefined ? {} : { event }), replayed: true });
+  const { storage, clock, deficitPolicy } = internals;
+  for (let attempt = 0; attempt < 8; attempt++) {
+    const capture: InventoryOperationRead = {};
+    const retained = await storage.readOperation(operationId, capture);
+    if (retained !== undefined) {
+      if (retained.intentFingerprint !== intentFingerprint) throw new Error("Inventory operationId was retried with changed intent.");
+      const { receipt, event } = await replayInventoryOperation(storage, retained);
+      return createInventoryOnceEventResult({ receipt, ...(event === undefined ? {} : { event }), replayed: true });
+    }
+    if (!inventoryStorageSupportsSegmentedStockEventCommit(storage)) return undefined;
+    let context: Context;
+    let recordedAtEpochMs: number;
+    let event: InventoryEventDraft;
+    try {
+      context = await prepare();
+      recordedAtEpochMs = clock.nowEpochMs();
+      event = planEvent(context, recordedAtEpochMs);
+    } catch (error) {
+      if (error instanceof InventoryCatalogRevisionConflictError ||
+          await readConcurrentInventoryOperation(storage, operationId, error) !== undefined) continue;
+      throw error;
+    }
+    const { head, initialCatalog } = context;
+    try {
+      const committed = await storage.commitSegmentedStockEvent({
+        ...capture, catalogRoot: head.catalogRoot, operationId, intentFingerprint, recordedAtEpochMs, deficitPolicy, event,
+        ...(context.metadataOnlyCorrection ? { metadataOnlyCorrection: true } : {}),
+        ...(initialCatalog ? { initialCatalog } : {}),
+        expectedWorldRevision: head.worldRevision,
+        expectedRecordSequence: head.recordSequence,
+      });
+      if (committed) return {
+        receipt: {
+          operationId, recordedAtEpochMs: committed.recordedAtEpochMs,
+          worldRevision: committed.worldRevision, eventId: committed.event.eventId,
+        },
+        event: committed.event,
+        replayed: committed.replayed,
+      };
+      if (!inventoryStorageSupportsKeyedCatalog(storage) ||
+          (await storage.readSegmentedStockHead()).worldRevision === head.worldRevision) return undefined;
+    } catch (error) {
+      if (error instanceof InventoryApplyingOperationConflictError) {
+        await resumeInventoryDurableOperation(storage, error.applyingOperationId);
+        continue;
+      }
+      if (error instanceof InventoryWorldRevisionConflictError || error instanceof InventoryCatalogRevisionConflictError) continue;
+      throw error;
+    }
   }
-  if (
-    internals.deficitPolicy !== InventoryDeficitPolicy.Reject ||
-    !inventoryStorageSupportsSegmentedStockEventCommit(internals.storage)
-  ) {
-    return undefined;
+  throw new Error("Inventory historical publication could not capture a stable revision.");
+}
+
+/** Correct the active meaning of a retained owner, including previous quantity or sibling edits. */
+async function commitInventoryMetadataCorrection(
+  owner: InventoryOnce,
+  input: InventoryCommandHeader,
+  intentFingerprint: string,
+  kind: "lot" | "placement",
+  identity: string,
+  edit: (current: InventoryEventDraft) => InventoryEventDraft | undefined,
+): Promise<InventoryOnceEventResult> {
+  const internals = requireInventoryOnceInternals(owner);
+  const { storage, deficitPolicy, clock } = internals;
+  const target = kind === "lot" ? "lot " + identity : "placement node '" + identity + "'";
+  /** An omitted physical receipt cannot be brought back as a side effect of editing a date. */
+  function replacementFor(root: InventoryCommittedEvent | undefined, latest?: InventoryCommittedEvent) {
+    if (!root) throw new Error(`Inventory ${target} has no retained metadata assertion to correct.`);
+    const active = latest === undefined ? root : latest.correctionReplacement;
+    if (!active && root.kind !== InventoryEventKind.LotMetadata && root.kind !== InventoryEventKind.PlacementNodeMetadata)
+      throw new Error("Restore the omitted physical event before correcting its metadata.");
+    const replacement = edit(active ?? { ...root, lotDefinitions: [], placementNodeDefinitions: [] });
+    return { correctsEventId: root.eventId, ...(replacement === undefined ? {} : { replacement }) };
   }
-  /** Definitions and history captured at the exact head fencing this publication. */
-  let context: InventoryHistoricalPlanningContext;
-  /** One recording time shared by the planned event and its publication. */
-  let recordedAtEpochMs: number;
-  let event: InventoryEventDraft;
-  try {
-    context = await prepareInventoryHistoricalReplay(internals, dependencies);
-    recordedAtEpochMs = internals.clock.nowEpochMs();
-    event = planEvent(context, recordedAtEpochMs);
-  } catch (error) {
-    // The matching operation may publish while its catalogue or journal evidence is being read or replayed.
-    if (await readConcurrentInventoryOperation(internals.storage, operationId, error) !== undefined) return undefined;
-    throw error;
+  if (inventoryStorageSupportsSegmentedMetadata(storage) && storage.readSegmentedMetadataRoot &&
+      inventoryStorageSupportsEventQuery(storage) && inventoryStorageSupportsKeyedCatalog(storage)) {
+    const segmented = await commitInventorySegmentedHistoricalEventIfEligible(owner, input.operationId, intentFingerprint,
+      /** Descriptive edits leave every balance and anchor intact. Admission changes still replay their dependencies. */
+      async () => {
+        for (let attempt = 0; attempt < 8; attempt++) {
+          const captured = await captureInventoryHistoricalContext(internals);
+          const { head } = captured;
+          const id = await storage.readSegmentedMetadataRoot!(kind, identity);
+          if (!id) throw new Error(`Inventory ${target} has no retained metadata assertion to correct.`);
+          const root = await storage.readSegmentedEvent(id);
+          const page = await storage.queryInventoryEvents({
+            correctsEventIds: [id], direction: InventoryEventQueryDirection.Descending, limit: 1,
+          });
+          if (!root || page.throughRecordSequence !== head.recordSequence) continue;
+          const latest = page.events[0];
+          const proposal = replacementFor(root, latest);
+          const { replacement } = proposal;
+          const active = latest ? latest.correctionReplacement : root;
+          if (active && replacement && (kind === "lot" || samePlacementAdmission(active, replacement, identity))) {
+            const catalog = await captured.catalogForKeys(inventoryCatalogKeysForEvent(replacement));
+            return { ...captured, catalog, proposal, metadataOnlyCorrection: true, history: {
+              projection: { lastRecordSequence: head.recordSequence },
+              historyEvents: latest ? [root, latest] : [root],
+              replayed: inventoryDefinitionCorrectionOutcome(id, active, replacement),
+            } };
+          }
+          const context = await prepareInventoryHistoricalReplay(internals, {
+            catalogKeys: [], seedEvents: replacement ? [replacement] : [], reverseAnchorEventIds: [id],
+            change: { rootReplacement: { rootEventId: id, ...(replacement ? { replacement } : {}) } },
+          }, captured);
+          if (context.head.worldRevision === head.worldRevision) return { ...context, proposal };
+        }
+        throw new Error("Inventory metadata correction could not capture one published revision.");
+      },
+      /** Use the same correction normalizer and journal evidence as stock corrections. */
+      ({ catalog, history, proposal }) => createInventoryCorrectionEvent({ ...input, catalog, ...history, ...proposal }, deficitPolicy));
+    if (segmented) return segmented;
   }
-  const { head, initialCatalog } = context;
-  const committed = await internals.storage.commitSegmentedStockEvent({
-    ...capture,
-    catalogRoot: head.catalogRoot,
-    ...(initialCatalog ? { initialCatalog } : {}),
-    operationId,
-    intentFingerprint,
-    recordedAtEpochMs,
-    expectedWorldRevision: head.worldRevision,
-    expectedRecordSequence: head.recordSequence,
-    deficitPolicy: internals.deficitPolicy,
-    event,
-  });
-  if (committed === undefined) return undefined;
-  return {
-    receipt: {
-      operationId,
-      recordedAtEpochMs: committed.recordedAtEpochMs,
-      worldRevision: committed.worldRevision,
-      eventId: committed.event.eventId,
+  const result = await commitInventoryOperation({
+    /** Use the coordinator's own catalogue snapshot. */
+    catalog: (world) => inventoryCatalogForPublishedWorld(world, internals.configuredCatalog),
+    storage, operationId: input.operationId, intentFingerprint, clock, deficitPolicy,
+    /** Repeat the exact same edit against the accepted canonical revision. */
+    plan: ({ world }) => {
+      const { projection } = world;
+      const id = inventorySparseRecordValue(kind === "lot" ? projection.lotRootEventIdByIdentity
+        : projection.placementNodeRootEventIdByNodeId, identity);
+      const latest = id && inventorySparseRecordValue(projection.correctionEventIdByCorrectedEventId, id);
+      return { event: createInventoryCorrectionEvent({
+        ...input, catalog: inventoryCatalogForPublishedWorld(world, internals.configuredCatalog), projection,
+        ...replacementFor(id ? inventorySparseRecordValue(projection.events, id) : undefined,
+          latest ? inventorySparseRecordValue(projection.events, latest) : undefined),
+      }, deficitPolicy) };
     },
-    event: committed.event,
-    replayed: committed.replayed,
-  };
+  });
+  return createInventoryOnceEventResult(result);
+}
+
+/** Only placement admission and physical embodiment influence the validity of later stock. */
+function samePlacementAdmission(before: InventoryEventDraft, after: InventoryEventDraft, nodeId: string): boolean {
+  const previous = before.placementNodeDefinitions?.find(/** Exact edited node. */ (node) => node.nodeId === nodeId);
+  const next = after.placementNodeDefinitions?.find(/** Exact edited node. */ (node) => node.nodeId === nodeId);
+  return !!previous && !!next && previous.acceptsPlacement === next.acceptsPlacement &&
+    previous.embodiedBy?.itemId === next.embodiedBy?.itemId && previous.embodiedBy?.serialId === next.embodiedBy?.serialId;
 }
 
 /** Resolve one committed event result from the coordinator's published world/receipt. */
@@ -3684,7 +3771,8 @@ class InventoryOnceStockImplementation implements InventoryOnceStockApi {
         this.owner,
         input.operationId,
         intentFingerprint,
-        dependencies,
+        /** Reacquire the dependency cut on each attempt. */
+        () => prepareInventoryHistoricalReplay(internals, dependencies),
         planEvent
       );
     if (segmented !== undefined) return segmented;
@@ -3829,7 +3917,8 @@ class InventoryOnceStockImplementation implements InventoryOnceStockApi {
         this.owner,
         input.operationId,
         intentFingerprint,
-        dependencies,
+        /** Reacquire the dependency cut on each attempt. */
+        () => prepareInventoryHistoricalReplay(internals, dependencies),
         planEvent
       );
     if (segmented !== undefined) return segmented;
@@ -8293,7 +8382,6 @@ class InventoryOncePlacementImplementation
   async correct(
     input: InventoryOnceCorrectPlacementNodeInput
   ): Promise<InventoryOnceEventResult> {
-    const internals = requireInventoryOnceInternals(this.owner);
     const correctionReason = input.reason;
     if (
       correctionReason === undefined ||
@@ -8332,71 +8420,13 @@ class InventoryOncePlacementImplementation
       inventoryMetadataFingerprint(input.placementNode?.metadata),
       inventoryMetadataFingerprint(input.metadata),
     ]);
-    const result = await commitInventoryOperation({
-      /** Resolve definitions from this correction attempt's accepted durable world. */
-      catalog: (world) => inventoryCatalogForPublishedWorld(world, internals.configuredCatalog),
-      storage: internals.storage,
-      operationId: input.operationId,
-      intentFingerprint,
-      clock: internals.clock,
-      deficitPolicy: internals.deficitPolicy,
-      /** Rebuild the retained root with only this node definition changed. */
-      plan: ({ world }) => {
-        const rootEventId = inventorySparseRecordValue(
-          world.projection.placementNodeRootEventIdByNodeId,
-          input.nodeId
-        );
-        if (rootEventId === undefined) {
-          throw new Error(
-            `Inventory placement node '${input.nodeId}' has no retained metadata assertion to correct.`
-          );
-        }
-        const root = inventorySparseRecordValue(
-          world.projection.events,
-          rootEventId
-        );
-        if (root === undefined) {
-          throw new Error(
-            "Inventory placement-node metadata points to a missing retained root event."
-          );
-        }
-        const nextDefinitions = replacePlacementNodeDefinition(
-          root.placementNodeDefinitions ?? [],
-          input.nodeId,
-          nextDefinition
-        );
-        const replacement: InventoryEventDraft | undefined =
-          root.kind === InventoryEventKind.PlacementNodeMetadata &&
-          nextDefinitions.length === 0
-            ? undefined
-            : { ...root, placementNodeDefinitions: nextDefinitions };
-        return {
-          event: createInventoryCorrectionEvent({
-            catalog: inventoryCatalogForPublishedWorld(world, internals.configuredCatalog),
-            projection: world.projection,
-            operationId: input.operationId,
-            occurredAtEpochMs: input.occurredAtEpochMs,
-            correctsEventId: rootEventId,
-            ...(replacement === undefined ? {} : { replacement }),
-            ...(input.actorId === undefined ? {} : { actorId: input.actorId }),
-            ...(input.sourcePartyId === undefined
-              ? {}
-              : { sourcePartyId: input.sourcePartyId }),
-            ...(input.destinationPartyId === undefined
-              ? {}
-              : { destinationPartyId: input.destinationPartyId }),
-            ...(input.sourceReference === undefined
-              ? {}
-              : { sourceReference: input.sourceReference }),
-            reason: correctionReason,
-            ...(input.metadata === undefined
-              ? {}
-              : { metadata: input.metadata }),
-          }),
-        };
-      },
-    });
-    return createInventoryOnceEventResult(result);
+    return commitInventoryMetadataCorrection(this.owner, input, intentFingerprint, "placement", input.nodeId,
+      /** A retained assertion may also describe other nodes. */
+      (current) => {
+        const placementNodeDefinitions = replacePlacementNodeDefinition(current.placementNodeDefinitions ?? [], input.nodeId, nextDefinition);
+        return current.kind === InventoryEventKind.PlacementNodeMetadata && !placementNodeDefinitions.length
+          ? undefined : { ...current, placementNodeDefinitions };
+      });
   }
 }
 
@@ -9200,7 +9230,6 @@ class InventoryOnceLotsImplementation implements InventoryOnceLotsApi {
   async correct(
     input: InventoryOnceCorrectLotInput
   ): Promise<InventoryOnceEventResult> {
-    const internals = requireInventoryOnceInternals(this.owner);
     const correctionReason = input.reason;
     if (
       correctionReason === undefined ||
@@ -9236,69 +9265,14 @@ class InventoryOnceLotsImplementation implements InventoryOnceLotsApi {
       inventoryMetadataFingerprint(input.lot?.metadata),
       inventoryMetadataFingerprint(input.metadata),
     ]);
-    const result = await commitInventoryOperation({
-      /** Resolve definitions from this correction attempt's accepted durable world. */
-      catalog: (world) => inventoryCatalogForPublishedWorld(world, internals.configuredCatalog),
-      storage: internals.storage,
-      operationId: input.operationId,
-      intentFingerprint,
-      clock: internals.clock,
-      deficitPolicy: internals.deficitPolicy,
-      /** Rebuild the retained root with only this lot master changed, then derive an append-only correction. */
-      plan: ({ world }) => {
-        const identity = inventoryLotIdentity(input.itemId, input.lotId);
-        const rootEventId = world.projection.lotRootEventIdByIdentity[identity];
-        if (rootEventId === undefined) {
-          throw new Error(
-            `Inventory lot ${identity} has no retained metadata assertion to correct.`
-          );
-        }
-        const root = inventorySparseRecordValue(
-          world.projection.events,
-          rootEventId
-        );
-        if (root === undefined) {
-          throw new Error(
-            "Inventory lot metadata points to a missing retained root event."
-          );
-        }
-        const replacementLotDefinitions = replaceLotDefinition(
-          root.lotDefinitions ?? [],
-          input.itemId,
-          input.lotId,
-          nextDefinition
-        );
-        const replacement: InventoryEventDraft | undefined =
-          root.kind === InventoryEventKind.LotMetadata && replacementLotDefinitions.length === 0
-            ? undefined
-            : { ...root, lotDefinitions: replacementLotDefinitions };
-        return {
-          event: createInventoryCorrectionEvent({
-            catalog: inventoryCatalogForPublishedWorld(world, internals.configuredCatalog),
-            projection: world.projection,
-            operationId: input.operationId,
-            occurredAtEpochMs: input.occurredAtEpochMs,
-            correctsEventId: rootEventId,
-            ...(replacement === undefined ? {} : { replacement }),
-            ...(input.actorId === undefined ? {} : { actorId: input.actorId }),
-            ...(input.sourcePartyId === undefined
-              ? {}
-              : { sourcePartyId: input.sourcePartyId }),
-            ...(input.destinationPartyId === undefined
-              ? {}
-              : { destinationPartyId: input.destinationPartyId }),
-            ...(input.sourceReference === undefined
-              ? {}
-              : { sourceReference: input.sourceReference }),
-            reason: correctionReason,
-            ...(input.metadata === undefined
-              ? {}
-              : { metadata: input.metadata }),
-          }, internals.deficitPolicy),
-        };
-      },
-    });
-    return createInventoryOnceEventResult(result);
+    return commitInventoryMetadataCorrection(this.owner, input, intentFingerprint, "lot",
+      inventoryLotIdentity(input.itemId, input.lotId),
+      /** Preserve every other lot and the current physical assertion. */
+      (current) => {
+        const lotDefinitions = replaceLotDefinition(current.lotDefinitions ?? [], input.itemId, input.lotId, nextDefinition);
+        return current.kind === InventoryEventKind.LotMetadata && !lotDefinitions.length
+          ? undefined : { ...current, lotDefinitions };
+      });
   }
 }
 
