@@ -337,6 +337,31 @@ describe("historical edits compared through their own balances", () => {
     expect({ ...projection.positiveLayerStartedAtEpochMsByPositionId }).toEqual({ ...actualProjection.positiveLayerStartedAtEpochMsByPositionId });
   });
 
+  it.each([
+    { secondBin: "shelf", repairTime: 30, transferTime: 20, destination: "rack" },
+    { secondBin: "rack", repairTime: 20, transferTime: 10, destination: "shelf" },
+  ])("keeps FIFO age when a second repair pulls a transfer to $destination forward", async ({ secondBin, repairTime, transferTime, destination }) => {
+    const storage = createInMemoryInventoryDurableStorage();
+    const inventory = createInventoryOnce({ catalog, storage, clock: { nowEpochMs: () => time0 + 200 }, deficitPolicy: InventoryDeficitPolicy.Record });
+    const amount = stockAmount("4", "piece");
+    const bin = { itemId: "cloth", placementNodeId: "bin" };
+    const shelf = { itemId: "cloth", placementNodeId: "shelf" };
+    await inventory.stock.receive({ operationId: "bin", occurredAtEpochMs: time0 + 30, to: bin, amount });
+    await inventory.stock.receive({ operationId: "second", occurredAtEpochMs: time0 + 10, to: { ...shelf, placementNodeId: secondBin }, amount });
+    await inventory.stock.recordHistorical({
+      operationId: "late-shelf", occurredAtEpochMs: time0 + 40, reason: "Found delivery.",
+      assertions: [{ assertionId: "shelf", assert: (plans) => plans.receive({ occurredAtEpochMs: time0 + repairTime, to: shelf, amount }) }],
+    });
+    await inventory.stock.transfer({ operationId: "move", occurredAtEpochMs: time0 + transferTime, from: bin, toPlacementNodeId: destination, amount });
+    await inventory.stock.recordHistorical({
+      operationId: "late-bin", occurredAtEpochMs: time0 + 50, reason: "Found delivery.",
+      assertions: [{ assertionId: "bin", assert: (plans) => plans.receive({ occurredAtEpochMs: time0 + 20, to: bin, amount }) }],
+    });
+    const { projection } = await storage.readWorld();
+    const { actualProjection } = replayInventoryHistoricalScenario({ catalog, deficitPolicy: InventoryDeficitPolicy.Record, projection });
+    expect(actualProjection.positiveLayerStartedAtEpochMsByPositionId).toEqual(projection.positiveLayerStartedAtEpochMsByPositionId);
+  });
+
   it("keeps the placement order when a late assertion or a correction reorders connected moves", async () => {
     const storage = createInMemoryInventoryDurableStorage();
     const inventory = createInventoryOnce({ catalog, storage, clock: { nowEpochMs: () => time0 + 200 }, deficitPolicy: InventoryDeficitPolicy.Record });

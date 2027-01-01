@@ -550,23 +550,29 @@ export function effectiveInventoryHistoryEvents({
   const pending = orderPendingHistoricalAssertions([...active.values()]);
   /** Greatest effective occurrence already merged, including corrected anchors. */
   let latestMergedOccurrenceAt = -Infinity;
-  const merged: InventoryHistoricalReplayEntry[] = base.map(
-    /** Preserve each retained assertion's durable evidence time. */
-    (event) => {
+  const merged: InventoryHistoricalReplayEntry[] = [];
+  // Replay each repair against the ordinary commands already recorded at its publication.
+  // A later repair can pull a transfer ahead of an older receipt, so recordSequence is
+  // a reliable boundary only in the original base array, never in the reordered result.
+  let nextOrdinary = 0;
+  /** Extend the replay prefix once, leaving later commands for their own publication. */
+  function appendOrdinaryBefore(sequence: number): void {
+    while (nextOrdinary < base.length && base[nextOrdinary]!.recordSequence < sequence) {
+      const event = base[nextOrdinary++]!;
       latestMergedOccurrenceAt = Math.max(latestMergedOccurrenceAt, event.occurredAtEpochMs);
-      return { event, recordedAtEpochMs: event.recordedAtEpochMs, effectiveOccurredAtEpochMs: event.occurredAtEpochMs };
+      merged.push({ event, recordedAtEpochMs: event.recordedAtEpochMs, effectiveOccurredAtEpochMs: event.occurredAtEpochMs });
     }
-  );
+  }
   /** Identify embedded assertions and retain their authored priority after prerequisite ordering. */
   const pendingByEvent = new Map<InventoryEventDraft | InventoryCommittedEvent, InventoryPendingHistoricalAssertion>();
   for (const entry of pending) pendingByEvent.set(entry.assertion.event, entry);
   const embeddedEvents = new Set(pendingByEvent.keys());
   for (const entry of pending) {
+    appendOrdinaryBefore(entry.durableOrder);
     const { assertion, recordedAtEpochMs } = entry;
     // Explicit embedded prerequisites may precede authored order. An unanchored assertion
     // can append only past every effective time already merged.
     if (assertion.afterEventId === undefined &&
-        (base.at(-1)?.recordSequence ?? 0) < entry.durableOrder &&
         assertion.event.occurredAtEpochMs >= latestMergedOccurrenceAt) {
       merged.push({ event: assertion.event, recordedAtEpochMs, effectiveOccurredAtEpochMs: assertion.event.occurredAtEpochMs });
       latestMergedOccurrenceAt = assertion.event.occurredAtEpochMs;
@@ -575,6 +581,7 @@ export function effectiveInventoryHistoryEvents({
     latestMergedOccurrenceAt = Math.max(latestMergedOccurrenceAt,
       insertHistoricalAssertion({ target: merged, pending: entry, embeddedEvents, pendingByEvent, latestMergedOccurrenceAt }));
   }
+  appendOrdinaryBefore(Infinity);
   const usedOperationIds = new Set<string>();
   for (const entry of merged) {
     if (embeddedEvents.has(entry.event)) continue;
@@ -649,7 +656,10 @@ function comparePendingHistoricalAssertion(
 function orderPendingHistoricalAssertions(
   pending: InventoryPendingHistoricalAssertion[],
 ): readonly InventoryPendingHistoricalAssertion[] {
-  pending.sort(comparePendingHistoricalAssertion);
+  pending.sort(
+    /** Apply repairs in publication order, then order facts inside each repair by physical time. */
+    (left, right) => left.durableOrder - right.durableOrder || comparePendingHistoricalAssertion(left, right)
+  );
   if (pending.length < 2) return pending;
   /** Locate embedded prerequisites without searching the retained ordinary event sequence. */
   const indexByEventId = new Map<string, number>();
@@ -845,7 +855,6 @@ function insertHistoricalAssertion({
         const candidate = target[index]!;
         if (isLaterConflictingHistoricalEntry(candidate, effectiveOccurredAtEpochMs, dependencies)) {
           bringForwardHistoricalPredecessors({
-            durableOrder: pending.durableOrder,
             target,
             firstLater: index,
             occurredAt: effectiveOccurredAtEpochMs,
@@ -867,7 +876,6 @@ function insertHistoricalAssertion({
     // Strictly later conflicts still use the existing predecessor relocation.
     for (let scanIndex = insertionIndex + 1; scanIndex < target.length; scanIndex += 1) {
       const nextEntry = target[scanIndex]!;
-      if ("recordSequence" in nextEntry.event && nextEntry.event.recordSequence > pending.durableOrder) break;
       if (embeddedEvents.has(nextEntry.event) && historicalEntryOccurredBy(nextEntry, effectiveOccurredAtEpochMs)) {
         const nextPending = pendingByEvent.get(nextEntry.event);
         if (nextPending !== undefined && nextEntry.event.occurredAtEpochMs === occurredAt &&
@@ -875,7 +883,6 @@ function insertHistoricalAssertion({
             comparePendingHistoricalAssertion(pending, nextPending) < 0 &&
             historicalEntrySharesDependency(nextEntry, dependencies)) {
           const predecessors = bringForwardHistoricalPredecessors({
-            durableOrder: pending.durableOrder,
             target, firstLater: scanIndex, occurredAt: effectiveOccurredAtEpochMs, dependencies,
             anchoredTieAssertions: embeddedEvents, callerBoundary: { pending, pendingByEvent },
           });
@@ -898,7 +905,6 @@ function insertHistoricalAssertion({
       if (ordinaryTieBlocksInsertion || isLaterConflictingHistoricalEntry(nextEntry, effectiveOccurredAtEpochMs, dependencies)) {
         // Pull strictly earlier facts ahead of this boundary instead of carrying the tied fact across it.
         const predecessors = bringForwardHistoricalPredecessors({
-          durableOrder: pending.durableOrder,
           target,
           firstLater: scanIndex,
           occurredAt: effectiveOccurredAtEpochMs,
@@ -910,23 +916,20 @@ function insertHistoricalAssertion({
       }
     }
   } else {
+    // Leave unrelated facts in their published order. Using the last earlier
+    // timestamp anywhere in the stream makes a disjoint receipt change which
+    // transfers a subsequent repair must move ahead of this assertion.
+    insertionIndex = target.length - 1;
     for (let index = 0; index < target.length; index += 1) {
-      const entry = target[index]!;
-      if ("recordSequence" in entry.event && entry.event.recordSequence > pending.durableOrder) break;
-      if (historicalEntryOccurredBy(entry, occurredAt)) {
-        insertionIndex = index;
-      } else if (isLaterConflictingHistoricalEntry(entry, occurredAt, dependencies)) {
-        // First put any backdated predecessors ahead of this later fact.
-        const predecessors = bringForwardHistoricalPredecessors({
-          durableOrder: pending.durableOrder,
-          target,
-          firstLater: index,
-          occurredAt,
-          dependencies,
-        });
-        if (predecessors > 0) insertionIndex = index + predecessors - 1;
-        break;
-      }
+      if (!isLaterConflictingHistoricalEntry(target[index]!, occurredAt, dependencies)) continue;
+      const predecessors = bringForwardHistoricalPredecessors({
+        target,
+        firstLater: index,
+        occurredAt,
+        dependencies,
+      });
+      insertionIndex = index + predecessors - 1;
+      break;
     }
   }
   target.splice(insertionIndex + 1, 0, {
@@ -949,8 +952,6 @@ interface InventoryHistoricalCallerBoundary {
 
 /** Inputs for moving eligible earlier related facts ahead of a later resource conflict. */
 interface BringForwardHistoricalPredecessorsInput {
-   /** Only facts already recorded at this repair can be its displaced predecessors. */
-   readonly durableOrder: number;
   /** Mutable replay entry sequence ordered up to the current effective point. */
   readonly target: InventoryHistoricalReplayEntry[];
   /** First later resource conflict or ordinary tie blocking direct insertion. */
@@ -971,7 +972,6 @@ interface BringForwardHistoricalPredecessorsInput {
 
 /** Move earlier related facts and their earlier predecessors ahead of the first later dependency. */
 function bringForwardHistoricalPredecessors({
-  durableOrder,
   target,
   firstLater,
   occurredAt,
@@ -1002,10 +1002,7 @@ function bringForwardHistoricalPredecessors({
   for (let index = firstLater; index < target.length; index += 1) {
     const entry = target[index]!;
     const { event } = entry;
-     // A subsequent ordinary command was applied to the repaired state. Moving it before
-     // the conflict would retroactively change that command's published result on rebuild.
-     if ("recordSequence" in event && event.recordSequence > durableOrder) continue;
-     if (!historicalEntryOccurredBy(entry, occurredAt)) continue;
+    if (!historicalEntryOccurredBy(entry, occurredAt)) continue;
     // Only strictly earlier facts may cross an ordinary tie fixed by the requested anchor.
     if (ordinaryTieBoundary && entry.effectiveOccurredAtEpochMs === occurredAt) continue;
     // An embedded tie may be required by an earlier caller's own anchor chain.

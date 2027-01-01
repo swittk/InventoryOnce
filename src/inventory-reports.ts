@@ -56,8 +56,8 @@ export interface InventoryOnceReports {
   datedPositions(itemIds: readonly string[], atEpochMs?: number): Promise<readonly InventoryOnceDatedPosition[]>;
   /** Physical totals and inherited expiry without reservation or journal replay. */
   stockOverview(itemIds: readonly string[], atEpochMs?: number): Promise<InventoryOnceStockOverview>;
-  /** All retained count sheets and reservations for one item. */
-  itemWork(itemId: string): Promise<InventoryOnceItemWork>;
+  /** All item reservations and the count sheets matching an optional exact source. */
+  itemWork(itemId: string, countSourceReference?: string): Promise<InventoryOnceItemWork>;
 }
 
 /** The effective date includes all placement ancestors. Only physical stock can expire. */

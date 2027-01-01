@@ -95,6 +95,8 @@ export interface InventoryOnceStateRecordQuery {
   readonly genealogyFromNodeIdentity?: string;
   /** Exact catalogue relationship bucket; record keys retain revision order within the bucket. */
   readonly catalogIndexBucket?: string;
+  /** Exact item and count source pair, excluding counts with no source reference. */
+  readonly countSourceKey?: string;
   /** Claim activity interval containing this authority time: activeFrom inclusive, activeThrough exclusive. */
   readonly activeAt?: number;
   /** Exclusive last identity from the previous page. */

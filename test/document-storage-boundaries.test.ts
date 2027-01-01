@@ -70,6 +70,7 @@ function shortPagePort() {
             row.present !== true || typeof row.recordKey !== 'string' ||
             input.afterKey !== undefined && row.recordKey <= input.afterKey ||
             input.beforeKey !== undefined && row.recordKey >= input.beforeKey ||
+            input.countSourceKey !== undefined && row.countSourceKey !== input.countSourceKey ||
             input.catalogIndexBucket !== undefined && row.catalogIndexBucket !== input.catalogIndexBucket ||
             input.parentNodeId !== undefined && input.parentNodeId !== row.parentNodeId ||
             input.placementNodeIds && !input.placementNodeIds.includes(String(row.placementNodeId)) ||
@@ -711,7 +712,7 @@ it.each([8, 128])('bounds journal hydration with %i receipts on one balance', as
   }
   const revision = await writer.read.withRevision(async reports => reports.worldRevision);
   const countId = 'sheet';
-  await writer.counts.start({ countId, operationId: 'open', selector, startedAtEpochMs: 5 });
+  await writer.counts.start({ countId, operationId: 'open', selector, startedAtEpochMs: 5, sourceReference: 'cycle' });
   await writer.counts.observe({ countId, operationId: 'observe', observedAtEpochMs: 6, observations: [] });
   expect(await writer.read.withRevision(async reports => reports.stockChangesSince(revision))).toEqual(new Set());
   const cold = createAtomicDocumentInventoryOnceDurableStorage({ documents: port, namespaceId });
@@ -725,6 +726,8 @@ it.each([8, 128])('bounds journal hydration with %i receipts on one balance', as
   const overview = await reader.read.stockOverview(['item'], 30);
   const work = await reader.read.itemWork('item');
   expect(work.counts.map(count => count.countId)).toEqual([countId]);
+  expect((await reader.read.itemWork('item', 'cycle')).counts).toEqual(work.counts);
+  expect((await reader.read.itemWork('item', 'audit')).counts).toEqual([]);
   expect(overview.get('item')?.revisionTotals).toEqual((await writer.read.summary(selector)).revisions.map(
     ({ itemRevisionId, total }) => ({ itemRevisionId, measurements: total })
   ));

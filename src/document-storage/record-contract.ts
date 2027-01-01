@@ -121,6 +121,7 @@ export const InventoryOnceStateRecordFields: InventoryOnceAtomicClassFields = {
   // Secondary columns only. They are derived when writing the current index,
   // never serialized into an immutable plan or used to compute a stock root.
   lotIdentity: "String",
+  countSourceKey: "String",
   hasUseBy: "Boolean",
   activeFrom: "Number",
   activeThrough: "Number",

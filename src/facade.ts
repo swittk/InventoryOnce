@@ -1989,8 +1989,8 @@ export interface InventoryOnceReadSnapshotApi {
   datedPositions(itemIds: readonly string[], atEpochMs?: number): readonly InventoryOnceDatedPosition[];
   /** Physical totals and expiry at this publication, including zero balances. */
   stockOverview(itemIds: readonly string[], atEpochMs?: number): InventoryOnceStockOverview;
-  /** Retained count sheets and reservations from this publication. */
-  itemWork(itemId: string): InventoryOnceItemWork;
+  /** All item reservations and count sheets from the requested source, or all sources when omitted. */
+  itemWork(itemId: string, countSourceReference?: string): InventoryOnceItemWork;
   /** Read current positions matching one broad selector. */
   positions(
     selector: InventoryStockSelector
@@ -11289,11 +11289,11 @@ class InventoryOnceReadSnapshotImplementation
   }
 
   /** Select lifecycle rows without copying the retained records. */
-  itemWork(itemId: string): InventoryOnceItemWork {
+  itemWork(itemId: string, countSourceReference?: string): InventoryOnceItemWork {
     const counts: InventoryCount[] = [];
     const reservations: InventoryReservation[] = [];
     for (const count of Object.values(this.world.counts.counts)) {
-      if (count.selector.itemId === itemId) counts.push(count);
+      if (count.selector.itemId === itemId && (countSourceReference === undefined || count.sourceReference === countSourceReference)) counts.push(count);
     }
     for (const reservation of Object.values(this.world.reservations.reservations)) {
       if (reservation.selector.itemId === itemId) reservations.push(reservation);
@@ -11597,9 +11597,9 @@ class InventoryOnceReadImplementation implements InventoryOnceReadApi {
             return inventoryIndexedStockOverview(snapshot, head, rows, ids, atEpochMs, configuredCatalog);
           },
           /** The publication fence covers the lifecycle books and the caller's follow-up reads. */
-          itemWork: async (itemId) => snapshot.readItemWork
-            ? snapshot.readItemWork(itemId)
-            : (await (fallback ??= this.snapshot())).itemWork(itemId),
+          itemWork: async (itemId, source) => snapshot.readItemWork
+            ? snapshot.readItemWork(itemId, source)
+            : (await (fallback ??= this.snapshot())).itemWork(itemId, source),
         });
       });
     }
@@ -11618,7 +11618,7 @@ class InventoryOnceReadImplementation implements InventoryOnceReadApi {
           /** Reuse this attempt's immutable catalogue and balances. */
           stockOverview: async (ids, at) => snapshot.stockOverview(ids, at),
           /** Select work from the same publication as the balances. */
-          itemWork: async (id) => snapshot.itemWork(id),
+          itemWork: async (id, source) => snapshot.itemWork(id, source),
         });
         if ((await storage.readWorld()).revision === worldRevision) return result;
       } catch (error) {
@@ -11646,11 +11646,11 @@ class InventoryOnceReadImplementation implements InventoryOnceReadApi {
   }
 
   /** Read a single item's retained count and reservation books. */
-  async itemWork(itemId: string): Promise<InventoryOnceItemWork> {
+  async itemWork(itemId: string, countSourceReference?: string): Promise<InventoryOnceItemWork> {
     if (!requireInventoryOnceInternals(this.owner).storage.withInventoryReadSnapshot) {
-      return (await this.snapshot()).itemWork(itemId);
+      return (await this.snapshot()).itemWork(itemId, countSourceReference);
     }
-    return this.withRevision(/** Select just this item's work. */ (reports) => reports.itemWork(itemId));
+    return this.withRevision(/** Select just this item's work. */ (reports) => reports.itemWork(itemId, countSourceReference));
   }
 
   /** Read matching positions from one coherent publication; reject after three unstable indexed attempts. */

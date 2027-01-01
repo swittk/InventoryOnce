@@ -58,6 +58,8 @@ export interface InventoryEventQuery {
   readonly lots?: readonly InventoryEventLotRef[];
   /** Events touching any of these placement nodes. */
   readonly placementNodeIds?: readonly string[];
+  /** Only changes to the direct parent of these nodes, excluding stock movements and child moves. */
+  readonly movedPlacementNodeIds?: readonly string[];
   /** Events touching any of these unresolved whereabouts cohorts. */
   readonly whereaboutsIds?: readonly string[];
   /** Top-level or embedded historical assertion kinds. */
@@ -106,6 +108,8 @@ export interface NormalizedInventoryEventQuery {
   readonly lotIdentities: ReadonlySet<string> | undefined;
   /** Validated placement-node identities. */
   readonly placementNodeIds: ReadonlySet<string> | undefined;
+  /** Child nodes whose own placement edge changed. */
+  readonly movedPlacementNodeIds: ReadonlySet<string> | undefined;
   /** Validated whereabouts cohort identities. */
   readonly whereaboutsIds: ReadonlySet<string> | undefined;
   /** Validated retained or embedded event kinds. */
@@ -214,6 +218,10 @@ export function normalizeInventoryEventQuery(
     query.placementNodeIds,
     "event query placementNodeId"
   );
+  const movedPlacementNodeIds = normalizeIdentitySet(
+    query.movedPlacementNodeIds,
+    "event query movedPlacementNodeId"
+  );
   const whereaboutsIds = normalizeIdentitySet(
     query.whereaboutsIds,
     "event query whereaboutsId"
@@ -229,6 +237,7 @@ export function normalizeInventoryEventQuery(
     serialIdentities,
     lotIdentities,
     placementNodeIds,
+    movedPlacementNodeIds,
     whereaboutsIds,
     kinds,
     correctsEventIds,
@@ -260,6 +269,7 @@ export function normalizeInventoryEventQuery(
     serialIdentities,
     lotIdentities,
     placementNodeIds,
+    movedPlacementNodeIds,
     whereaboutsIds,
     kinds,
     correctsEventIds,
@@ -444,6 +454,16 @@ export function inventoryEventMatchesQuery(
           assertion.occurredAtEpochMs <= query.occurredThroughEpochMs)
     )
   ) return false;
+  if (query.movedPlacementNodeIds !== undefined) {
+    let moved = false;
+    for (const change of event.placementChanges ?? []) {
+      if (query.movedPlacementNodeIds.has(change.nodeId)) {
+        moved = true;
+        break;
+      }
+    }
+    if (!moved) return false;
+  }
   if (query.itemIds === undefined && query.itemRevisionIds === undefined &&
       query.serialIdentities === undefined && query.lotIdentities === undefined &&
       query.placementNodeIds === undefined && query.whereaboutsIds === undefined) return true;
@@ -501,6 +521,7 @@ export function inventoryEventQueryResourceKeyGroups(
   pushResourceGroup(groups, query.serialIdentities, inventorySerialEventKey);
   pushResourceGroup(groups, query.lotIdentities, inventoryLotEventKey);
   pushResourceGroup(groups, query.placementNodeIds, inventoryPlacementEventKey);
+  pushResourceGroup(groups, query.movedPlacementNodeIds, inventoryPlacementEdgeKey);
   pushResourceGroup(groups, query.whereaboutsIds, inventoryWhereaboutsEventKey);
   return groups;
 }
@@ -749,7 +770,7 @@ function inventoryEventDependencyKeysForMode(
       keys.add("dep:transfer:" + assertion.transferLifecycle.transferId);
     }
     for (const change of assertion.placementChanges ?? []) {
-      keys.add("dep:placement-edge:" + change.nodeId);
+      keys.add(inventoryPlacementEdgeKey(change.nodeId));
       keys.add("dep:placement-definition:" + change.nodeId);
       if (change.fromParentNodeId !== undefined) {
         keys.add("dep:placement-definition:" + change.fromParentNodeId);
@@ -872,6 +893,10 @@ export const inventoryLotEventKey = (value: string): string => "lot:" + value;
 export const inventoryPlacementContentsKey = (nodeId: string): string => "dep:placement-contents:" + nodeId;
 /** Build one placement-node resource-index key. */
 export const inventoryPlacementEventKey = (value: string): string => "placement:" + value;
+/** Use the same direct edge posting for dependency replay and ordered move pages. */
+function inventoryPlacementEdgeKey(nodeId: string): string {
+  return "dep:placement-edge:" + nodeId;
+}
 /** Build one whereabouts-cohort resource-index key. */
 export const inventoryWhereaboutsEventKey = (value: string): string => "whereabouts:" + value;
 /** Build one embedded historical-assertion resource-index key. */
@@ -889,6 +914,8 @@ interface InventoryEventQueryFingerprintInput {
   readonly lotIdentities: ReadonlySet<string> | undefined;
   /** Normalized placement-node filters. */
   readonly placementNodeIds: ReadonlySet<string> | undefined;
+  /** Child nodes whose own placement edge changed. */
+  readonly movedPlacementNodeIds: ReadonlySet<string> | undefined;
   /** Normalized whereabouts-cohort filters. */
   readonly whereaboutsIds: ReadonlySet<string> | undefined;
   /** Normalized retained or embedded event-kind filters. */
@@ -937,6 +964,7 @@ function inventoryEventQueryFingerprint(
     sortedEventQueryValues(input.serialIdentities),
     sortedEventQueryValues(input.lotIdentities),
     sortedEventQueryValues(input.placementNodeIds),
+    sortedEventQueryValues(input.movedPlacementNodeIds),
     sortedEventQueryValues(input.whereaboutsIds),
     sortedEventQueryValues(input.kinds),
     sortedEventQueryValues(input.correctsEventIds),

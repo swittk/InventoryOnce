@@ -187,6 +187,7 @@ import {
   type InventoryOnceStateRoots,
   type InventoryOnceStatePlan,
 } from './indexed-state.js';
+import { inventoryCountSourceKey } from '../counts.js';
 import { InventoryOnceIndexedReaders } from './indexed-state-readers.js';
 import { InventoryOnceIndexedReservations } from './indexed-reservations.js';
 import { InventoryOnceIndexedRevisionDependencies } from './indexed-revision-dependencies.js';
@@ -902,9 +903,12 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
         this.changedStockItems(after, head.revision),
       readStockOverviewRows: /** Bind current balances and inherited expiry to this publication. */ (itemIds, datedOnly) =>
         readers.stockOverviewRows(itemIds, datedOnly),
-      readItemWork: /** Decode each indexed lifecycle fact once without per-row head or operation reads. */ async (itemId) => {
+      readItemWork: /** Decode each indexed lifecycle fact once without per-row head or operation reads. */ async (itemId, countSourceReference) => {
         const [counts, reservations] = await Promise.all([
-          this.state.facts({ recordKind: StateKind.Count, itemId }),
+          this.state.facts({
+            recordKind: StateKind.Count, itemId,
+            ...(countSourceReference === undefined ? {} : { countSourceKey: inventoryCountSourceKey(itemId, countSourceReference) }),
+          }),
           this.state.facts({ recordKind: StateKind.Reservation, itemId }),
         ]);
         return {

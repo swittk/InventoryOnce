@@ -93,7 +93,7 @@ import { createInventoryPlacementEvent, type InventoryCommandHeader } from "./co
 import { inventoryLotIdentity, inventorySerialIdentity, inventoryStockPositionIdentity, type InventoryStockPosition } from "./model.js";
 import type { InventoryPlacementChange } from "./placement.js";
 import type { InventoryStockSelector } from "./selectors.js";
-import type { InventoryCount, InventoryCountOperation } from "./counts.js";
+import { inventoryCountSourceKey, type InventoryCount, type InventoryCountOperation } from "./counts.js";
 import { inventoryOutgoingGenealogyEventKey, type InventoryEventPage, type InventoryEventQuery } from "./event-query.js";
 import {
   cloneInventorySparseRecord,
@@ -473,8 +473,8 @@ export type InventoryOnceReadSnapshot = Pick<InventoryDurableStorage, "guarantee
   stockChangesSince?(revision: number): ReadonlySet<string> | undefined;
   /** Signed balances excluding claims. A dated query may omit rows with no inherited expiry. */
   readStockOverviewRows?(itemIds: ReadonlySet<string>, datedOnly?: boolean): Promise<readonly InventoryStockReportRow[]>;
-  /** Complete lifecycle rows selected by item identity. */
-  readItemWork?(itemId: string): Promise<InventoryOnceItemWork>;
+  /** Select one item's work, optionally restricting only the count sheets to an exact source. */
+  readItemWork?(itemId: string, countSourceReference?: string): Promise<InventoryOnceItemWork>;
 };
 
 /**
@@ -927,6 +927,8 @@ export class InMemoryInventoryDurableStorage
   private readonly reservationsByItem = new Map<string, Map<string, InventoryReservation>>();
   /** Each lifecycle publication replaces the same count reference under its immutable item. */
   private readonly countsByItem = new Map<string, Map<string, InventoryCount>>();
+  /** Counts without a source never enter the source-specific index. */
+  private readonly countsBySource = new Map<string, Map<string, InventoryCount>>();
   /** Raw Active claim dependencies remain indexed even after their wall-clock expiry. */
   private readonly reservationRevisionDependencies = new InventoryRevisionDependencyPostings<InventoryReservation>();
   /** Retained lifecycle operation identities addressed without book enumeration. */
@@ -1085,8 +1087,10 @@ export class InMemoryInventoryDurableStorage
         return rows;
       },
       /** Current and terminal work for this item, without reading its operation history. */
-      readItemWork: async itemId => ({
-        counts: [...this.countsByItem.get(itemId)?.values() ?? []],
+      readItemWork: async (itemId, countSourceReference) => ({
+        counts: [...(countSourceReference === undefined
+          ? this.countsByItem.get(itemId)
+          : this.countsBySource.get(inventoryCountSourceKey(itemId, countSourceReference)))?.values() ?? []],
         reservations: [...this.reservationsByItem.get(itemId)?.values() ?? []],
       }),
     };
@@ -3211,6 +3215,7 @@ export class InMemoryInventoryDurableStorage
   private refreshOpenCountScopes(world: InventoryWorldState): void {
     this.countRows.clear();
     this.countsByItem.clear();
+    this.countsBySource.clear();
     this.countRevisionDependencies.clear();
     this.countOperations.clear();
     this.pendingCountDeltas.length = 0;
@@ -3239,6 +3244,12 @@ export class InMemoryInventoryDurableStorage
     let rows = this.countsByItem.get(itemId);
     if (!rows) this.countsByItem.set(itemId, rows = new Map());
     rows.set(count.countId, count);
+    if (count.sourceReference !== undefined) {
+      const key = inventoryCountSourceKey(itemId, count.sourceReference);
+      let sheets = this.countsBySource.get(key);
+      if (!sheets) this.countsBySource.set(key, sheets = new Map());
+      sheets.set(count.countId, count);
+    }
     this.countRevisionDependencies.publish({
       itemRevisionIds: inventoryCountRevisionDependencyKeys(count),
       rowId: count.countId, row: count,

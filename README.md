@@ -270,7 +270,7 @@ await inventory.stock.recordHistorical({
 
 Fungible under-accounting may become a typed recorded-deficit interval only under `InventoryDeficitPolicy.Record`; serialized negative identity is always rejected. Present-time physical truth remains the existing count lifecycle. See [`docs/historical-repair.md`](docs/historical-repair.md) and [`docs/performance-and-indexing.md`](docs/performance-and-indexing.md).
 
-Retained history is paged with `read.events(...)`. Use its opaque `nextCursor` for a stable traversal that excludes concurrent appends; set `direction: InventoryEventQueryDirection.Descending` for newest-first investigation. Equal-time assertions inside one repair retain caller priority subject to explicit `afterEventId` prerequisites.
+Retained history is paged with `read.events(...)`. Use its opaque `nextCursor` for a stable traversal that excludes concurrent appends; set `direction: InventoryEventQueryDirection.Descending` for newest-first investigation. Use `movedPlacementNodeIds` to page direct parent changes of specific nodes without reading all receipts at those nodes. It selects top-level placement changes in the retained journal. Equal-time assertions inside one repair retain caller priority subject to explicit `afterEventId` prerequisites.
 
 ## Package and measurement truth
 
@@ -494,7 +494,10 @@ Use `inventory.read.stockOverview(itemIds, atEpochMs)` for signed `revisionTotal
 positions with expiry by item, including items with no balance. For physical and
 deficit totals and groupings by location, lot, owner and other dimensions, use
 `inventory.read.summary(selector)`. Use `inventory.read.itemWork(itemId)` for retained counts and
-reservations, including closed work. For expiry alone, `inventory.read.datedPositions(itemIds, atEpochMs)`
+reservations, including closed work. Pass a second argument such as
+`inventory.read.itemWork(itemId, "cycle")` to select counts by exact source reference
+while keeping the item's reservations. Document ports index `countSourceKey` with the
+namespace, record kind, presence and record key. For expiry alone, `inventory.read.datedPositions(itemIds, atEpochMs)`
 returns keys with their effective use-by and expired flag, without calculating totals.
 All three are available on a frozen snapshot. The document
 adapter reads current rows and keyed definitions. Storage without those indexes uses the published world.

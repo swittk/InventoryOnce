@@ -1,3 +1,4 @@
+import { inventoryCountSourceKey } from '../counts.js';
 import { compareInventoryIdentityText } from '../ordering.js';
 import {
   INVENTORY_ONCE_STATE_RECORD_FAMILY,
@@ -49,19 +50,23 @@ import {
 /** Derive secondary search columns when publishing a current state row. */
 function inventoryOnceStockIndexFields({ recordKind, payloadJson }: InventoryOnceStateFact) {
   // Deletion markers have no payload. Only the owning record kind defines its payload shape.
+  let countSourceKey = '';
   let lotIdentity = '';
   let hasUseBy = false;
   if (payloadJson) {
     if (recordKind === Kind.Position || recordKind === Kind.WhereaboutsPosition) {
       const { itemId, lotId } = (JSON.parse(payloadJson) as InventoryOnceIndexedPosition).position.key;
       if (lotId !== undefined) lotIdentity = inventoryLotIdentity(itemId, lotId);
+    } else if (recordKind === Kind.Count) {
+      const { selector, sourceReference } = JSON.parse(payloadJson) as InventoryCount;
+      if (sourceReference !== undefined) countSourceKey = inventoryCountSourceKey(selector.itemId, sourceReference);
     } else if (recordKind === Kind.Lot) {
       hasUseBy = (JSON.parse(payloadJson) as InventoryProjectedLotDefinition).definition.expiresAtEpochMs !== undefined;
     } else if (recordKind === Kind.PlacementDefinition) {
       hasUseBy = (JSON.parse(payloadJson) as InventoryProjectedPlacementNodeDefinition).definition.useByEpochMs !== undefined;
     }
   }
-  return { lotIdentity, hasUseBy };
+  return { lotIdentity, hasUseBy, countSourceKey };
 }
 
 /** One exact stored stock row and its native positive-layer provenance. */

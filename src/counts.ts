@@ -58,6 +58,11 @@ import {
 } from "./selectors.js";
 import { replayCountScope, replayEffectiveStockAge } from "./stock-age.js";
 
+/** Keep the same source reference on different items in separate count postings. */
+export function inventoryCountSourceKey(itemId: string, sourceReference: string): string {
+  return JSON.stringify([itemId, sourceReference]);
+}
+
 /** Durable lifecycle of one physical/cycle count. */
 export enum InventoryCountStatus {
   /** Snapshot scope was opened but no complete observation has been recorded. */
