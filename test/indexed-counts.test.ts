@@ -428,8 +428,8 @@ describe("indexed physical count lifecycle", () => {
         { key: { ...firstAtStore, placementNodeId: "later" }, measurements: observed("1") },
       ]);
       expect(await inventory.read.positions({ itemId: "item-a", serialIds: ["S2"] })).toEqual([]);
-      expect(selectedKeys.has("dep:serial:" + inventorySerialIdentity("item-a", "S1"))).toBe(true);
-      expect(selectedKeys.has("dep:serial:" + inventorySerialIdentity("item-a", "S2"))).toBe(true);
+      expect(selectedKeys.has("serial:" + inventorySerialIdentity("item-a", "S1"))).toBe(true);
+      expect(selectedKeys.has("serial:" + inventorySerialIdentity("item-a", "S2"))).toBe(true);
       expect(resourceEvents.has(firstReceipt.event.eventId)).toBe(true);
       expect(resourceEvents.has(secondReceipt.event.eventId)).toBe(true);
       expect(resourceEvents.has(unrelated.event.eventId)).toBe(false);
@@ -486,7 +486,7 @@ describe("indexed physical count lifecycle", () => {
       { key: position, measurements: observed(quantity) },
     ]);
     expect((await inventory.read.positions({ itemId: "item-a", placementNodeIds: ["unrelated"] }))[0]?.measurements).toEqual(observed("7"));
-    expect(selectedKeys.has("dep:position:" + inventoryStockPositionIdentity(position))).toBe(true);
+    expect(selectedKeys.has("position:" + inventoryStockPositionIdentity(position))).toBe(true);
     expect(selectedEvents.has(unrelated.event.eventId)).toBe(false);
     const head = storage.readSegmentedStockHead();
     expect(await createTestInventory(storage).counts.replaceAbsolute(command)).toEqual({ ...result, replayed: true });
@@ -569,7 +569,7 @@ describe("indexed physical count lifecycle", () => {
     expect((await inventory.read.positions({ itemId: carrier.itemId, serialIds: ["cart"] }))[0]?.measurements).toEqual(observed("1"));
     expect(selectedKeys.has("dep:placement-contents:root")).toBe(true);
     expect(selectedKeys.has("dep:placement-edge:bin")).toBe(true);
-    expect(selectedKeys.has("dep:serial:" + inventorySerialIdentity(carrier.itemId, "cart"))).toBe(true);
+    expect(selectedKeys.has("serial:" + inventorySerialIdentity(carrier.itemId, "cart"))).toBe(true);
     expect(selectedEvents.has(carrierReceipt.event.eventId)).toBe(true);
     expect(selectedEvents.has(payloadReceipt.event.eventId)).toBe(true);
     expect(selectedEvents.has(unrelated.event.eventId)).toBe(false);
@@ -1335,7 +1335,7 @@ describe("indexed physical count lifecycle", () => {
       const read = storage.queryInventoryEventsByResourceKeys.bind(storage);
       vi.spyOn(storage, "queryInventoryEventsByResourceKeys").mockImplementation(async (input) => {
         expect(input.resourceKeys).not.toHaveLength(0);
-        for (const key of input.resourceKeys) expect(key).toContain("dep:position:");
+        for (const key of input.resourceKeys) expect(key).toMatch(/^position:/);
         const page = await read(input);
         returnedRows += page.events.length;
         return page;

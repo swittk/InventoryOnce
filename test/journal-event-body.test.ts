@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { InventoryDeficitPolicy, inventoryStockSelector, parseQuantity, stockAmount, type InventoryOnce } from '../src/index.js';
 import { createAtomicDocumentInventoryOnceDurableStorage, type InventoryOnceAtomicDocument, type InventoryOnceAtomicDocumentPort } from '../src/document-storage-api.js';
 import { InventoryDurableOperationState } from '../src/storage-api.js';
+import { inventoryStockPositionIdentity } from '../src/kernel.js';
 import { clockAt, createTabletCatalog, createTestInventory, loosePosition, time0, time1, time2 } from './test-fixtures.js';
 
 /** Conditional writes that can stop one adapter without touching the durable rows. */
@@ -109,6 +110,21 @@ const commands: Readonly<Record<string, (inventory: InventoryOnce, operationId: 
 /** Start with ten pieces on one shelf. */
 const stockShelf = (inventory: InventoryOnce) => inventory.stock.receive({
   operationId: 'opening', occurredAtEpochMs: time0, to: loosePosition('shelf'), amount: stockAmount('10', 'piece'),
+});
+
+it('posts an ordinary receipt once under every key that selects it', async () => {
+  const store = documentStore();
+  await stockShelf(store.open().inventory);
+  const event = Object.values((await store.open().storage.readWorld()).projection.events)[0]!;
+  const position = inventoryStockPositionIdentity(event.stockEffects[0]!.position);
+  const day = Math.floor(time0 / 86_400_000);
+  expect([...store.family('journal-posting').values()].map(/** Read the indexed key. */ row => row.resourceKey).sort()).toEqual([
+    'event:' + event.eventId, 'identity:event:' + event.eventId, 'identity:operation:opening', 'filter:kind:receipt',
+    'item:item-a', 'revision:item-a-v2', 'position:' + position,
+    'placement:shelf', 'dep:placement-contents:shelf', 'dep:pool:["item-a-v2","shelf",null]',
+    'occurred-day:' + day, 'occurred-block:' + Math.floor(day / 1024),
+    'recorded-day:' + Math.floor(time2 / 86_400_000), 'recorded-block:' + Math.floor(time2 / 86_400_000 / 1024),
+  ].sort());
 });
 
 it('stores each event body once and publishes ordinary counts without a staged plan', async () => {

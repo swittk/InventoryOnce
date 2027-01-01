@@ -387,7 +387,7 @@ describe("historical repair and event-query scale boundaries", () => {
     const originalHas = Set.prototype.has;
     const probe = vi.spyOn(Set.prototype, "has").mockImplementation(
       function (this: Set<unknown>, key: unknown): boolean {
-        if (typeof key === "string" && key.startsWith("dep:")) {
+        if (typeof key === "string" && /^(dep|event|position):/.test(key)) {
           dependencyChecks += 1;
         }
         return originalHas.call(this, key);

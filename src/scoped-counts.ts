@@ -7,7 +7,11 @@ import { commitInventoryOperation, replayInventoryOperation, resumeInventoryDura
 import { directCountBalances, emptyInventoryCountBook, independentCountMovements, type InventoryCountEvidence, type InventoryCount, type InventoryCountBook, type InventoryCountBookResult, type InventoryCountOperation } from "./counts.js";
 import { assertInventoryEpochMilliseconds, InventoryEventKind, InventoryTraceabilityRelationAction, InventoryTraceabilityRelationKind, type InventoryCommittedEvent, type InventoryEventDraft } from "./events.js";
 import { loadInventoryHistoricalDependencies } from "./historical-dependencies.js";
-import { inventoryPlacementContentsKey, inventoryRevisionEventKey, inventoryRewrittenRevisionEventKey, type InventoryEventQuery } from "./event-query.js";
+import {
+  inventoryPlacementContentsKey, inventoryRevisionEventKey, inventoryRewrittenRevisionEventKey, inventorySerialEventKey,
+  inventoryTransferEventKey, type InventoryEventQuery,
+} from "./event-query.js";
+import { inventoryPositionHistoryKey } from "./position-history.js";
 import { createInventoryCountBookDelta, type InventoryCountBookDelta } from "./integrity.js";
 import { inventorySerialIdentity, inventoryStockPositionIdentity, type InventoryMetadata, type InventoryStockPosition, type InventoryStockPositionKey } from "./model.js";
 import { inventoryPlacementAncestry } from "./placement.js";
@@ -613,8 +617,8 @@ async function readScopedCountEvents({
   /** Serial dependencies follow the whole resource; loose funding remains an exact row. */
   function stockKey(position: InventoryStockPositionKey): string {
     return position.serialId === undefined
-      ? "dep:position:" + inventoryStockPositionIdentity(position)
-      : "dep:serial:" + inventorySerialIdentity(position.itemId, position.serialId);
+      ? inventoryPositionHistoryKey(inventoryStockPositionIdentity(position))
+      : inventorySerialEventKey(inventorySerialIdentity(position.itemId, position.serialId));
   }
   /** Activate a retained destination without recursively following its incoming routes. */
   function activateDestination(key: string): void {
@@ -662,7 +666,7 @@ async function readScopedCountEvents({
   function enqueueDescendantCarrier(identity: string): void {
     if (descendantCarrierSerials.has(identity)) return;
     descendantCarrierSerials.add(identity);
-    enqueueStockKey("dep:serial:" + identity);
+    enqueueStockKey(inventorySerialEventKey(identity));
     for (const nodeId of embodiedNodesBySerial.get(identity) ?? []) enqueueNode(nodeId, true);
   }
   /** The shared projector later decides exact membership at the physical observation cut. */
@@ -680,7 +684,7 @@ async function readScopedCountEvents({
     if (requiredTransferIds.has(transferId)) return;
     requiredTransferIds.add(transferId);
     pendingTransfers.push(transferId);
-    enqueueKey("dep:transfer:" + transferId);
+    enqueueKey(inventoryTransferEventKey(transferId));
   }
   /** Index each newly retained lifecycle stage so a later required row can activate the whole transfer. */
   function rememberTransfer(event: InventoryCommittedEvent): void {
@@ -724,7 +728,7 @@ async function readScopedCountEvents({
       if (nodes === undefined) embodiedNodesBySerial.set(identity, nodes = new Set());
       nodes.add(definition.nodeId);
       if (ancestorNodeIds.has(definition.nodeId)) {
-        enqueueStockKey("dep:serial:" + identity);
+        enqueueStockKey(inventorySerialEventKey(identity));
         enqueueSerialParents(identity);
       }
       if (descendantCarrierSerials.has(identity)) enqueueNode(definition.nodeId, true);
@@ -901,7 +905,7 @@ async function readScopedCountEvents({
         waitingParentNodesByNode.delete(nodeId);
         for (const parentNodeId of parents ?? []) enqueueNode(parentNodeId, false);
         for (const identity of embodiedSerialsByNode.get(nodeId) ?? []) {
-          enqueueStockKey("dep:serial:" + identity);
+          enqueueStockKey(inventorySerialEventKey(identity));
           enqueueSerialParents(identity);
         }
       }

@@ -3,6 +3,7 @@ import type { InventoryCatalog } from "./catalog.js";
 import type { InventoryCatalogLookup } from "./catalog-lookup.js";
 import { replayInventoryOperation, resumeInventoryDurableOperation, type InventoryClock } from "./coordinator.js";
 import { inventoryEventIdForOperation } from "./commands.js";
+import { inventoryRelatedEventKey } from "./event-query.js";
 import {
   assertInventoryEpochMilliseconds, commitInventoryEvent, InventoryTransferLifecycleAction,
   type InventoryCommittedEvent, type InventoryEventDraft,
@@ -152,7 +153,7 @@ export async function commitInventoryScopedTransferOperation(
       // Without exact journal identity lookup, new native work cannot be distinguished from a kernel retry.
       if (eventQuery === undefined) return null;
       const fact = await eventQuery.queryInventoryEventsByResourceKeys({
-        resourceKeys: ["event:" + inventoryEventIdForOperation(operationId)], limit: 1,
+        resourceKeys: [inventoryRelatedEventKey(inventoryEventIdForOperation(operationId))], limit: 1,
       });
       if (fact.events.length === 0) return undefined;
       retained = await storage.readOperation(operationId);

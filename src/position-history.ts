@@ -4,7 +4,7 @@ import { inventoryStockPositionIdentity } from "./model.js";
 import type { InventorySegmentedResult } from "./segmented-state.js";
 
 /** Journal key shared by every retained event that names one exact stock position. */
-export const inventoryPositionHistoryKey = (positionId: string): string => "dep:position:" + positionId;
+export const inventoryPositionHistoryKey = (positionId: string): string => "position:" + positionId;
 
 /** The part of one ordinary event which can change one exact stock balance. */
 export interface InventoryPositionMovement {

@@ -576,7 +576,7 @@ describe("indexed retained event history", () => {
     expect(overridePosition.placementNodeId).toBe("override-other");
     const keys = new Set(inventoryEventDependencyKeys(correction.event));
     const indexKeys = new Set(inventoryEventDependencyIndexKeys(correction.event));
-    const positionDep = "dep:position:" + inventoryStockPositionIdentity(overridePosition);
+    const positionDep = "position:" + inventoryStockPositionIdentity(overridePosition);
     const lotDep = "dep:lot-stock:" + inventoryLotIdentity(to.itemId, "LOT-OVERRIDE");
     expect(keys.has(positionDep)).toBe(true);
     expect(keys.has(lotDep)).toBe(true);

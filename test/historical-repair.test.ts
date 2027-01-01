@@ -325,7 +325,7 @@ describe("late historical repair", () => {
       action: InventoryTraceabilityRelationAction.Invalidate,
       invalidatesCreatedByEventId: creator.event.eventId,
     });
-    const relationKey = "dep:relation:" + inventoryTraceabilityRelationIdentity(
+    const relationKey = "relation:" + inventoryTraceabilityRelationIdentity(
       invalidation.kind, invalidation.from, invalidation.to,
     );
     expect(eventQuery.inventoryEventDependencyKeys(removal.event)).toContain(relationKey);

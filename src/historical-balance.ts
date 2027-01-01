@@ -6,7 +6,9 @@ import {
   type InventoryEventDraft,
   type InventoryStockEffect,
 } from "./events.js";
-import { inventoryDisplacedDependencyKey, inventoryEventDependencyKeys } from "./event-query.js";
+import {
+  inventoryAssertionEventKey, inventoryDisplacedDependencyKey, inventoryEventDependencyKeys, inventoryRelatedEventKey,
+} from "./event-query.js";
 import {
   InventoryHistoricalReplayConflictError,
   effectiveInventoryHistoryEvents,
@@ -171,7 +173,7 @@ async function readChangedAssertions(
   };
   if (change.rootReplacement !== undefined) {
     const { rootEventId, replacement } = change.rootReplacement;
-    const events = await read(["dep:event:" + rootEventId, "dep:anchored-to:" + rootEventId]);
+    const events = await read([inventoryRelatedEventKey(rootEventId), "dep:anchored-to:" + rootEventId]);
     const root = events?.[0];
     if (events === undefined || root?.eventId !== rootEventId || root.kind === InventoryEventKind.Correction ||
         root.kind === InventoryEventKind.HistoricalRepair) return undefined;
@@ -195,13 +197,13 @@ async function readChangedAssertions(
   const proposedIds = new Set<string>();
   const proposedEventIds = new Set<string>();
   const keys: string[] = [];
-  for (const assertionId of omitted) keys.push("dep:assertion:" + assertionId);
+  for (const assertionId of omitted) keys.push(inventoryAssertionEventKey(assertionId));
   for (const { assertionId, afterEventId, event } of assertions) {
     if (afterEventId !== undefined || event.lotDefinitions?.length || !isPlainStockAssertion(event) ||
         proposedIds.has(assertionId) || proposedEventIds.has(event.eventId)) return undefined;
     proposedIds.add(assertionId);
     proposedEventIds.add(event.eventId);
-    keys.push("dep:assertion:" + assertionId, "dep:event:" + event.eventId);
+    keys.push(inventoryAssertionEventKey(assertionId), inventoryRelatedEventKey(event.eventId));
   }
   const events = await read(keys);
   if (events === undefined) return undefined;
@@ -489,7 +491,7 @@ async function orderBalanceHistory({
     let afterRecordSequence: number | undefined;
     do {
       const page = await storage.queryInventoryEventsByResourceKeys({
-        resourceKeys: [...missingRoots].map(/** Read the exact root identity. */ (eventId) => "dep:event:" + eventId), limit: 1_000,
+        resourceKeys: [...missingRoots].map(/** Read the exact root identity. */ (eventId) => inventoryRelatedEventKey(eventId)), limit: 1_000,
         ...(afterRecordSequence === undefined ? {} : { afterRecordSequence }),
       });
       if (page.throughRecordSequence !== head.recordSequence) return "connected";

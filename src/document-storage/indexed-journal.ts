@@ -6,6 +6,7 @@ import type {
 } from '../index.js';
 import {
   createInventoryEventPage,
+  inventoryAssertionEventKey,
   inventoryEventTimeKeys,
   inventoryEventDayKeys,
   inventoryDisplacedEventKeys,
@@ -387,7 +388,7 @@ export class InventoryOnceIndexedJournal {
   ): Promise<readonly string[]> {
     const rows = await this.documents.readJournalPostings({
       namespaceId: this.namespaceId,
-      resourceKeys: ['identity:assertion:' + assertionId],
+      resourceKeys: [inventoryAssertionEventKey(assertionId)],
       from: 1,
       through,
       direction: -1,
@@ -439,12 +440,10 @@ export class InventoryOnceIndexedJournal {
     }
     // An assertion can have its earlier resource evidence replaced by a later repair.
     for (const assertionId of event.historicalRepair?.omittedAssertionIds ?? []) {
-      keys.add('identity:assertion:' + assertionId);
       for (const key of await this.readOmittedAssertionKeys(assertionId, event.recordSequence - 1))
         keys.add(key);
     }
     for (const assertion of event.historicalRepair?.assertions ?? []) {
-      keys.add('identity:assertion:' + assertion.assertionId);
       for (const key of inventoryEventResourceKeys(assertion.event)) keys.add(key);
       for (const key of inventoryEventDependencyIndexKeys(assertion.event)) keys.add(key);
     }

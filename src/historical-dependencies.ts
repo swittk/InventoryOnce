@@ -13,7 +13,9 @@ import type { InventoryHistoricalChange, InventoryHistoricalSource } from "./his
 import type { InventoryWorldState } from "./world.js";
 import type { InventoryEventDraft, InventoryCommittedEvent } from "./events.js";
 import {
+  inventoryAssertionEventKey,
   inventoryEventDependencyKeys,
+  inventoryRelatedEventKey,
 } from "./event-query.js";
 import type { InventoryDeficitPolicy, InventoryProjectionState } from "./projection.js";
 import {
@@ -172,17 +174,17 @@ export async function loadInventoryHistoricalDependencies({
     for (const key of inventoryEventDependencyKeys(event)) pendingKeys.add(key);
   }
   for (const assertionId of assertionIds) {
-    pendingKeys.add("dep:assertion:" + assertionId);
+    pendingKeys.add(inventoryAssertionEventKey(assertionId));
   }
   for (const assertionId of proposedAssertionIds) {
-    pendingKeys.add("dep:assertion:" + assertionId);
+    pendingKeys.add(inventoryAssertionEventKey(assertionId));
   }
   for (const afterEventId of afterEventIds) {
-    pendingKeys.add("dep:event:" + afterEventId);
+    pendingKeys.add(inventoryRelatedEventKey(afterEventId));
   }
   for (const eventId of reverseAnchorEventIds) {
     // Read the retained root and all corrections even when the replacement moves to another pool.
-    pendingKeys.add("dep:event:" + eventId);
+    pendingKeys.add(inventoryRelatedEventKey(eventId));
     pendingKeys.add("dep:anchored-to:" + eventId);
   }
   if (pendingKeys.size === 0) return [];
@@ -248,7 +250,7 @@ export async function loadInventoryHistoricalDependencies({
             // Every correction inherits its root's dependency postings. A hit on any
             // such posting already includes its root and successors. Explicit anchors,
             // omissions and replacement-to-root edges must still follow their own keys.
-            if (key !== "dep:event:" + event.eventId) enqueueKey(key);
+            if (key !== inventoryRelatedEventKey(event.eventId)) enqueueKey(key);
           }
           if (followReverseAnchors) {
             for (const assertion of event.historicalRepair?.assertions ?? []) {
