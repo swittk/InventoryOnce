@@ -2504,14 +2504,18 @@ async function commitInventorySegmentedHistoricalEventIfEligible<Context extends
 ): Promise<InventoryOnceEventResult | undefined> {
   const internals = requireInventoryOnceInternals(owner);
   const { storage, clock, deficitPolicy } = internals;
+  /** Return the retained result of this exact intent, including one a peer published during planning. */
+  const replay = async (capture?: InventoryOperationRead): Promise<InventoryOnceEventResult | undefined> => {
+    const retained = await storage.readOperation(operationId, capture);
+    if (retained === undefined) return undefined;
+    if (retained.intentFingerprint !== intentFingerprint) throw new Error("Inventory operationId was retried with changed intent.");
+    const { receipt, event } = await replayInventoryOperation(storage, retained);
+    return createInventoryOnceEventResult({ receipt, ...(event === undefined ? {} : { event }), replayed: true });
+  };
   for (let attempt = 0; attempt < 8; attempt++) {
     const capture: InventoryOperationRead = {};
-    const retained = await storage.readOperation(operationId, capture);
-    if (retained !== undefined) {
-      if (retained.intentFingerprint !== intentFingerprint) throw new Error("Inventory operationId was retried with changed intent.");
-      const { receipt, event } = await replayInventoryOperation(storage, retained);
-      return createInventoryOnceEventResult({ receipt, ...(event === undefined ? {} : { event }), replayed: true });
-    }
+    const retained = await replay(capture);
+    if (retained !== undefined) return retained;
     if (!inventoryStorageSupportsSegmentedStockEventCommit(storage)) return undefined;
     let context: Context;
     let recordedAtEpochMs: number;
@@ -2553,6 +2557,9 @@ async function commitInventorySegmentedHistoricalEventIfEligible<Context extends
       throw error;
     }
   }
+  // A peer may have published this operation during the last attempt.
+  const concurrent = await replay();
+  if (concurrent !== undefined) return concurrent;
   throw new Error("Inventory historical publication could not capture a stable revision.");
 }
 

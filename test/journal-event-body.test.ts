@@ -101,12 +101,12 @@ const count = (inventory: InventoryOnce, operationId: string, pieces: string) =>
   observedMeasurements: { primary: { axisId: 'pieces', quantity: parseQuantity(pieces, 'piece') }, independent: [] },
 });
 
-/** Ordinary commands covering event-only, lifecycle-only and combined publications. */
+/** Ordinary commands covering event-only, lifecycle-only and combined publications. The matching count runs before the shelf changes. */
 const commands: Readonly<Record<string, (inventory: InventoryOnce, operationId: string) => Promise<unknown>>> = {
+  'matching count': (inventory, operationId) => count(inventory, operationId, '10'),
   receipt: (inventory, operationId) => inventory.stock.receive({
     operationId, occurredAtEpochMs: time1, to: loosePosition('shelf'), amount: stockAmount('3', 'piece'),
   }),
-  'matching count': (inventory, operationId) => count(inventory, operationId, '10'),
   'adjusting count': (inventory, operationId) => count(inventory, operationId, '8'),
   reservation: (inventory, operationId) => inventory.reservations.reserve({
     operationId, reservationId: operationId + ':claim', itemRevisionId: 'item-a-v2', createdAtEpochMs: time2,
@@ -160,6 +160,8 @@ it('stores each event body once and publishes ordinary counts without a staged p
   for (const [name, run] of Object.entries(commands)) await run(inventory, name);
   expect(store.family('blob').size).toBe(blobs);
   const world = await storage.readWorld();
+  expect(Object.values(world.projection.events).map(/** Name the commands that moved stock. */ event => event.operationId).sort())
+    .toEqual(['adjusting count', 'opening', 'receipt']);
   for (const event of Object.values(world.projection.events)) {
     const holders: string[] = [];
     for (const [name, rows] of store.families) for (const row of rows.values())

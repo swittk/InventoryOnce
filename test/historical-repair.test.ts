@@ -22,7 +22,7 @@ import {
   stockAmount,
   type InventoryOnceHistoricalRepairInput,
 } from "../src/index.js";
-import { createInMemoryInventoryDurableStorage, createInMemoryInventorySegmentedPositionStore, InventoryDurableOperationState, InventoryStorageWriteStage } from "../src/storage-api.js";
+import { createInMemoryInventoryDurableStorage, createInMemoryInventorySegmentedPositionStore, InventoryDurableOperationState, InventoryStorageWriteStage, InventoryWorldRevisionConflictError } from "../src/storage-api.js";
 import { applyInventoryCommittedEvent, projectInventoryEvents } from "../src/projection.js";
 import {
   createInventoryIssueEvent,
@@ -1649,6 +1649,55 @@ describe("late historical repair", () => {
     expect(retry).toEqual({ ...winner.result, replayed: true });
     expect((await inventory.read.positions({ itemId: "item-a", placementNodeIds: ["raced-receipt"] }))[0]?.measurements.primary.quantity)
       .toEqual(parseQuantity("1", "piece"));
+  });
+
+  it.each(["matching", "changed", "absent"] as const)("settles the last historical publication conflict from retained intent (%s)", async (outcome) => {
+    const storage = createInMemoryInventoryDurableStorage();
+    const inventory = createTestInventory(storage);
+    await inventory.stock.receive({
+      operationId: "contended-receipt", occurredAtEpochMs: time0,
+      to: loosePosition("contended-store"), amount: stockAmount("5", "piece"),
+    });
+    /** Repeat one command; only the peer may state another reason. */
+    const execute = (reason: string) => inventory.stock.recordHistorical({
+      operationId: "contended-repair", occurredAtEpochMs: time2, reason,
+      assertions: [{ assertionId: "contended-debit", assert: (plan) => plan.issue({
+        occurredAtEpochMs: time1, from: loosePosition("contended-store"), amount: stockAmount("1", "piece"),
+      }) }],
+    });
+    const commit = storage.commitSegmentedStockEvent.bind(storage);
+    /** Peer publications use the real commit and are not interrupted themselves. */
+    let publishingPeer = false;
+    /** Attempts that lost to a peer. */
+    let conflicts = 0;
+    vi.spyOn(storage, "commitSegmentedStockEvent").mockImplementation(async (input) => {
+      if (publishingPeer) return commit(input);
+      const before = storage.readSegmentedStockHead();
+      conflicts += 1;
+      publishingPeer = true;
+      if (conflicts === 8 && outcome !== "absent") {
+        await execute(outcome === "matching" ? "Record a missed debit." : "Record another debit.");
+      } else {
+        await inventory.stock.receive({
+          operationId: "contending-receipt-" + conflicts, occurredAtEpochMs: time1,
+          to: loosePosition("other-store"), amount: stockAmount("1", "piece"),
+        });
+      }
+      publishingPeer = false;
+      // The peer won after this caller checked for a retained operation, so its publication reports the conflict.
+      throw new InventoryWorldRevisionConflictError(before.worldRevision, storage.readSegmentedStockHead().worldRevision);
+    });
+    const command = execute("Record a missed debit.");
+    if (outcome === "matching") {
+      const retained = await command;
+      expect(retained.replayed).toBe(true);
+      expect(retained.receipt).toEqual((await storage.readOperation("contended-repair"))?.receipt);
+    } else {
+      await expect(command).rejects.toThrow(outcome === "changed" ? "changed intent" : "could not capture a stable revision");
+    }
+    expect(conflicts).toBe(8);
+    expect((await inventory.read.positions({ itemId: "item-a", placementNodeIds: ["contended-store"] }))[0]?.measurements.primary.quantity)
+      .toEqual(parseQuantity(outcome === "absent" ? "5" : "4", "piece"));
   });
 
   /** Dependency reads belong to the same retained-operation recovery as planning. */
