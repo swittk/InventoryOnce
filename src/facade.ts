@@ -3749,7 +3749,7 @@ class InventoryOnceStockImplementation implements InventoryOnceStockApi {
     const captured = await captureInventoryHistoricalContext(internals);
     /** Preserve the chosen defaults if a publication races dependency capture. */
     const selectedPlans: InventoryOnceReplacementPlan[] = [];
-    const assertions = await buildInventoryHistoricalAssertions(captured, input, undefined, selectedPlans);
+    const assertions = await buildInventoryHistoricalAssertions(internals, captured, input, undefined, selectedPlans);
     const omittedAssertionIds = normalizeHistoricalAssertionIds(
       input.omittedAssertionIds ?? [],
       "omitted historical assertionId"
@@ -3826,7 +3826,7 @@ class InventoryOnceStockImplementation implements InventoryOnceStockApi {
         authoredIntents.length = 0;
         selectedPlans.length = 0;
         return buildInventoryHistoricalAssertions(
-          "retained" in source ? { retained: source.retained?.historicalRepair?.assertions ?? [] } : source,
+          internals, "retained" in source ? { retained: source.retained?.historicalRepair?.assertions ?? [] } : source,
           input, authoredIntents, selectedPlans,
         );
       },
@@ -3918,7 +3918,7 @@ class InventoryOnceStockImplementation implements InventoryOnceStockApi {
       captured,
       `${input.operationId}:replacement`
     );
-    const opaqueReplacement = await resolveInventoryReplacement(input.replaceWith(replacementPlans));
+    const opaqueReplacement = await resolveInventoryReplacement(internals, input.replaceWith(replacementPlans));
     const replacement = readReplacementEventDraft(opaqueReplacement);
     const { catalog, head, history } = await prepareInventoryHistoricalReplay(
       internals, inventoryCorrectionDependencies(input.correctsEventId, replacement, opaqueReplacement), captured
@@ -3976,7 +3976,7 @@ class InventoryOnceStockImplementation implements InventoryOnceStockApi {
     const internals = requireInventoryOnceInternals(this.owner);
     const opaqueReplacement = await prepareInventoryHistoricalCallback(internals, input.operationId,
       /** Capture authored replacement intent without resolving new active revisions on retained retry. */
-      (source) => resolveInventoryReplacement(input.replaceWith(new InventoryOnceReplacementPlansImplementation(
+      (source) => resolveInventoryReplacement(internals, input.replaceWith(new InventoryOnceReplacementPlansImplementation(
         "retained" in source ? { retained: source.retained?.correctionReplacement ?? undefined } : source,
         `${input.operationId}:replacement`,
       ))),
@@ -7397,13 +7397,28 @@ interface InventoryReplacementPlanRevisionSelection {
 const replacementPlanRevisionSelections = new WeakMap<InventoryOnceReplacementPlan, InventoryReplacementPlanRevisionSelection>();
 
 /** Resolve only the chosen candidate, before exposing its outputs to a later assertion. */
-async function resolveInventoryReplacement(plan: InventoryOnceReplacementPlan): Promise<InventoryOnceReplacementPlan> {
-  const selected = replacementPlanRevisionSelections.get(plan);
-  if (selected) {
-    const catalog = await selected.source.catalogForKeys(selected.keys);
-    replacementEventDrafts.set(plan, selected.build(catalog) ?? null);
+async function resolveInventoryReplacement(
+  internals: InventoryOnceInternals,
+  plan: InventoryOnceReplacementPlan,
+): Promise<InventoryOnceReplacementPlan> {
+  for (let attempt = 0; attempt < 8; attempt += 1) {
+    const selected = replacementPlanRevisionSelections.get(plan);
+    if (!selected) return plan;
+    try {
+      const catalog = await selected.source.catalogForKeys(selected.keys);
+      replacementEventDrafts.set(plan, selected.build(catalog) ?? null);
+      return plan;
+    } catch (error) {
+      // A catalogue being published can expose its active pointer before the definition it names.
+      const source = await captureInventoryHistoricalContext(internals).catch(
+        /** A failed recheck must not replace the original error. */
+        () => { throw error; },
+      );
+      if (source.head.catalogRoot === selected.source.head.catalogRoot) throw error;
+      replacementPlanRevisionSelections.set(plan, { ...selected, source });
+    }
   }
-  return plan;
+  throw new Error("Historical command could not read its definitions from one published catalogue after 8 attempts.");
 }
 
 /** Keep the selected definitions available when a racing publisher changes the catalogue root. */
@@ -8365,6 +8380,7 @@ function inventoryHistoricalAssertionScopedId(
 
 /** Build stable ordinary assertion drafts from existing correction-plan verbs. */
 async function buildInventoryHistoricalAssertions(
+  internals: InventoryOnceInternals,
   source: InventoryScopedCatalogContext | {
     /** Original events supply earlier assertion positions on durable replay. */
     readonly retained: readonly InventoryHistoricalAssertion[];
@@ -8415,7 +8431,7 @@ async function buildInventoryHistoricalAssertions(
         assertion.assertionId
       )
     );
-    const opaque = await resolveInventoryReplacement(assertion.assert(plans));
+    const opaque = await resolveInventoryReplacement(internals, assertion.assert(plans));
     authoredIntents?.push(inventoryIntentFingerprint([
       assertion.assertionId, assertion.afterEventId ?? null, readReplacementAuthoredIntent(opaque),
     ]));
@@ -8433,7 +8449,8 @@ async function buildInventoryHistoricalAssertions(
     const draft = readReplacementEventDraft(opaque);
     if (draft === undefined) throw new Error("Historical assertion must contain an event.");
     const event = defineInventoryEvent({
-      catalog: source.catalog,
+      // Resolution may have moved this plan to a newer published catalogue.
+      catalog: (replacementPlanRevisionSelections.get(opaque)?.source ?? source).catalog,
       event: {
         ...draft,
         eventId: inventoryHistoricalAssertionScopedId(

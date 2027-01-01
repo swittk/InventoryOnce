@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { createInventoryOnce, defineInventoryCatalog, defineInventoryTransformation, defineScalarInventoryItem, InventoryEventQueryDirection, InventoryCountStatus, InventoryDeficitPolicy, InventoryReservationStatus, InventoryTraceabilityNodeKind, parseQuantity, stockAmount } from '../src/index.js';
+import { createInventoryOnce, defineInventoryCatalog, defineInventoryTransformation, defineScalarInventoryItem, InventoryEventQueryDirection, InventoryCountStatus, InventoryDeficitPolicy, InventoryReservationStatus, InventoryTraceabilityNodeKind, parseQuantity, stockAmount, type InventoryOnceCorrectInput, type InventoryOnceHistoricalRepairInput, type InventoryOnceOpeningReplacementInput } from '../src/index.js';
 import { createInventoryReceiptEvent, inventoryStockPositionIdentity } from '../src/kernel.js';
 import { applyInventoryMigrationPlan, defineInventoryMigration, dryRunInventoryMigration, resumeInventoryMigrationManifest } from '../src/migrations-api.js';
 import { INVENTORY_ONCE_HEAD_CLASS, INVENTORY_ONCE_HISTORY_CLASS } from '../src/document-storage-api.js';
@@ -2387,6 +2387,75 @@ it.each(['retired root', 'unchanged root'] as const)('reports a failed recipe pa
   if (outcome === 'unchanged root') await expect(result).rejects.toBe(fault);
   else await expect(result).rejects.toBeInstanceOf(InventoryCatalogRevisionConflictError);
   expect(raced).toBe(true);
+});
+
+it.each(['correct', 'plan correction', 'record history', 'plan history', 'unknown item'] as const)('resolves an authored default while a peer publishes its next revision (%s)', async command => {
+  const { port } = shortPagePort();
+  const namespaceId = 'authored-default-' + command;
+  const { storage } = await compactInventoryFixture(namespaceId, port);
+  const clock = clockAt(30);
+  const seeded = createInventoryOnce({ storage, clock });
+  const to = { itemId: 'item', placementNodeId: 'source' };
+  const received = await seeded.stock.receive({ operationId: 'received', occurredAtEpochMs: 3, to, amount: stockAmount('5', 'piece') });
+  /** The peer publishes its pointer but stops before the definition row is durable. */
+  const interrupted = new Error('peer stopped before writing the definition');
+  const peer = createInventoryOnce({ clock, storage: createAtomicDocumentInventoryOnceDurableStorage({
+    namespaceId, documents: {
+      ...port,
+      /** Leave only the new definition missing. */
+      async create(family, id, row) {
+        if (row.recordKey === JSON.stringify(['item-revision', 'item-v2'])) throw interrupted;
+        return port.create(family, id, row);
+      },
+    },
+  }) });
+  /** Application callbacks run once even when their definitions are read again. */
+  let callbacks = 0;
+  let raced = false;
+  /** Publish once, after the callback and before its first definition read. */
+  const race = async (): Promise<void> => {
+    if (!callbacks || raced) return;
+    raced = true;
+    await expect(peer.catalog.extend({ operationId: 'next-revision', occurredAtEpochMs: 4, extension: {
+      itemRevisions: [defineScalarInventoryItem({ itemId: 'item', revisionId: 'item-v2', unit: 'piece' })],
+      activeItemRevisionIds: { item: 'item-v2' },
+    } })).rejects.toBe(interrupted);
+  };
+  const inventory = createInventoryOnce({ clock, storage: createAtomicDocumentInventoryOnceDurableStorage({
+    namespaceId, documents: {
+      ...port,
+      /** Race the first single-row definition read. */
+      async read(family, id) { await race(); return port.read(family, id); },
+      /** Race the first batched definition read. */
+      async readMany(family, ids) { await race(); return port.readMany(family, ids); },
+    },
+  }) });
+  /** Author one receipt without choosing its revision. */
+  const receipt = (itemId: string): InventoryOnceOpeningReplacementInput => {
+    callbacks++;
+    return { occurredAtEpochMs: 3, to: { ...to, itemId }, amount: stockAmount('2', 'piece') };
+  };
+  const correction: InventoryOnceCorrectInput = { operationId: 'authored', occurredAtEpochMs: 5, reason: 'Correct the receipt.',
+    correctsEventId: received.event.eventId, replaceWith: plans => plans.receive(receipt(command === 'unknown item' ? 'absent' : 'item')) };
+  const history: InventoryOnceHistoricalRepairInput = { operationId: 'authored', occurredAtEpochMs: 5, reason: 'Record missed receipts.', assertions: [
+    { assertionId: 'first', assert: plans => plans.receive(receipt('item')) },
+    { assertionId: 'second', assert: plans => plans.issue({ occurredAtEpochMs: 4, from: plans.outputOf('first'), amount: stockAmount('1', 'piece') }) },
+  ] };
+  if (command === 'unknown item') {
+    await expect(inventory.stock.correct(correction)).rejects.toThrow("Unknown active inventory item 'absent'");
+  } else {
+    const result = command === 'correct' ? await inventory.stock.correct(correction)
+      : command === 'plan correction' ? await inventory.stock.planCorrection(correction)
+      : command === 'record history' ? await inventory.stock.recordHistorical(history)
+      : await inventory.stock.planHistorical(history);
+    if (!('event' in result)) throw new Error('The authored command did not produce an event.');
+    const drafts = result.event.correctionReplacement ? [result.event.correctionReplacement]
+      : result.event.historicalRepair?.assertions.map(assertion => assertion.event);
+    for (const draft of drafts ?? []) expect(draft.stockEffects[0]?.position.itemRevisionId).toBe('item-v2');
+    expect(drafts).toHaveLength(command.endsWith('history') ? 2 : 1);
+  }
+  expect(raced).toBe(true);
+  expect(callbacks).toBe(1);
 });
 
 it('replays a command retained only by an event in the configured initial world', async () => {
