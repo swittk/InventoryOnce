@@ -233,7 +233,7 @@ describe.each(Object.keys(commands))('interrupted %s', name => {
   });
 });
 
-it('publishes only the reviewed allocation and replays it after the revision advances', async () => {
+it('publishes only at the reviewed revision and replays after it advances', async () => {
   const store = documentStore();
   const { inventory } = store.open();
   await stockShelf(inventory);

@@ -902,7 +902,7 @@ export interface InventoryOncePolicyBatchResult
 
 /** Hypothetical issue at one revision, without a receipt or publication. */
 export interface InventoryOncePolicyBatchPreview extends Pick<InventoryOncePolicyBatchResult, "event" | "allocations" | "allocationGroups"> {
-  /** Published revision used for the entire quote. */
+  /** Published revision used for the entire quote. Holds are judged at quote time and can expire before it advances. */
   readonly worldRevision: number;
 }
 
@@ -2216,6 +2216,8 @@ export class InventoryOnce {
   /**
    * Bind a reviewed command to its accepted publication, including replans and canonical fallback.
    * Reads and idempotent replay remain available after the world advances.
+   * This fixes the revision, not a quoted allocation. A hold can expire without a new revision, and a policy
+   * issue may then choose other stock. Issue the quoted exact positions when the choice itself must not change.
    */
   atRevision(revision: number, conflict?: () => Error): InventoryOnce {
     if (!Number.isSafeInteger(revision) || revision < 0) throw new Error("Invalid reviewed inventory revision.");
