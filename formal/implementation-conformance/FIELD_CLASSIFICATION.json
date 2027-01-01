@@ -81584,7 +81584,7 @@
       "optional": false,
       "rationale": "Exact identity, revision, token, sequence, digest, or replay field selects/fences a modeled fact and prevents changed-intent aliasing."
     },
-    "anonymous@src/facade.ts:2122:89.availability": {
+    "anonymous@src/facade.ts:2123:89.availability": {
       "allowsNull": false,
       "allowsUndefined": false,
       "callSignatures": [],
@@ -81608,7 +81608,7 @@
       "optional": false,
       "rationale": "This field changes or observes the abstract catalogue, resource, reservation, count, traceability, migration, authority, or publication state."
     },
-    "anonymous@src/facade.ts:2122:89.summary": {
+    "anonymous@src/facade.ts:2123:89.summary": {
       "allowsNull": false,
       "allowsUndefined": false,
       "callSignatures": [],
@@ -81632,7 +81632,7 @@
       "optional": false,
       "rationale": "This field changes or observes the abstract catalogue, resource, reservation, count, traceability, migration, authority, or publication state."
     },
-    "anonymous@src/facade.ts:813:5.deficitPosition": {
+    "anonymous@src/facade.ts:814:5.deficitPosition": {
       "allowsNull": false,
       "allowsUndefined": false,
       "callSignatures": [],
@@ -81657,7 +81657,7 @@
       "optional": true,
       "rationale": "This field changes or observes the abstract catalogue, resource, reservation, count, traceability, migration, authority, or publication state."
     },
-    "anonymous@src/facade.ts:813:5.groupId": {
+    "anonymous@src/facade.ts:814:5.groupId": {
       "allowsNull": false,
       "allowsUndefined": false,
       "callSignatures": [],
@@ -81681,7 +81681,7 @@
       "optional": true,
       "rationale": "Exact identity, revision, token, sequence, digest, or replay field selects/fences a modeled fact and prevents changed-intent aliasing."
     },
-    "anonymous@src/facade.ts:813:5.requestId": {
+    "anonymous@src/facade.ts:814:5.requestId": {
       "allowsNull": false,
       "allowsUndefined": false,
       "callSignatures": [],
@@ -83883,5 +83883,5 @@
     ],
     "truncatedTypes": []
   },
-  "surfaceSha256": "894b27674f8d0719b97003e3b097186b4dd25ea387dcc2751ccf22edc5a93d92"
+  "surfaceSha256": "2af86dc244eaf95cf6e8a85f3f149e0ee5fb71ea78dfe837b59efc09c8720f4e"
 }
