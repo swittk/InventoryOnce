@@ -1,3 +1,4 @@
+import { inventoryTraceabilityRelationIdentity } from "./traceability.js";
 import { inventoryDatedPositions, inventoryWorldStockRows, type InventoryOnceDatedPosition, inventoryIndexedStockOverview, inventoryWorldStockOverview, type InventoryOnceReports, type InventoryOnceStockOverview } from "./inventory-reports.js";
 import type { InventoryOnceItemWork } from "./storage.js";
 export type { InventoryOnceDatedPosition, InventoryOnceReports, InventoryOnceStockOverview, InventoryOncePhysicalStock } from "./inventory-reports.js";
@@ -24,7 +25,7 @@ import { prepareInventoryCompositionOpen, inventoryStorageSupportsSegmentedCompo
 export type { InventoryCompositionOpenPreview } from "./scoped-compositions.js";
 import { commitInventoryCatalogOperation, inventoryCatalogExtensionIntentFingerprint, inventoryStorageSupportsSegmentedCatalog, type InventoryCatalogPublicationResult } from "./scoped-catalog.js";
 export type { InventoryCatalogPublicationResult } from "./scoped-catalog.js";
-import { runInventoryCountOperation, inventoryStorageSupportsSegmentedCounts, type CommitInventoryCountOperationInput, type InventoryCountReconciliationPreview } from "./scoped-counts.js";
+import { type InventorySegmentedCountState, runInventoryCountOperation, inventoryStorageSupportsSegmentedCounts, type CommitInventoryCountOperationInput, type InventoryCountReconciliationPreview } from "./scoped-counts.js";
 export type { InventoryCountReconciliationPreview } from "./scoped-counts.js";
 import { readInventoryScopedAvailability, type InventoryOnceScopedReadInput, type InventoryOnceScopedReadResult } from "./scoped-availability.js";
 import { readInventoryScopedWhereabouts } from "./scoped-whereabouts.js";
@@ -199,6 +200,7 @@ import {
 } from "./historical-dependencies.js";
 import {
   InventoryEventQueryDirection,
+  inventoryOutgoingLotEventKey,
   inventoryEventDayKeys,
   queryInventoryProjectionEvents,
   type InventoryEventPage,
@@ -215,6 +217,7 @@ import {
   InventoryTransferLifecycleAction,
   InventoryTraceabilityRelationAction,
   InventoryTraceabilityRelationKind,
+  commitInventoryEvent,
   defineInventoryEvent,
   inventoryEventIntentFingerprint,
   inventoryRevisionTransitionDraftIntentFingerprint,
@@ -380,6 +383,8 @@ import {
   type InventorySegmentedDirectContents,
   type InventorySegmentedStockPlanningCapability,
   type InventoryOperationRead,
+  type InventoryOnceReadSnapshot,
+  type InventorySegmentedStockHead,
   type InventoryDurableStorage,
   type InventoryOperationReceipt,
   type InventorySegmentedPlacementStorageCapability,
@@ -891,6 +896,12 @@ export interface InventoryOncePolicyBatchResult
   readonly allocations: readonly InventoryOncePolicyBatchAllocation[];
   /** Frozen allocations regrouped by caller-supplied group identity. */
   readonly allocationGroups: readonly InventoryOncePolicyBatchAllocationGroup[];
+}
+
+/** Hypothetical issue at one revision, without a receipt or publication. */
+export interface InventoryOncePolicyBatchPreview extends Pick<InventoryOncePolicyBatchResult, "event" | "allocations" | "allocationGroups"> {
+  /** Published revision used for the entire quote. */
+  readonly worldRevision: number;
 }
 
 /** Native FIFO/FEFO physical scrap request; may explicitly include allocated stock. */
@@ -1589,8 +1600,13 @@ export interface InventoryOncePlanTransformationDefinitionInput {
   >;
 }
 
+/** Reuse the catalogue cursor and result types from the native catalogue reader. */
+type ActiveTransformationPageReader = NonNullable<InventoryDurableStorage["readActiveTransformationPage"]>;
+
 /** Revision-frozen reusable physical transformation definition/query surface. */
 export interface InventoryOnceTransformationsApi {
+  /** Browse active definitions under a single catalogue commitment. */
+  activePage(input: Parameters<ActiveTransformationPageReader>[0]): ReturnType<ActiveTransformationPageReader>;
   /** Read one exact historical/current transformation definition revision. */
   definition(
     revisionId: InventoryTransformationRevisionId
@@ -2061,6 +2077,22 @@ export interface InventoryOnceReadSnapshotApi {
   reservationFeasibility(atEpochMs?: number): InventoryReservationFeasibilityReport;
 }
 
+/** One outgoing lot association change with its live graph membership. */
+export interface InventoryOnceLotAssociation {
+  /** Retained journal record containing the change. */
+  readonly event: InventoryCommittedEvent;
+  /** Original endpoints and action. */
+  readonly change: InventoryTraceabilityRelationChange;
+  /** This add is the current source of the edge. */
+  readonly current: boolean;
+}
+
+/** Narrow placement listings without loading every definition. */
+interface InventoryPlacementNodeListOptions {
+  /** Select live embodied nodes that accept stock. */
+  readonly activeHoldersOnly?: boolean;
+}
+
 /** Read-only current/history query surface. */
 export interface InventoryOnceReadApi extends Pick<InventoryOnceReports, "stockOverview" | "itemWork" | "datedPositions"> {
   /** Retry a read-only callback if the publication changes. Await all reads inside the callback. */
@@ -2069,7 +2101,7 @@ export interface InventoryOnceReadApi extends Pick<InventoryOnceReports, "stockO
   snapshot(): Promise<InventoryOnceReadSnapshotApi>;
   /** Read the latest fully published world revision. */
   world(): Promise<InventoryWorldState>;
-  /** Read matching positions from one coherent publication; reject after three unstable indexed attempts. */
+  /** Read matching positions from one coherent publication with bounded retries. */
   positions(
     selector: InventoryStockSelector
   ): Promise<ReturnType<typeof findInventoryPositions>>;
@@ -2105,6 +2137,8 @@ export interface InventoryOnceReadApi extends Pick<InventoryOnceReports, "stockO
     selector: InventoryStockSelector,
     atEpochMs?: number
   ): Promise<InventoryAvailabilitySummary>;
+  /** Quote ordered policy issues with the same allocation and deficit rules as publication. */
+  planAllocations(input: InventoryOncePolicyBatchInput): Promise<InventoryOncePolicyBatchPreview>;
   /** Preview exact native FIFO/FEFO source lines without writing inventory truth. */
   planAllocation(
     input: InventoryOncePlanAllocationInput
@@ -2118,7 +2152,7 @@ export interface InventoryOnceReadApi extends Pick<InventoryOnceReports, "stockO
     nodeId: string
   ): Promise<InventoryProjectedPlacementNodeDefinition | undefined>;
   /** List current placement-node metadata masters in deterministic identity order. */
-  placementNodes(): Promise<readonly InventoryProjectedPlacementNodeDefinition[]>;
+  placementNodes(options?: InventoryPlacementNodeListOptions): Promise<readonly InventoryProjectedPlacementNodeDefinition[]>;
   /** Read one node's direct parent, or undefined when it is unplaced/root. */
   placementParent(nodeId: string): Promise<string | undefined>;
   /** Read direct edges for selected children at one revision. Roots have no entry. */
@@ -2140,6 +2174,14 @@ export interface InventoryOnceReadApi extends Pick<InventoryOnceReports, "stockO
   reservation(reservationId: string): Promise<InventoryReservation | undefined>;
   /** Read one current physical count by identity. */
   count(countId: string): Promise<InventoryCount | undefined>;
+  /** Resolve a count and its optional lifecycle retry together. */
+  countState(countId: string, operationId?: string): Promise<InventorySegmentedCountState>;
+  /** Read just the latest publication identifiers. */
+  head(): Promise<InventorySegmentedStockHead>;
+  /** Point lookup for recovery and review of a specific operation. */
+  operation(operationId: string): Promise<InventoryDurableOperation | undefined>;
+  /** Outgoing lot association history and current membership on one revision. */
+  lotAssociations(itemId: string): Promise<readonly InventoryOnceLotAssociation[]>;
   /** Check current physical stock against claims active now or at one supplied lifecycle time. */
   reservationFeasibility(
     atEpochMs?: number
@@ -2174,6 +2216,42 @@ export class InventoryOnce {
   readonly traceability: InventoryOnceTraceabilityApi;
   /** Read-only current/history queries. */
   readonly read: InventoryOnceReadApi;
+
+  /**
+   * Bind a reviewed command to its accepted publication, including replans and canonical fallback.
+   * Reads and idempotent replay remain available after the world advances.
+   */
+  atRevision(revision: number, conflict?: () => Error): InventoryOnce {
+    if (!Number.isSafeInteger(revision) || revision < 0) throw new Error("Invalid reviewed inventory revision.");
+    const { storage, configuredCatalog, clock, deficitPolicy } = requireInventoryOnceInternals(this);
+    // Bind methods to the original adapter. A guarded view must retain optional capability discovery,
+    // private fields and reader identity without copying the storage object.
+    const guarded = new Proxy(storage, {
+      /** Check only admission, never repair of a previously admitted operation. */
+      get(target, key) {
+        const method: unknown = Reflect.get(target, key);
+        if (typeof method !== "function") return method;
+        if (key !== "begin" && key !== "commitSegmentedStockEvent" && key !== "commitSegmentedCatalogOperation" &&
+            key !== "commitSegmentedPlacementChange" && key !== "commitSegmentedReservationOperation" &&
+            key !== "commitSegmentedCountOperation") return method.bind(target);
+        return /** Preserve any additional adapter-specific arguments. */ (input: {
+          /** Canonical admission revision. */
+          baseRevision?: number;
+          /** Native planned revision. */
+          expectedWorldRevision?: number;
+        }, ...args: unknown[]) => {
+          const actual = key === "begin" ? input.baseRevision : input.expectedWorldRevision;
+          if (actual === undefined && key === "commitSegmentedStockEvent") {
+            // Exact commands can omit a planning fence. Supply the reviewed one to the atomic CAS.
+            return Reflect.apply(method, target, [{ ...input, expectedWorldRevision: revision }, ...args]);
+          }
+          if (actual !== revision) throw conflict?.() ?? new Error("Inventory changed after review.");
+          return Reflect.apply(method, target, [input, ...args]);
+        };
+      },
+    });
+    return new InventoryOnce({ storage: guarded, clock, deficitPolicy, ...(configuredCatalog && { catalog: configuredCatalog }) });
+  }
 
   /** Build one façade and bind its safe grouped command implementations. */
   constructor(input: CreateInventoryOnceInput) {
@@ -2967,6 +3045,28 @@ class InventoryOnceTransformationsImplementation
     const catalog = await readInventoryCatalogForFacade(internals, [{ kind: InventoryCatalogRecordKind.TransformationRevision, id: revisionId }]);
     return catalog.transformationRevision(revisionId);
   }
+  /** Use the native pointer index, or the captured catalogue on a canonical adapter. */
+  async activePage(input: Parameters<ActiveTransformationPageReader>[0]) {
+    const { storage, configuredCatalog } = requireInventoryOnceInternals(this.owner);
+    if (!Number.isSafeInteger(input.limit) || input.limit < 1) throw new Error("Invalid transformation page size.");
+    if (storage.readActiveTransformationPage) return storage.readActiveTransformationPage(input);
+    const world = await storage.readWorld();
+    if (world.catalogCommitment !== input.catalogRoot)
+      throw new InventoryCatalogRevisionConflictError(input.catalogRoot, world.catalogCommitment);
+    const catalog = inventoryCatalogForPublishedWorld(world, configuredCatalog);
+    const pointers = [];
+    for (const id of Object.keys(catalog.activeTransformationRevisionIds)) {
+      const key = inventoryIntentFingerprint([InventoryCatalogRecordKind.ActiveTransformation, id]);
+      if (input.afterKey === undefined || key > input.afterKey) pointers.push({ id, key });
+    }
+    pointers.sort(/** Match durable pointer ordering. */ (left, right) => left.key < right.key ? -1 : left.key > right.key ? 1 : 0);
+    const page = pointers.slice(0, input.limit);
+    return {
+      definitions: page.map(/** Hydrate the selected revisions. */ row => catalog.activeTransformation(row.id)),
+      ...(pointers.length > page.length && { nextAfterKey: page.at(-1)!.key }),
+    };
+  }
+
   /** Read the active immutable definition for one stable transformation identity. */
   async activeDefinition(
     transformationId: InventoryTransformationId
@@ -4790,6 +4890,13 @@ async function commitInventoryPolicyBatch(
   input: InventoryOncePolicyBatchInput,
   toPlacementNodeId?: string
 ): Promise<InventoryOncePolicyBatchResult> {
+  return prepareInventoryPolicyBatch(owner, kind, input, toPlacementNodeId).commit();
+}
+
+/** Keep quote and commit on the same ordered selection, balance trial and event construction. */
+function prepareInventoryPolicyBatch(
+  owner: InventoryOnce, kind: InventoryPolicyMovementKind, input: InventoryOncePolicyBatchInput, toPlacementNodeId?: string
+) {
   if (
     kind !== InventoryPolicyMovementKind.Issue &&
     kind !== InventoryPolicyMovementKind.Transfer
@@ -4799,28 +4906,11 @@ async function commitInventoryPolicyBatch(
   const internals = requireInventoryOnceInternals(owner);
   /** Only new planning needs to check whether this façade can record a deficit. */
   const hasDeficitPosition = assertInventoryPolicyBatchInput(kind, input, toPlacementNodeId);
-  const intentFingerprint = inventoryIntentFingerprint([
-    `inventory-policy-batch-${kind}`,
-    input.operationId,
-    input.occurredAtEpochMs,
-    input.actorId ?? null,
-    input.sourcePartyId ?? null,
-    input.destinationPartyId ?? null,
-    input.sourceReference ?? null,
-    input.reason ?? null,
-    inventoryMetadataFingerprint(input.metadata),
-    input.requests.map(policyBatchRequestFingerprint),
-    toPlacementNodeId ?? null,
-  ]);
   /** Reuse the accepted attempt's definitions when decoding its immutable result. */
   let resultCatalog: InventoryCatalogLookup | undefined;
-  const eventResult = await commitInventoryScopedMovement({
-    internals,
-    operationId: input.operationId,
-    intentFingerprint,
-    catalogKeys: inventoryCatalogKeysForPolicyRequests(input.requests),
-    /** Freeze ordered requests over one published fence and their private signed overlay. */
-    plan: async (source, recordedAtEpochMs, catalog) => {
+  const catalogKeys = inventoryCatalogKeysForPolicyRequests(input.requests);
+  /** Freeze ordered requests over one published fence and their private signed overlay. */
+  async function plan(source: InventoryPolicyStockSource, recordedAtEpochMs: number, catalog: InventoryCatalogLookup) {
       resultCatalog = catalog;
       assertInventoryPolicyDeficitMode(hasDeficitPosition, internals.deficitPolicy);
       assertInventoryLifecycleTimeWasRecorded(
@@ -4829,9 +4919,13 @@ async function commitInventoryPolicyBatch(
         `${kind} policy batch`
       );
       const destination = toPlacementNodeId?.trim();
+      /** Consume one bounded wave of independently selected stock pools in caller order. */
+      const pendingPools = new Map<string, InventoryScopedStockPool>();
       /** Extend definitions only from rows actually returned by this selected pool. */
       async function readPool(selection: ResolvedAllocationSelection): Promise<InventoryScopedStockPool> {
-        const pool = await source.pool(selection);
+        const id = inventoryStockSelectorIdentity(inventoryAllocationPoolSelector(selection));
+        const pool = pendingPools.get(id) ?? await source.pool(selection);
+        pendingPools.delete(id);
         catalog = await source.catalogForPositions(pool.positions.map(/** Resolve definitions only for physical positions in this pool. */ ({ position }) => position.key));
         resultCatalog = catalog;
         return pool;
@@ -4962,6 +5056,16 @@ async function commitInventoryPolicyBatch(
           if (deficit !== undefined) deficitLines.push(deficit.line);
         };
         for (const [index, { request, selection, poolSelector, poolId, transferSource }] of preparedRequests.entries()) {
+          if (!retry && pendingPools.size === 0 && !pools.has(poolId)) {
+            const wave = new Map<string, ResolvedAllocationSelection>();
+            for (let next = index; next < Math.min(index + 128, preparedRequests.length); next++) {
+              const candidate = preparedRequests[next]!;
+              if (!pools.has(candidate.poolId)) wave.set(candidate.poolId, candidate.selection);
+            }
+            await Promise.all([...wave].map(/** Acquire only independent inputs. Debits remain sequential. */ async ([id, selected]) => {
+              pendingPools.set(id, await source.pool(selected));
+            }));
+          }
           const allocationInput = {
             catalog: catalog,
             selection, amount: request.amount, method: request.method,
@@ -5173,18 +5277,54 @@ async function commitInventoryPolicyBatch(
       }
       if (failedTrial !== undefined) throw failedTrial;
       return first.event;
-    },
-  });
-  const allocations = inventoryPolicyBatchAllocationsFromEvent(
-    !eventResult.replayed && resultCatalog !== undefined ? resultCatalog
-      : await readInventoryCatalogForFacade(internals, inventoryCatalogKeysForEvent(eventResult.event)),
-    eventResult.event
-  );
-  return {
-    ...eventResult,
-    allocations,
-    allocationGroups: inventoryPolicyBatchAllocationGroups(allocations),
-  };
+  }
+
+  /** Decode persisted evidence for both a new event and a replay. */
+  function evidence(catalog: InventoryCatalogLookup, event: InventoryCommittedEvent) {
+    const allocations = inventoryPolicyBatchAllocationsFromEvent(catalog, event);
+    return { allocations, allocationGroups: inventoryPolicyBatchAllocationGroups(allocations) };
+  }
+
+  /** Publication alone needs a durable intent and replay handling. */
+  async function commit(): Promise<InventoryOncePolicyBatchResult> {
+    const intentFingerprint = inventoryIntentFingerprint([
+      `inventory-policy-batch-${kind}`,
+      input.operationId,
+      input.occurredAtEpochMs,
+      input.actorId ?? null,
+      input.sourcePartyId ?? null,
+      input.destinationPartyId ?? null,
+      input.sourceReference ?? null,
+      input.reason ?? null,
+      inventoryMetadataFingerprint(input.metadata),
+      input.requests.map(policyBatchRequestFingerprint),
+      toPlacementNodeId ?? null,
+    ]);
+    const result = await commitInventoryScopedMovement({
+      internals, operationId: input.operationId, intentFingerprint, catalogKeys, plan,
+    });
+    const catalog = !result.replayed && resultCatalog !== undefined ? resultCatalog
+      : await readInventoryCatalogForFacade(internals, inventoryCatalogKeysForEvent(result.event));
+    return { ...result, ...evidence(catalog, result.event) };
+  }
+
+  /** Materialize the hypothetical record at the selected cut, with no durable receipt. */
+  async function preview(snapshot?: InventoryOnceReadSnapshot): Promise<InventoryOncePolicyBatchPreview> {
+    const { storage, configuredCatalog, clock } = internals;
+    if (!snapshot && storage.withInventoryReadSnapshot) return storage.withInventoryReadSnapshot(preview);
+    const world = snapshot ? undefined : await storage.readWorld();
+    const context = snapshot ? await captureInventoryScopedCatalog({
+      storage, snapshot, keys: catalogKeys, requireStockFence: true, ...(configuredCatalog && { configuredCatalog }),
+    }) : undefined;
+    const recorded = clock.nowEpochMs();
+    const catalog = context?.catalog ?? inventoryCatalogForPublishedWorld(world!, configuredCatalog);
+    const source = snapshot ? segmentedPolicyStockSource(snapshot, recorded, context!) : canonicalPolicyStockSource(world!, recorded, catalog);
+    const draft = await plan(source, recorded, catalog);
+    const event = commitInventoryEvent(defineInventoryEvent({ catalog: resultCatalog!, event: draft }), recorded,
+      (context?.head.recordSequence ?? world!.projection.lastRecordSequence) + 1);
+    return { worldRevision: context?.head.worldRevision ?? world!.revision, event, ...evidence(resultCatalog!, event) };
+  }
+  return { commit, preview };
 }
 
 /** One exact final balance the planner can reconsider before publication. */
@@ -11570,6 +11710,50 @@ class InventoryOnceReadImplementation implements InventoryOnceReadApi {
     return internals.storage.readWorld();
   }
 
+  /** Bind independently selectable item views to the same optimistic attempt. */
+  private itemReports(snapshot?: InventoryOnceReadSnapshot) {
+    return {
+      /** Use the captured reader directly, including its selector support check. */
+      positions: async (selector: InventoryStockSelector) => {
+        if (snapshot) {
+          const rows = await findInventoryPositionsFromSegment(await snapshot.readPositionSegment(), selector);
+          if (rows !== undefined) return rows;
+        }
+        return this.positions(selector);
+      },
+      /** Keep all reservation competition reads on the original cut. */
+      summaryAndAvailability: (selector: InventoryStockSelector, at?: number) => this.combinedSummary(selector, at, snapshot),
+      /** Read the selected lot posting. */
+      lots: (id: string, ids?: readonly string[]) => snapshot?.lots?.(id, ids) ?? this.lots(id, ids),
+      /** Independent exact requests share the document reader's batch. */
+      placementNode: (id: string) => {
+        inventoryPlacementNodeIdentity(id);
+        return snapshot?.placementNode?.(id) ?? this.placementNode(id);
+      },
+      /** Use only the direct child index at this cut. */
+      placementChildren: async (id: string) => {
+        inventoryPlacementNodeIdentity(id);
+        return snapshot ? (await snapshot.readPlacementSegment()).childNodeIds(id) : this.placementChildren(id);
+      },
+      /** Share parent paths across selected nodes. */
+      placementAncestry: async (id: string) => {
+        inventoryPlacementNodeIdentity(id);
+        return snapshot ? (await snapshot.readPlacementSegment()).ancestry(id) : this.placementAncestry(id);
+      },
+      /** Push holder eligibility into the adapter when available. */
+      placementNodes: (options?: InventoryPlacementNodeListOptions) =>
+        snapshot?.placementNodes?.(options?.activeHoldersOnly) ?? this.placementNodes(options),
+      /** Share direct parents with ancestry walks. */
+      placementParents: async (ids: readonly string[]) => {
+        if (!snapshot) return this.placementParents(ids);
+        for (const id of ids) inventoryPlacementNodeIdentity(id);
+        return (await snapshot.readPlacementSegment()).parentNodeIds(ids);
+      },
+      /** Resolve count identity and retry in one batch. */
+      countState: (id: string, operationId?: string) => this.selectedCount(id, operationId, snapshot),
+    };
+  }
+
   /** Keep report evidence and any accompanying façade reads on one published revision. */
   async withRevision<T>(read: (reports: InventoryOnceReports) => Promise<T>): Promise<T> {
     const { storage, clock, configuredCatalog } = requireInventoryOnceInternals(this.owner);
@@ -11579,6 +11763,7 @@ class InventoryOnceReadImplementation implements InventoryOnceReadApi {
         const now = clock.nowEpochMs();
         let fallback: Promise<InventoryOnceReadSnapshotApi> | undefined;
         return read({
+          ...this.itemReports(snapshot),
           worldRevision: head.worldRevision,
           recordSequence: head.recordSequence,
           /** The adapter must cover every intervening revision or report a gap. */
@@ -11609,6 +11794,7 @@ class InventoryOnceReadImplementation implements InventoryOnceReadApi {
       const { worldRevision } = snapshot;
       try {
         const result = await read({
+          ...this.itemReports(),
           worldRevision,
           recordSequence: snapshot.recordSequence,
           /** A frozen world has no local repair history. */
@@ -11653,12 +11839,16 @@ class InventoryOnceReadImplementation implements InventoryOnceReadApi {
     return this.withRevision(/** Select just this item's work. */ (reports) => reports.itemWork(itemId, countSourceReference));
   }
 
-  /** Read matching positions from one coherent publication; reject after three unstable indexed attempts. */
+  /** Read matching positions from one coherent publication with bounded retries. */
   async positions(
     selector: InventoryStockSelector
   ): Promise<ReturnType<typeof findInventoryPositions>> {
     const internals = requireInventoryOnceInternals(this.owner);
-    if (inventoryStorageSupportsSegmentedPositions(internals.storage)) {
+    if (internals.storage.withInventoryReadSnapshot) {
+      const result = await internals.storage.withInventoryReadSnapshot(/** Select positions under the outer publication fence. */
+        async snapshot => findInventoryPositionsFromSegment(await snapshot.readPositionSegment(), selector));
+      if (result !== undefined) return result;
+    } else if (inventoryStorageSupportsSegmentedPositions(internals.storage)) {
       const segmented = await readInventorySegmentedPositionSnapshot(
         internals.storage,
         /** Resolve every index read against one stable segmented revision. */
@@ -11719,7 +11909,7 @@ class InventoryOnceReadImplementation implements InventoryOnceReadApi {
   }
 
   /** Stream immutable postings at the given or first observed cut, even if a writer appends between pages. */
-  private async *retainedEvents(keys: readonly string[], cut?: number): AsyncGenerator<InventoryCommittedEvent> {
+  private async *retainedEvents(keys: readonly string[], cut?: number, snapshot?: InventoryOnceReadSnapshot): AsyncGenerator<InventoryCommittedEvent> {
     const { storage } = requireInventoryOnceInternals(this.owner);
     if (!inventoryStorageSupportsEventQuery(storage)) {
       const projection = (await this.world()).projection;
@@ -11727,10 +11917,11 @@ class InventoryOnceReadImplementation implements InventoryOnceReadApi {
         yield projection.events[projection.eventIdsBySequence[String(sequence)]!]!;
       return;
     }
+    const query = snapshot?.queryInventoryEventsByResourceKeys?.bind(snapshot) ?? storage.queryInventoryEventsByResourceKeys.bind(storage);
     let through = cut;
     let afterRecordSequence: number | undefined;
     do {
-      const page = await storage.queryInventoryEventsByResourceKeys({
+      const page = await query({
         resourceKeys: keys, limit: 1000, ...(afterRecordSequence ? { afterRecordSequence } : {}),
       });
       through ??= page.throughRecordSequence;
@@ -11830,7 +12021,12 @@ class InventoryOnceReadImplementation implements InventoryOnceReadApi {
 
   /** Derive grouped totals from the selected rows already returned by availability. */
   async summaryAndAvailability(selector: InventoryStockSelector, atEpochMs?: number) {
-    const { catalog, availability } = await this.availabilityContext(selector, atEpochMs);
+    return this.combinedSummary(selector, atEpochMs);
+  }
+
+  /** Derive the summary without rereading the positions selected for availability. */
+  private async combinedSummary(selector: InventoryStockSelector, atEpochMs?: number, snapshot?: InventoryOnceReadSnapshot) {
+    const { catalog, availability } = await this.availabilityContext(selector, atEpochMs, snapshot);
     const positions: InventoryStockPosition[] = [];
     for (const revision of availability.revisions)
       for (const row of revision.positions) positions.push(row.position);
@@ -11838,12 +12034,17 @@ class InventoryOnceReadImplementation implements InventoryOnceReadApi {
   }
 
   /** Keep the captured catalogue private while both views consume the same publication. */
-  private availabilityContext(selector: InventoryStockSelector, atEpochMs?: number) {
+  private availabilityContext(selector: InventoryStockSelector, atEpochMs?: number, snapshot?: InventoryOnceReadSnapshot) {
     const internals = requireInventoryOnceInternals(this.owner);
-    return readInventoryItemAvailability({ storage: internals.storage, clock: internals.clock, selector,
+    return readInventoryItemAvailability({ ...(snapshot && { snapshot }), storage: internals.storage, clock: internals.clock, selector,
       ...(internals.configuredCatalog === undefined ? {} : { catalog: internals.configuredCatalog }),
       ...(atEpochMs === undefined ? {} : { atEpochMs }),
     });
+  }
+
+  /** Use the publishing planner without reserving an operation identity. */
+  async planAllocations(input: InventoryOncePolicyBatchInput): Promise<InventoryOncePolicyBatchPreview> {
+    return prepareInventoryPolicyBatch(this.owner, InventoryPolicyMovementKind.Issue, input).preview();
   }
 
   /** Preview native FIFO/FEFO lines against the current fully published world. */
@@ -11927,15 +12128,20 @@ class InventoryOnceReadImplementation implements InventoryOnceReadApi {
   }
 
   /** List current placement-node metadata masters in deterministic identity order. */
-  async placementNodes(): Promise<
+  async placementNodes(options?: InventoryPlacementNodeListOptions): Promise<
     readonly InventoryProjectedPlacementNodeDefinition[]
   > {
     const { storage } = requireInventoryOnceInternals(this.owner);
-    if (inventoryStorageSupportsSegmentedMetadata(storage)) return storage.listSegmentedPlacementNodes();
-    const world = await this.world();
-    const result = Object.values(world.projection.placementNodes);
-    result.sort(compareProjectedPlacementNodeDefinition);
-    return result;
+    if (options?.activeHoldersOnly && storage.withInventoryReadSnapshot) {
+      const selected = await storage.withInventoryReadSnapshot(/** Narrow at the current definition index. */
+        async snapshot => snapshot.placementNodes?.(true));
+      if (selected) return selected;
+    }
+    const result = inventoryStorageSupportsSegmentedMetadata(storage)
+      ? await storage.listSegmentedPlacementNodes()
+      : Object.values((await this.world()).projection.placementNodes).sort(compareProjectedPlacementNodeDefinition);
+    return options?.activeHoldersOnly ? result.filter(/** Same predicate for a canonical view. */
+      ({ definition, retiredByEventId }) => !retiredByEventId && definition.acceptsPlacement !== false && definition.embodiedBy !== undefined) : result;
   }
 
   /** Read one node's current direct parent. */
@@ -12058,13 +12264,76 @@ class InventoryOnceReadImplementation implements InventoryOnceReadApi {
 
   /** Read one current physical count by identity. */
   async count(countId: string): Promise<InventoryCount | undefined> {
-    const { storage } = requireInventoryOnceInternals(this.owner);
-    if (inventoryStorageSupportsSegmentedCounts(storage)) {
-      return (await storage.readSegmentedCountState({ countId })).count;
-    }
-    const world = await this.world();
-    return inventorySparseRecordValue(world.counts.counts, countId);
+    return (await this.countState(countId)).count;
   }
+
+  /** Read one count and its retry in the same selected batch. */
+  async countState(countId: string, operationId?: string) {
+    return this.selectedCount(countId, operationId);
+  }
+
+  /** Retain any outer report fence for the selected lifecycle identities. */
+  private async selectedCount(countId: string, operationId?: string, snapshot?: InventoryOnceReadSnapshot): Promise<InventorySegmentedCountState> {
+    const { storage } = requireInventoryOnceInternals(this.owner);
+    if (inventoryStorageSupportsSegmentedCounts(storage)) return storage.readSegmentedCountState({
+      countId, ...(operationId !== undefined && { operationId }), ...(snapshot && { snapshot }),
+    });
+    const { counts } = await this.world();
+    const count = inventorySparseRecordValue(counts.counts, countId);
+    const operation = operationId === undefined ? undefined : inventorySparseRecordValue(counts.operations, operationId);
+    return { ...(count && { count }), ...(operation && { operation }) };
+  }
+
+  /** Read publication metadata without reconstructing stock. */
+  async head(): Promise<InventorySegmentedStockHead> {
+    const { storage } = requireInventoryOnceInternals(this.owner);
+    if (inventoryStorageSupportsKeyedCatalog(storage)) return storage.readSegmentedStockHead();
+    const world = await this.world();
+    return { worldRevision: world.revision, recordSequence: world.projection.lastRecordSequence, catalogRoot: world.catalogCommitment };
+  }
+
+  /** Retrieve retained evidence without reissuing the command. */
+  async operation(operationId: string) {
+    return requireInventoryOnceInternals(this.owner).storage.readOperation(operationId);
+  }
+
+  /** Join item-scoped journal changes to their authoritative live edge in bounded batches. */
+  async lotAssociations(itemId: string): Promise<readonly InventoryOnceLotAssociation[]> {
+    const { storage } = requireInventoryOnceInternals(this.owner);
+    /** Preserve newest-first history, including removals and re-links. */
+    const read = async (snapshot?: InventoryOnceReadSnapshot) => {
+      const rows: {
+        /** Original journal record. */
+        event: InventoryCommittedEvent;
+        /** Association added or removed in that record. */
+        change: InventoryTraceabilityRelationChange;
+        /** Index into the current origin batch. */
+        slot: number;
+      }[] = [];
+      const ids = new Map<string, number>();
+      for await (const event of this.retainedEvents([inventoryOutgoingLotEventKey(itemId)], undefined, snapshot)) {
+        if (event.kind !== InventoryEventKind.Traceability) continue;
+        for (const change of event.traceabilityChanges) {
+          const { kind, from, to } = change;
+          if (kind !== InventoryTraceabilityRelationKind.Association || from.kind !== InventoryTraceabilityNodeKind.Lot || from.itemId !== itemId) continue;
+          const id = inventoryTraceabilityRelationIdentity(kind, from, to);
+          if (!ids.has(id)) ids.set(id, ids.size);
+          rows.push({ event, change, slot: ids.get(id)! });
+        }
+      }
+      if (!ids.size) return [];
+      const keys = [...ids.keys()];
+      const relations = snapshot?.relationOrigins ? undefined : (await this.world()).projection.traceability.relations;
+      const origins = relations ? keys.map(/** Look up a canonical edge. */ id => inventorySparseRecordValue(relations, id)?.createdByEventId)
+        : await snapshot!.relationOrigins!(keys);
+      return rows.reverse().map(/** Membership belongs only to the current add. */ ({ event, change, slot }) => ({
+        event, change, current: change.action === InventoryTraceabilityRelationAction.Add && origins[slot] === event.eventId,
+      }));
+    };
+    if (storage.withInventoryReadSnapshot) return storage.withInventoryReadSnapshot(read);
+    return this.withRevision(/** Discard the result on a concurrent publication. */ () => read());
+  }
+
   /** Check current physical stock against claims active now or at one supplied lifecycle time. */
   async reservationFeasibility(
     atEpochMs?: number

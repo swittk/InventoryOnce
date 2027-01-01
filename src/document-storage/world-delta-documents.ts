@@ -88,6 +88,8 @@ export class InventoryOnceWorldDeltaDocuments {
     private readonly headObjectId: string,
     /** Storage-boundary decoder for the already deployed scalar layout. */
     private readonly decode: (row: InventoryOnceAtomicDocument | undefined) => InventoryOnceWorldDeltaDocument,
+    /** Resolve the exact original intent if an earlier writer left a different event in this slot. */
+    private readonly eventIntent: (row: InventoryOnceWorldDeltaDocument) => Promise<string | undefined>,
   ) {}
 
   /** One compact append slot per operation and base revision. */
@@ -121,7 +123,7 @@ export class InventoryOnceWorldDeltaDocuments {
     const stateChangesJson = JSON.stringify(input.statePlan);
     return {
       namespaceId: this.namespaceId, operationId: input.operationId,
-      intentFingerprint: input.intentFingerprint, previousDeltaId: input.previousDeltaId,
+      intentFingerprint: input.event ? '' : input.intentFingerprint, previousDeltaId: input.previousDeltaId,
       baseRevision: input.baseRevision, nextRevision: input.nextRevision,
       recordedAtEpochMs: input.recordedAtEpochMs,
       recordSequence: input.event?.recordSequence ?? 0, eventSha256: input.event?.eventSha256 ?? '',
@@ -164,8 +166,20 @@ export class InventoryOnceWorldDeltaDocuments {
     readonly statePlan: {
       /** Complete roots for the selected repair plan. */
       readonly roots: Roots;
+      /** Only changed facts are repaired. */
+      readonly rows: readonly object[];
+      /** Previous values selected by a host extension. */
+      readonly previousRows?: readonly object[];
     };
-  }): Promise<InventoryOnceWorldDeltaDocument | 'changed-plan' | 'contended'> {
+  }): Promise<{
+    /** The first writer's immutable evidence. */
+    readonly delta: InventoryOnceWorldDeltaDocument;
+    /** Only fields changed by the successful head CAS. */
+    readonly changes: Omit<InventoryOnceAppendHead, 'fenceEpoch'> & {
+      /** Component roots selected by that immutable evidence. */
+      readonly stateRootsJson: string;
+    };
+  } | 'changed-plan' | 'contended'> {
     const { operationId, intentFingerprint } = operation;
     const id = this.id(head.revision, operationId);
     const row = this.stageRow({
@@ -179,7 +193,10 @@ export class InventoryOnceWorldDeltaDocuments {
     if (await this.documents.create(INVENTORY_ONCE_WORLD_DELTA_FAMILY, id, row) === 'created')
       this.cachedDelta = { id, value: this.decode(row) };
     const retained = await this.readPublished(id);
-    if (retained.operationId !== operationId || retained.intentFingerprint !== intentFingerprint ||
+    // Native events carry the frozen intent. A retry at another time can have different event bytes.
+    const original = retained.recordSequence === 0 ? retained.intentFingerprint
+      : retained.eventSha256 === operation.event?.eventSha256 ? intentFingerprint : await this.eventIntent(retained);
+    if (retained.operationId !== operationId || original !== intentFingerprint ||
         retained.previousDeltaId !== head.worldDeltaHeadId || retained.baseRevision !== head.revision ||
         retained.nextRevision !== head.revision + 1)
       return 'changed-plan';
@@ -187,6 +204,15 @@ export class InventoryOnceWorldDeltaDocuments {
     // repair plan chosen by the first stage, not a newly computed replacement.
     const frozenPlan = JSON.parse(retained.stateChangesJson) as typeof statePlan;
 
+    /** This patch and the exact predecessor are also the first repair observation. */
+    const changes = {
+      revision: head.revision + 1,
+      recordSequence: retained.recordSequence || head.recordSequence,
+      worldRoot: '',
+      stateRootsJson: JSON.stringify(frozenPlan.roots),
+      worldDeltaHeadId: id,
+      worldDeltaCount: head.worldDeltaCount + 1,
+    };
     const published = await this.documents.compareAndSet(
       INVENTORY_ONCE_HEAD_CLASS,
       this.headObjectId,
@@ -200,15 +226,8 @@ export class InventoryOnceWorldDeltaDocuments {
         journalIndexedThrough: head.recordSequence,
         stateIndexedRevision: head.revision,
       },
-      {
-        revision: head.revision + 1,
-        recordSequence: retained.recordSequence || head.recordSequence,
-        worldRoot: '',
-        stateRootsJson: JSON.stringify(frozenPlan.roots),
-        worldDeltaHeadId: id,
-        worldDeltaCount: head.worldDeltaCount + 1,
-      },
+      changes,
     );
-    return published ? retained : 'contended';
+    return published ? { delta: retained, changes } : 'contended';
   }
 }

@@ -124,7 +124,8 @@ def facade_family(key):
  if group=='snapshot': return 'read-snapshot'
  if group=='read':
   if method=='snapshot': return 'read-snapshot'
-  if method=='events': return 'read-history'
+  if method in {'events','lotAssociations','operation'}: return 'read-history'
+  if method=='planAllocations': return 'stock-policy-issue'
   return 'read-current'
  if group=='stock':
   if method.startswith('receive'): return 'stock-receipt'
@@ -434,7 +435,7 @@ for row in surface['classes']:
  key='class.'+row['key']
  if row['className']=='InventoryCatalog': fam='catalog-definition'
  elif row['className']=='InventoryAuthorityControl': fam='authority-control'
- elif row['className']=='InMemoryInventoryDurableStorage': fam='durable-protocol'
+ elif row['className'] in {'InventoryOnce','InMemoryInventoryDurableStorage'}: fam='durable-protocol'
  elif row['className'] in {
   'InMemoryInventorySegmentedEventJournal',
   'InMemoryInventorySegmentedPositionStore',

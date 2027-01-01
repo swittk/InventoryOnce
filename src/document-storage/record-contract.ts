@@ -123,6 +123,7 @@ export const InventoryOnceStateRecordFields: InventoryOnceAtomicClassFields = {
   lotIdentity: "String",
   countSourceKey: "String",
   hasUseBy: "Boolean",
+  activeHolder: "Boolean",
   activeFrom: "Number",
   activeThrough: "Number",
   payloadJson: "String",
@@ -185,7 +186,7 @@ export type InventoryOnceWorldDeltaType = {
   readonly namespaceId: string;
   /** Exact caller retry identity. */
   readonly operationId: string;
-  /** Original command intent retained independently of current stock. */
+  /** Eventless intent. A journal event carries its own replay intent. */
   readonly intentFingerprint: string;
   /** Previous published operation used only for explicit whole-world reconstruction. */
   readonly previousDeltaId: string;

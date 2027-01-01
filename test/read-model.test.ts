@@ -585,6 +585,8 @@ describe("native selected summary acquisition and read contention", () => {
       get(target, property, receiver) {
         if (property === "readWorld") return world;
         if (property === "readInventoryCatalogRecords") return catalogReads;
+        // The snapshot must use this same instrumented reader to race the real publication.
+        if (property === "withInventoryReadSnapshot") return target.withInventoryReadSnapshot;
         if (property === "readPositionSegment") return () => {
           const segment = target.readPositionSegment();
           return { ...segment,

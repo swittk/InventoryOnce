@@ -78,9 +78,10 @@ function shortPagePort() {
             input.itemIds && !input.itemIds.includes(String(row.itemId)) ||
             input.lotIdentities && !input.lotIdentities.includes(String(row.lotIdentity)) ||
             input.hasUseBy && row.hasUseBy !== true ||
+            input.activeHolder && row.activeHolder !== true ||
             input.parentNodeIds && !input.parentNodeIds.includes(String(row.parentNodeId)) ||
             input.itemRevisionIds && !input.itemRevisionIds.includes(String(row.itemRevisionId)) ||
-            input.serialId !== undefined && input.serialId !== row.serialId ||
+            input.serialIds !== undefined && !input.serialIds.includes(String(row.serialId)) ||
             input.positionIds && !input.positionIds.includes(String(row.positionId)) ||
             input.genealogyFromNodeIdentity !== undefined && input.genealogyFromNodeIdentity !== row.genealogyFromNodeIdentity ||
             input.activeAt !== undefined && !(Number(row.activeFrom) <= input.activeAt && input.activeAt < Number(row.activeThrough))) continue;
@@ -1813,6 +1814,14 @@ it('retains both index columns across initial-world indexing, native writes and 
   const current = createTestInventory(reopened, catalog);
   expect(await current.read.packagingRevisions({ itemId: 'item-a' })).toEqual(initialPackages);
   expect(await current.read.positions({ itemId: 'item-a' })).toMatchObject([{ key: { serialId: 'native-output' } }]);
+  const queries = vi.spyOn(port, 'readStateRecords');
+  expect(await current.read.positions({ itemId: 'item-a', serialIds: ['initial-output', 'native-output'] }))
+    .toMatchObject([{ key: { serialId: 'native-output' } }]);
+  // Even a capped adapter should receive one serial union, with one cursor for its next page.
+  const firstPages = queries.mock.calls.filter(([q]) => q.recordKind === 'position' && !q.afterKey);
+  expect(firstPages).toHaveLength(1);
+  expect(firstPages[0]![0].serialIds).toEqual(['initial-output', 'native-output']);
+  queries.mockRestore();
 
   /** Check the physical columns using the same exact-index adapter code as native planners. */
   const state = new InventoryOnceIndexedState(port, namespaceId);
@@ -2635,6 +2644,13 @@ it.each(['with no extension', 'with an opted-in world projector'])(
       selector: { itemId: 'supply', placementNodeIds: ['shelf'] } });
     // Containment held when the refinement was accepted, not in the final topology.
     await inventory.placement.move({ operationId: 'unshelve', occurredAtEpochMs: 6, nodeId: 'shelf', into: 'yard' });
+    await open().read.withRevision(async reports => {
+      expect(await reports.placementChildren('store')).toEqual([]);
+      expect(await reports.placementChildren('yard')).toEqual(['shelf']);
+      expect(await reports.placementAncestry('shelf')).toEqual(['shelf', 'yard']);
+      expect((await reports.placementNode('shelf'))?.definition.nodeId).toBe('shelf');
+      expect(await reports.placementNode('unknown')).toBeUndefined();
+    });
     const world = await open().read.world();
     expect(world.reservations.reservations.hold!.selector.placementNodeIds).toEqual(['shelf']);
   },

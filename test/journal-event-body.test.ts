@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { InventoryDeficitPolicy, inventoryStockSelector, parseQuantity, stockAmount, type InventoryOnce } from '../src/index.js';
+import { InventoryAllocationMethod, InventoryTraceabilityNodeKind, InventoryDeficitPolicy, inventoryStockSelector, parseQuantity, stockAmount, type InventoryOnce } from '../src/index.js';
 import { createAtomicDocumentInventoryOnceDurableStorage, type InventoryOnceAtomicDocument, type InventoryOnceAtomicDocumentPort } from '../src/document-storage-api.js';
 import { InventoryDurableOperationState } from '../src/storage-api.js';
 import { inventoryStockPositionIdentity } from '../src/kernel.js';
@@ -35,6 +35,10 @@ function documentStore() {
     readStateRecords: async query => [...family('state').values()]
       .filter(/** Apply the filters these commands use. */ row => row.recordKind === query.recordKind && row.present === true &&
         (query.afterKey === undefined || String(row.recordKey) > query.afterKey) &&
+        (query.beforeKey === undefined || String(row.recordKey) < query.beforeKey) &&
+        (query.catalogIndexBucket === undefined || row.catalogIndexBucket === query.catalogIndexBucket) &&
+        (query.serialIds === undefined || query.serialIds.includes(String(row.serialId))) &&
+        (query.itemIds === undefined || query.itemIds.includes(String(row.itemId))) &&
         (query.itemId === undefined || row.itemId === query.itemId) &&
         (query.itemRevisionIds === undefined || query.itemRevisionIds.includes(String(row.itemRevisionId))) &&
         (query.placementNodeIds === undefined || query.placementNodeIds.includes(String(row.placementNodeId))) &&
@@ -140,6 +144,15 @@ it('stores each event body once and publishes ordinary counts without a staged p
     for (const [name, rows] of store.families) for (const row of rows.values())
       if (Object.values(row).includes(JSON.stringify(event))) holders.push(name);
     expect(holders).toEqual(['journal-event']);
+    const operation = await store.open().storage.readOperation(event.operationId);
+    expect(operation?.intentFingerprint).toEqual(event.operationReplay?.intentFingerprint);
+    for (const row of store.family('history').values()) {
+      if (row.entityId !== event.operationId) continue;
+      expect(row.intent).toBe('');
+      expect(Object.keys(JSON.parse(String(row.payload))).sort()).toEqual(['eventSha256', 'recordSequence']);
+    }
+    for (const row of store.family('world-delta').values())
+      if (row.operationId === event.operationId) expect(row.intentFingerprint).toBe('');
   }
   for (const name of ['world-delta', 'history']) for (const row of store.family(name).values())
     expect(JSON.stringify(row)).not.toContain('stockEffects');
@@ -197,4 +210,46 @@ describe.each(Object.keys(commands))('interrupted %s', name => {
       if (finished) break;
     }
   });
+});
+
+it('publishes only the reviewed allocation and replays it after the revision advances', async () => {
+  const store = documentStore();
+  const { inventory } = store.open();
+  await stockShelf(inventory);
+  const command = {
+    operationId: 'reviewed', occurredAtEpochMs: time1,
+    requests: [{ requestId: 'a', selector: inventoryStockSelector('item-a', { placementNodeIds: ['shelf'] }),
+      method: InventoryAllocationMethod.Fifo, amount: stockAmount('1', 'piece') }],
+  };
+  const quote = await inventory.read.planAllocations(command);
+  expect(await inventory.read.operation(command.operationId)).toBeUndefined();
+  const reviewed = inventory.atRevision(quote.worldRevision);
+  const issued = await reviewed.stock.issueManyByPolicy(command);
+  expect(issued.allocations).toEqual(quote.allocations);
+  expect(issued.event.stockEffects).toEqual(quote.event.stockEffects);
+  const cold = store.open().inventory;
+  expect((await cold.atRevision(quote.worldRevision).stock.issueManyByPolicy(command)).replayed).toBe(true);
+  await expect(reviewed.stock.issueManyByPolicy({ ...command, operationId: 'stale' })).rejects.toThrow('changed after review');
+  expect(await cold.read.operation('stale')).toBeUndefined();
+  const head = await cold.read.head();
+  expect(head.worldRevision).toBe(quote.worldRevision + 1);
+  expect(await cold.transformations.activePage({ catalogRoot: head.catalogRoot, limit: 1 })).toEqual({ definitions: [] });
+  expect(await cold.read.countState('absent')).toEqual({});
+});
+
+it('reports only the newest live add after removing and restoring a lot association', async () => {
+  const store = documentStore();
+  const { inventory } = store.open();
+  await stockShelf(inventory);
+  const link = {
+    occurredAtEpochMs: time1,
+    from: { kind: InventoryTraceabilityNodeKind.Lot, itemId: 'item-a', id: 'lot-1' } as const,
+    to: { kind: InventoryTraceabilityNodeKind.External, id: 'supplier' } as const,
+  };
+  await inventory.traceability.associate({ ...link, operationId: 'add' });
+  await inventory.traceability.disassociate({ ...link, operationId: 'remove' });
+  expect((await inventory.read.lotAssociations('item-a')).some(row => row.current)).toBe(false);
+  await inventory.traceability.associate({ ...link, operationId: 'restore' });
+  const rows = await store.open().inventory.read.lotAssociations('item-a');
+  expect(rows.map(row => [row.event.operationId, row.current])).toEqual([['restore', true], ['remove', false], ['add', false]]);
 });

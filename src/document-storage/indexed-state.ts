@@ -53,6 +53,7 @@ function inventoryOnceStockIndexFields({ recordKind, payloadJson }: InventoryOnc
   let countSourceKey = '';
   let lotIdentity = '';
   let hasUseBy = false;
+  let activeHolder = false;
   if (payloadJson) {
     if (recordKind === Kind.Position || recordKind === Kind.WhereaboutsPosition) {
       const { itemId, lotId } = (JSON.parse(payloadJson) as InventoryOnceIndexedPosition).position.key;
@@ -63,10 +64,12 @@ function inventoryOnceStockIndexFields({ recordKind, payloadJson }: InventoryOnc
     } else if (recordKind === Kind.Lot) {
       hasUseBy = (JSON.parse(payloadJson) as InventoryProjectedLotDefinition).definition.expiresAtEpochMs !== undefined;
     } else if (recordKind === Kind.PlacementDefinition) {
-      hasUseBy = (JSON.parse(payloadJson) as InventoryProjectedPlacementNodeDefinition).definition.useByEpochMs !== undefined;
+      const { definition, retiredByEventId } = JSON.parse(payloadJson) as InventoryProjectedPlacementNodeDefinition;
+      hasUseBy = definition.useByEpochMs !== undefined;
+      activeHolder = !retiredByEventId && definition.acceptsPlacement !== false && definition.embodiedBy !== undefined;
     }
   }
-  return { lotIdentity, hasUseBy, countSourceKey };
+  return { lotIdentity, hasUseBy, countSourceKey, ...(recordKind === Kind.PlacementDefinition && { activeHolder }) };
 }
 
 /** One exact stored stock row and its native positive-layer provenance. */
@@ -128,26 +131,34 @@ export function inventoryOnceStateRoot(
   return inventoryOnceDurableDigest(JSON.stringify([kind, roots[kind]]));
 }
 
+/** Unused query columns need no space in an immutable repair plan. */
+const emptyIndexes = {
+  itemId: '', itemRevisionId: '', placementNodeId: '', parentNodeId: '', serialId: '',
+  positionId: '', genealogyFromNodeIdentity: '', catalogIndexBucket: '',
+  activeFrom: 0, activeThrough: Number.MAX_SAFE_INTEGER,
+};
+
+/** Keep the full row identity and payload, plus just its populated lookup columns. */
+export function compactInventoryRepairFact(row: InventoryOnceStateFact) {
+  const { recordKind, recordKey, present, payloadJson } = row;
+  const indexes: Partial<typeof emptyIndexes> = {};
+  for (const field of Object.keys(emptyIndexes) as (keyof typeof emptyIndexes)[]) {
+    if (row[field] !== emptyIndexes[field]) Object.assign(indexes, { [field]: row[field] });
+  }
+  return { recordKind, recordKey, present, ...indexes, payloadJson };
+}
+
+/** Restore every query column before replacing a live row, including columns that must be cleared. */
+export function expandInventoryRepairFact(row: ReturnType<typeof compactInventoryRepairFact>): InventoryOnceStateFact {
+  return { ...emptyIndexes, ...row };
+}
+
 /** Build a present fact with a JSON-serializable value, including deliberate null. Omission is not a value. */
 export function inventoryOnceStateFact(
   recordKind: string,
   recordKey: string,
   value: object | string | number | boolean | null,
-  indexes: Partial<
-    Pick<
-      InventoryOnceStateFact,
-      | 'itemId'
-      | 'itemRevisionId'
-      | 'placementNodeId'
-      | 'parentNodeId'
-      | 'serialId'
-      | 'positionId'
-      | 'genealogyFromNodeIdentity'
-      | 'catalogIndexBucket'
-      | 'activeFrom'
-      | 'activeThrough'
-    >
-  > = {}
+  indexes: Partial<typeof emptyIndexes> = {}
 ): InventoryOnceStateFact {
   return {
     recordKind,
@@ -577,35 +588,72 @@ export class InventoryOnceIndexedState {
     private readonly namespaceId: string
   ) {}
 
-  /** One page of exact observations (including absent rows) owned by a single optimistic attempt. */
+  /** Exact observations, including absent rows, owned by a single optimistic attempt. */
   private selected?: Map<string, InventoryOnceAtomicDocument | undefined>;
 
+  /** Keep position observations independent of the metadata and claim lookup budget. */
+  private positions?: Map<string, InventoryOnceAtomicDocument>;
+
+  /** Reports keep a single page. Commands reuse each selected predecessor through publication. */
+  private command = false;
+
   /** Discard these facts with the attempt. Publication still compares durable row revisions. */
-  planningState(): InventoryOnceIndexedState {
+  planningState(command = false): InventoryOnceIndexedState {
     const scope = new InventoryOnceIndexedState(this.documents, this.namespaceId);
+    scope.command = command;
     scope.selected = new Map();
+    scope.positions = new Map();
     return scope;
   }
 
-  /** Keep broad scans bounded even for commands selecting many thousands of positions. */
+  /** Keep broad report scans bounded without evicting an in-flight command’s inputs. */
   private remember(id: string, row: InventoryOnceAtomicDocument | undefined): void {
-    if (this.selected && this.selected.size < INVENTORY_STATE_PAGE_SIZE) this.selected.set(id, row);
+    if (this.selected && (this.command || this.selected.size < INVENTORY_STATE_PAGE_SIZE)) this.selected.set(id, row);
   }
 
-  /** Only send the missing slots in this exact batch to storage. */
+  /** Coalesce concurrent key lookups from independent pools on one planning fence. */
+  private pending?: {
+    /** Unique durable identities in request order. */
+    readonly ids: Set<string>;
+    /** Resolve all requested slots, including absent keys. */
+    readonly result: Promise<ReadonlyMap<string, InventoryOnceAtomicDocument | undefined>>;
+  };
+
+  /** Never merge observations belonging to separate commands or repair stages. */
   private async batch(ids: readonly string[]) {
     const selected = this.selected;
-    const missing = selected ? ids.filter(/** Keep missing keys in input order. */ id => !selected.has(id)) : ids;
-    const rows = missing.length ? await this.documents.readMany(INVENTORY_ONCE_STATE_RECORD_FAMILY, missing) : [];
-    if (rows.length !== missing.length) throw new Error('InventoryOnce indexed state batch lost requested key slots.');
-    if (!selected) return rows;
-    // A simultaneous read may fill a slot while the port is waiting. Bind results by identity.
-    const loaded = new Map<string, InventoryOnceAtomicDocument | undefined>();
-    for (let i = 0; i < missing.length; i++) {
-      loaded.set(missing[i]!, rows[i]);
-      this.remember(missing[i]!, rows[i]);
+    if (!ids.length) return [];
+    if (!selected) {
+      if (ids.length === 1) return [await this.documents.read(INVENTORY_ONCE_STATE_RECORD_FAMILY, ids[0]!)];
+      const rows = await this.documents.readMany(INVENTORY_ONCE_STATE_RECORD_FAMILY, ids);
+      if (rows.length !== ids.length) throw new Error('InventoryOnce indexed state batch lost requested key slots.');
+      return rows;
     }
-    return ids.map(/** Restore the original order and duplicates. */ id => selected.has(id) ? selected.get(id) : loaded.get(id));
+    const missing = ids.filter(/** Preserve requested order. */ id => !selected.has(id) && !this.positions?.has(id));
+    if (!missing.length) return ids.map(/** Restore each known slot. */ id => this.positions?.get(id) ?? selected.get(id));
+    if (!this.pending) {
+      const queued = new Set<string>();
+      this.pending = { ids: queued, result: Promise.resolve().then(/** Flush one bounded wave of pool lookups. */ async () => {
+        delete this.pending;
+        const keys = [...queued];
+        const loaded = new Map<string, InventoryOnceAtomicDocument | undefined>();
+        for (let offset = 0; offset < keys.length; offset += INVENTORY_STATE_PAGE_SIZE) {
+          const part = keys.slice(offset, offset + INVENTORY_STATE_PAGE_SIZE);
+          const rows = part.length === 1
+            ? [await this.documents.read(INVENTORY_ONCE_STATE_RECORD_FAMILY, part[0]!)]
+            : await this.documents.readMany(INVENTORY_ONCE_STATE_RECORD_FAMILY, part);
+          if (rows.length !== part.length) throw new Error('InventoryOnce indexed state batch lost requested key slots.');
+          for (let i = 0; i < part.length; i++) {
+            loaded.set(part[i]!, rows[i]);
+            this.remember(part[i]!, rows[i]);
+          }
+        }
+        return loaded;
+      }) };
+    }
+    for (const id of missing) this.pending.ids.add(id);
+    const loaded = await this.pending.result;
+    return ids.map(/** Restore the original order and duplicates. */ id => this.positions?.get(id) ?? (selected.has(id) ? selected.get(id) : loaded.get(id)));
   }
 
   /** Register the single private current-fact class. */
@@ -667,8 +715,8 @@ export class InventoryOnceIndexedState {
   async fact(kind: string, key: string): Promise<InventoryOnceStateFact | undefined> {
     const id = this.objectId(kind, key);
     if (this.selected?.has(id)) return this.factFromDocument(kind, key, this.selected.get(id));
-    const raw = await this.documents.read(INVENTORY_ONCE_STATE_RECORD_FAMILY, id);
-    this.remember(id, raw);
+    const raw = this.selected ? (await this.batch([id]))[0]
+      : await this.documents.read(INVENTORY_ONCE_STATE_RECORD_FAMILY, id);
     return this.factFromDocument(kind, key, raw);
   }
 
@@ -696,6 +744,11 @@ export class InventoryOnceIndexedState {
     return row ? (JSON.parse(row.payloadJson) as T) : undefined;
   }
 
+  /** A capped port may return fewer rows even when a successor exists. */
+  pageEnded(length: number, limit = INVENTORY_STATE_PAGE_SIZE): boolean {
+    return !length || (this.documents.fillsPages === true && length < limit);
+  }
+
   /** Return one bounded indexed page, with an optional smaller caller limit. */
   async page(
     input: Omit<InventoryOnceStateRecordQuery, 'namespaceId' | 'limit'> & {
@@ -717,8 +770,8 @@ export class InventoryOnceIndexedState {
       ) {
         throw new Error('InventoryOnce state page escaped its requested scope.');
       }
-      if (this.selected && this.selected.size < INVENTORY_STATE_PAGE_SIZE && row.recordKind === Kind.Position)
-        this.remember(this.objectId(row.recordKind, row.recordKey), raw);
+      if (this.positions && row.recordKind === Kind.Position && (this.command || this.positions.size < INVENTORY_STATE_PAGE_SIZE))
+        this.positions.set(this.objectId(row.recordKind, row.recordKey), raw);
       const { namespaceId: _namespaceId, revision: _revision, ...fact } = row;
       return fact;
     });
@@ -728,12 +781,55 @@ export class InventoryOnceIndexedState {
   async facts(
     input: Omit<InventoryOnceStateRecordQuery, 'namespaceId' | 'limit' | 'afterKey'>
   ): Promise<readonly InventoryOnceStateFact[]> {
+    const { itemId, itemRevisionIds, ...scope } = input;
+    if (!this.selected || input.recordKind !== Kind.Position || !itemId || !itemRevisionIds?.length || input.itemIds)
+      return this.scan(input);
+    // Revision ids each identify exactly one item. Merge only identical remaining predicates.
+    const key = JSON.stringify(scope);
+    this.positionGroups ??= new Map();
+    const groups = this.positionGroups;
+    let group = groups.get(key);
+    if (!group) {
+      const items = new Set<string>();
+      const revisions = new Set<string>();
+      group = { items, revisions, result: Promise.resolve().then(/** Split the selected rows by immutable revision. */ async () => {
+        groups.delete(key);
+        const rows = await this.scan({ ...scope, ...(items.size === 1 ? { itemId } : { itemIds: [...items] }), itemRevisionIds: [...revisions] });
+        const byRevision = new Map<string, InventoryOnceStateFact[]>();
+        for (const row of rows) {
+          const bucket = byRevision.get(row.itemRevisionId);
+          if (bucket) bucket.push(row);
+          else byRevision.set(row.itemRevisionId, [row]);
+        }
+        return byRevision;
+      }) };
+      groups.set(key, group);
+    }
+    group.items.add(itemId);
+    for (const id of itemRevisionIds) group.revisions.add(id);
+    const byRevision = await group.result;
+    return itemRevisionIds.flatMap(/** Keep only the caller's item and revisions. */ id =>
+      (byRevision.get(id) ?? []).filter(/** Reject a selector pairing a revision with a different item. */ row => row.itemId === itemId));
+  }
+
+  /** Concurrent position selectors pending the current planning wave. */
+  private positionGroups?: Map<string, {
+    /** Union of item postings. */
+    readonly items: Set<string>;
+    /** Revision identities for this scope. */
+    readonly revisions: Set<string>;
+    /** Shared rows partitioned before allocation. */
+    readonly result: Promise<Map<string, InventoryOnceStateFact[]>>;
+  }>;
+
+  /** Drain all pages, including short pages with successors. */
+  private async scan(input: Omit<InventoryOnceStateRecordQuery, 'namespaceId' | 'limit' | 'afterKey'>) {
     const result: InventoryOnceStateFact[] = [];
     let afterKey: string | undefined;
     while (true) {
       const page = await this.page({ ...input, ...(afterKey === undefined ? {} : { afterKey }) });
-      if (!page.length) return result;
       for (const row of page) result.push(row);
+      if (this.pageEnded(page.length)) return result;
       afterKey = page[page.length - 1]!.recordKey;
     }
   }

@@ -526,7 +526,8 @@ export class InventoryOnceIndexedJournal {
           const start = readJournalPosting(page[0]).recordSequence;
           const end = readJournalPosting(page[page.length - 1]).recordSequence;
           if ((start - furthestStart) * window.step > 0) furthestStart = start;
-          if ((end - boundary) * window.step < 0) boundary = end;
+          // A complete short posting range imposes no limit on the other dimensions.
+          if ((!this.documents.fillsPages || page.length === pageSize) && (end - boundary) * window.step < 0) boundary = end;
         }
         for (const hit of common!) sequences.push(hit);
         first = (furthestStart - boundary) * window.step > 0 ? furthestStart : boundary + window.step;
@@ -635,11 +636,11 @@ export class InventoryOnceIndexedJournal {
         ? { recordSequence, event: events[nextEvent++]! }
         : { recordSequence, movement: JSON.parse(movementJson) as InventoryPositionMovement });
     }
-    // Ports may return a short page. Only an empty read proves that no movement remains.
+    // Ports may return a short page. Only ports promising full pages can omit the final probe.
     const last = postings[postings.length - 1]?.recordSequence;
     return {
       publishedRecordSequence: published, entries,
-      ...(last === undefined || last === through ? {} : { nextAfterRecordSequence: last }),
+      ...(last === undefined || last === through || (this.documents.fillsPages && rows.length < POSITION_HISTORY_PAGE_SIZE) ? {} : { nextAfterRecordSequence: last }),
     };
   }
 

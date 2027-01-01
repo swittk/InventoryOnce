@@ -1,3 +1,4 @@
+import type { InventoryOnceReadApi } from "./facade.js";
 import type { InventoryCatalog } from "./catalog.js";
 import { prepareInventoryCatalogLookup, type InventoryCatalogLookup } from "./catalog-lookup.js";
 import { inventoryPositionIsDeficit } from "./deficits.js";
@@ -50,6 +51,24 @@ export interface InventoryOnceReports {
   readonly worldRevision: number;
   /** Last journal record included in this publication. */
   readonly recordSequence: number;
+  /** Positions selected from this same cut. */
+  readonly positions: InventoryOnceReadApi["positions"];
+  /** Quantity and reservation evidence from the same selected rows. */
+  readonly summaryAndAvailability: InventoryOnceReadApi["summaryAndAvailability"];
+  /** One placement definition, coalesced with other selected nodes at this revision. */
+  readonly placementNode: InventoryOnceReadApi["placementNode"];
+  /** Child identities in the same tree as the definitions. */
+  readonly placementChildren: InventoryOnceReadApi["placementChildren"];
+  /** This node followed by its parents, sharing ancestors with other paths. */
+  readonly placementAncestry: InventoryOnceReadApi["placementAncestry"];
+  /** Current direct placement links for a selected batch. */
+  readonly placementParents: InventoryOnceReadApi["placementParents"];
+  /** Select all placement masters or only live embodied holders. */
+  readonly placementNodes: InventoryOnceReadApi["placementNodes"];
+  /** Retained lot definitions for a single item. */
+  lots(itemId: string, lotIds?: readonly string[]): ReturnType<InventoryOnceReadApi["lots"]>;
+  /** One count sheet and optional retry evidence. */
+  readonly countState: InventoryOnceReadApi["countState"];
   /** Items to refresh for an unchanged selection and time, or undefined if coverage is incomplete. */
   stockChangesSince(revision: number): ReadonlySet<string> | undefined;
   /** Dated balances only, without revision totals or catalogue hydration. */

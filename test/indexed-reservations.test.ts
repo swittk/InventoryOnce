@@ -478,7 +478,7 @@ describe("indexed ordinary reservation lifecycle", () => {
     const world = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Availability materialized the whole world."));
     try {
       await expect(inventory.read.availability(selector, time2))
-        .rejects.toThrow("Inventory availability could not read one current publication fence.");
+        .rejects.toThrow("Inventory reads could not capture a stable publication.");
       expect(publications).toBe(8);
       expect(world).not.toHaveBeenCalled();
     } finally {

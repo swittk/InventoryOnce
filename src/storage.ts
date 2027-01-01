@@ -1,3 +1,4 @@
+import { readAfterInventoryFailure } from "./read-after-failure.js";
 import { InMemoryInventoryReservationIndex } from "./reservation-index.js";
 import { retainedInventoryOperation } from "./operation-replay.js";
 import type { CommitInventoryReservationOperationResult, CommitInventorySegmentedReservationOperationInput, InventorySegmentedReservationStorageCapability, ReadInventorySegmentedReservationStateInput, InventorySegmentedReservationState, QueryInventorySegmentedReservationsInput, InventorySegmentedReservationQueryResult } from "./reservation-storage.js";
@@ -37,6 +38,7 @@ import {
   inventoryCatalogFromSnapshot,
   inventoryCatalogSnapshot,
   type InventoryCatalogSnapshot,
+  type InventoryTransformationDefinitionRevision,
 } from "./catalog.js";
 import {
   applyInventoryCountBookDelta,
@@ -469,6 +471,16 @@ export interface InventoryOnceItemWork {
 /** Read-only stock capabilities fenced by one native publication, with optional report indexes. */
 export type InventoryOnceReadSnapshot = Pick<InventoryDurableStorage, "guarantee"> &
   Omit<InventorySegmentedStockPlanningCapability, "commitSegmentedStockEvent"> & {
+  /** One exact node definition at the same cut as the placement topology. */
+  placementNode?(nodeId: string): Promise<InventoryProjectedPlacementNodeDefinition | undefined>;
+  /** Current placement masters at this cut, optionally restricted to available embodied holders. */
+  placementNodes?(activeHoldersOnly?: boolean): Promise<readonly InventoryProjectedPlacementNodeDefinition[]>;
+  /** Lot masters from the same cut as physical balances. */
+  lots?(itemId: string, lotIds?: readonly string[]): Promise<readonly InventoryProjectedLotDefinition[]>;
+  /** Query immutable postings through this snapshot's already captured journal prefix. */
+  queryInventoryEventsByResourceKeys?: InventoryEventQueryStorageCapability['queryInventoryEventsByResourceKeys'];
+  /** Current edge origins, preserving absent and removed relations. */
+  relationOrigins?(ids: readonly string[]): Promise<readonly (string | undefined)[]>;
   /** A complete superset of changed item ids since this revision, or undefined for a full refresh. */
   stockChangesSince?(revision: number): ReadonlySet<string> | undefined;
   /** Signed balances excluding claims. A dated query may omit rows with no inherited expiry. */
@@ -489,6 +501,20 @@ export interface InventoryOperationRead {
 
 /** Generic durable adapter contract; inventory semantics stay outside the adapter. */
 export interface InventoryDurableStorage {
+  /** Page active catalogue pointers without hydrating unrelated definitions. */
+  readActiveTransformationPage?(input: {
+    /** Published root that owns the requested cursor. */
+    readonly catalogRoot: string;
+    /** Last pointer returned on the previous page. */
+    readonly afterKey?: string;
+    /** Requested page size. */
+    readonly limit: number;
+  }): Promise<{
+    /** Definitions in active pointer order. */
+    readonly definitions: readonly InventoryTransformationDefinitionRevision[];
+    /** Resume after this pointer while the root is unchanged. */
+    readonly nextAfterKey?: string;
+  }>;
   /** Retry the callback if the publication changes before its reads finish. */
   withInventoryReadSnapshot?<T>(read: (snapshot: InventoryOnceReadSnapshot) => Promise<T>): Promise<T>;
   /** Adapter's real transaction/publication guarantee. */
@@ -1076,6 +1102,16 @@ export class InMemoryInventoryDurableStorage
       queryInventoryCatalogRecords: this.queryInventoryCatalogRecords.bind(this),
       readSegmentedStockPool: this.readSegmentedStockPool.bind(this),
       readSegmentedDirectContents: this.readSegmentedDirectContents.bind(this),
+      /** Read one exact node from the current metadata overlay. */
+      placementNode: async (id) => this.readSegmentedPlacementNode(id),
+      /** Select only live embodied holders when requested. */
+      placementNodes: async (holders) => this.listSegmentedPlacementNodes().filter(
+        /** Preserve all masters for an unfiltered request. */
+        ({ definition, retiredByEventId }) => !holders || (!retiredByEventId && definition.acceptsPlacement !== false && definition.embodiedBy !== undefined)),
+      /** Resolve one item's retained lots. */
+      lots: async (id, ids) => this.listSegmentedLots(id, ids),
+      /** Resolve graph edges from the pending overlay and base. */
+      relationOrigins: async (ids) => ids.map(/** Preserve each requested slot. */ id => this.segmentedTraceabilityRelation(id)?.createdByEventId),
       /** Select only the requested items. The report never reads claim evidence. */
       readStockOverviewRows: async (itemIds, datedOnly) => {
         const rows: InventoryStockReportRow[] = [];
@@ -1100,7 +1136,9 @@ export class InMemoryInventoryDurableStorage
         const result = await read(snapshot);
         if (this.positionSegment.revision() === revision) return result;
       } catch (error) {
-        if (this.positionSegment.revision() === revision) throw error;
+        const head = await readAfterInventoryFailure(error, /** Recheck without replacing the original failure. */
+          async () => this.readSegmentedStockHead());
+        if (head.worldRevision === revision) throw error;
       }
     }
     throw new Error("Inventory reads could not capture a stable publication.");

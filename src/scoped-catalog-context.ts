@@ -116,7 +116,7 @@ export async function captureInventoryScopedCatalog(input: CaptureInventoryScope
     const reader: InventoryKeyedCatalogStorageCapability = capture.snapshot ?? storage;
     try {
       if (inventoryCatalogBootstrapIsAvailable(head.catalogRoot, head.recordSequence) && input.configuredCatalog !== undefined) {
-        const after = await storage.readSegmentedStockHead();
+        const after = input.snapshot && attempt === 0 ? head : await storage.readSegmentedStockHead();
         // Eventless stock revisions may advance while the same configured genesis remains available.
         if (!inventoryCatalogBootstrapIsAvailable(after.catalogRoot, after.recordSequence) ||
             (input.requireStockFence && !inventoryPublicationHeadsMatch(head, after))) continue;
@@ -140,12 +140,13 @@ export async function captureInventoryScopedCatalog(input: CaptureInventoryScope
         reader, catalogRoot: head.catalogRoot, keys: input.keys,
         ...(input.indexes === undefined ? {} : { indexes: input.indexes }),
       });
-      const after = await storage.readSegmentedStockHead();
+      const after = input.snapshot && attempt === 0 ? head : await storage.readSegmentedStockHead();
       // Immutable catalogue rows remain valid through a stock-only publication at the same root.
       if (after.catalogRoot !== head.catalogRoot ||
           (input.requireStockFence && !inventoryPublicationHeadsMatch(head, after))) continue;
       return { catalog: prepared.catalog, catalogForKeys: prepared.catalogForKeys, head };
     } catch (error) {
+      if (input.snapshot) throw error;
       if (error instanceof InventoryCatalogRevisionConflictError) continue;
       if (reader !== storage && (await storage.readSegmentedStockHead()).worldRevision !== head.worldRevision) continue;
       throw error;
