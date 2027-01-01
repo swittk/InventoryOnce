@@ -24,6 +24,7 @@ import {
   createInventoryEventPage,
   inventoryEventTimeKeys,
   inventoryEventDayKeys,
+  inventoryDisplacedEventKeys,
   inventoryEventDependencyIndexKeys,
   inventoryEventEffectiveKinds,
   inventoryEventMatchesQuery,
@@ -725,6 +726,13 @@ export class InMemoryInventorySegmentedEventJournal
         for (const key of assertionKeys) resourceKeys.add(key);
       }
     }
+
+    for (const key of inventoryDisplacedEventKeys({
+      event: retained, occurrenceBound: this.occurrenceBounds[this.lastSequence]!,
+      ...(correctedRoot === undefined ? {} : {
+        root: { event: correctedRoot, occurrenceBound: this.occurrenceBounds[correctedRoot.recordSequence - 1]! },
+      }),
+    })) resourceKeys.add(key);
 
     const kinds = inventoryEventEffectiveKinds(retained);
     return {

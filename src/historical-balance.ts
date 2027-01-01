@@ -6,7 +6,7 @@ import {
   type InventoryEventDraft,
   type InventoryStockEffect,
 } from "./events.js";
-import { inventoryEventDependencyKeys, inventoryPlacementContentsKey } from "./event-query.js";
+import { inventoryDisplacedDependencyKey, inventoryEventDependencyKeys } from "./event-query.js";
 import {
   InventoryHistoricalReplayConflictError,
   effectiveInventoryHistoryEvents,
@@ -301,8 +301,8 @@ async function readPositionEntries(
 
 /** One edit and the movements already read for its balances. */
 interface LateAssertionMovesConnectedFactsInput {
-  /** Finds facts sharing stock, a lot or a placement with the edit. */
-  readonly storage: InventoryEventQueryStorageCapability;
+  /** Finds displaced facts sharing stock, a lot or a placement with the edit. */
+  readonly storage: InventoryEventQueryStorageCapability & InventoryPositionHistoryStorageCapability;
   /** Loaded movements by selected position. */
   readonly entries: ReadonlyMap<string, readonly InventoryPositionHistoryEntry[]>;
   /** Old and new edited assertions. */
@@ -317,96 +317,95 @@ interface LateAssertionMovesConnectedFactsInput {
 
 /**
  * Whether the edit may change which facts a late assertion puts in physical order.
- * That can alter other lots, balances and placements, and needs a connected fact recorded after a physically later one.
+ * Replay can only move a fact recorded behind a physically later one. Such a fact may belong to another lot,
+ * balance or placement, so it needs connected history. Late assertions already precede their own later facts.
  */
 async function lateAssertionMovesConnectedFacts({
   storage, entries, evidence, root, changesFromEpochMs, settledThroughSequence,
 }: LateAssertionMovesConnectedFactsInput): Promise<boolean> {
-  // A repair can only reorder facts that were already present when it was recorded.
-  // An earlier repair cannot make this root a predecessor of another balance.
-  if (root !== undefined && !await hasRepairBetween(storage, -Infinity, Infinity, root.recordSequence + 1)) return false;
-  /** Unsettled facts by event; a correction replaces only the time. */
-  const facts = new Map<string, {
-    /** Durable sequence of the original fact. */
-    readonly recordSequence: number;
-    /** Current physical time; undefined when a correction omitted the fact. */
-    readonly occurredAtEpochMs: number | undefined;
-  }>();
-  const corrections: InventoryCommittedEvent[] = [];
-  const known = new Set<number>();
-  /** Keep one retained fact or correction. A repair's own assertions are inserted in physical order. */
-  const keep = (event: InventoryCommittedEvent): void => {
-    known.add(event.recordSequence);
-    if (event.correction !== undefined) corrections.push(event);
-    else if (event.historicalRepair === undefined) facts.set(event.eventId, event);
+  const changed = [...evidence.before, ...evidence.after];
+  let editedThroughEpochMs = -Infinity;
+  for (const { occurredAtEpochMs } of changed) editedThroughEpochMs = Math.max(editedThroughEpochMs, occurredAtEpochMs);
+  if (root !== undefined) {
+    // A repair can only reorder facts that were already present when it was recorded.
+    if (!await hasRepairBetween(storage, -Infinity, Infinity, root.recordSequence + 1)) return false;
+    // It may have pulled the edited fact over an earlier record, or may now be replayed ahead of its later time.
+    let latest = root.recordSequence === 1 ? -Infinity : await storage.readInventoryOccurrenceBound(root.recordSequence - 1) ?? -Infinity;
+    for (const { occurredAtEpochMs } of evidence.after) latest = Math.max(latest, occurredAtEpochMs);
+    if (latest > changesFromEpochMs &&
+        await hasRepairBetween(storage, changesFromEpochMs, latest - 1, root.recordSequence + 1)) return true;
+  }
+  /** Retained place of the edited fact; undefined when the edit only adds late assertions. */
+  const editedSequence = root?.recordSequence ?? evidence.events[0]?.recordSequence;
+  const after = root?.recordSequence ?? settledThroughSequence;
+  /** Latest assertion whose place can change. A corrected root has none until a later repair is found. */
+  let throughEpochMs = root === undefined ? editedThroughEpochMs : -Infinity;
+  const resourceKeys = new Set<string>();
+  /** Displaced postings not read yet. */
+  const pendingKeys = new Set<string>();
+  /** Include everything replay orders together with one assertion. */
+  const include = (event: InventoryEventDraft): void => {
+    for (const key of inventoryEventDependencyKeys(event)) {
+      if (resourceKeys.has(key)) continue;
+      resourceKeys.add(key);
+      pendingKeys.add(inventoryDisplacedDependencyKey(key));
+    }
   };
-  /** Read the unsettled facts behind these keys without rereading known movements. */
-  const read = async (resourceKeys: ReadonlySet<string>): Promise<void> => {
-    let afterRecordSequence: number | undefined = resourceKeys.size === 0 ? undefined : settledThroughSequence;
+  for (const event of changed) include(event);
+  const known = new Set<number>();
+  const repairs = new Set<InventoryCommittedEvent>();
+  /** Related ordinary facts behind a later one. */
+  const displaced: InventoryCommittedEvent[] = [];
+  for (const timeline of entries.values()) {
+    for (const { recordSequence, event } of timeline) {
+      if (event?.historicalRepair === undefined || recordSequence <= after) continue;
+      known.add(recordSequence);
+      repairs.add(event);
+    }
+  }
+  while (pendingKeys.size !== 0) {
+    const keys = [...pendingKeys];
+    pendingKeys.clear();
+    let afterRecordSequence: number | undefined = after;
     while (afterRecordSequence !== undefined) {
       const page: InventorySegmentedResourceEventPage = await storage.queryInventoryEventsByResourceKeys({
-        resourceKeys: [...resourceKeys], afterRecordSequence, limit: 1_000, knownRecordSequences: known,
+        resourceKeys: keys, afterRecordSequence, limit: 1_000, knownRecordSequences: known,
       });
-      for (const event of page.events) keep(event);
+      for (const event of page.events) {
+        known.add(event.recordSequence);
+        if (event.historicalRepair === undefined) displaced.push(event);
+        else repairs.add(event);
+      }
       afterRecordSequence = page.nextAfterRecordSequence;
     }
-  };
-  for (const timeline of entries.values()) {
-    for (const { recordSequence, movement, event } of timeline) {
-      if (event !== undefined) keep(event);
-      else {
-        known.add(recordSequence);
-        facts.set(movement.eventId, { recordSequence, occurredAtEpochMs: movement.occurredAtEpochMs });
+    /** A wider time or resource can reach an assertion already visited. */
+    let expanded = true;
+    while (expanded) {
+      expanded = false;
+      for (const { recordSequence, historicalRepair } of repairs) {
+        for (const { event, afterEventId } of historicalRepair!.assertions) {
+          const { occurredAtEpochMs } = event;
+          // A later repair chose its place by the edited fact.
+          const choosesPlace = editedSequence !== undefined && recordSequence > editedSequence &&
+            (root === undefined || occurredAtEpochMs < editedThroughEpochMs);
+          if (!choosesPlace && occurredAtEpochMs > throughEpochMs && afterEventId === undefined) continue;
+          const dependencyKeys = inventoryEventDependencyKeys(event);
+          if (!dependencyKeys.some(/** One shared resource is enough. */ (key) => resourceKeys.has(key))) continue;
+          if (afterEventId !== undefined) return true;
+          const size = resourceKeys.size;
+          include(event);
+          if (resourceKeys.size !== size || occurredAtEpochMs > throughEpochMs) expanded = true;
+          throughEpochMs = Math.max(throughEpochMs, occurredAtEpochMs);
+        }
       }
     }
-  }
-  const changed = [...evidence.before, ...evidence.after];
-  const resourceKeys = new Set<string>();
-  for (const event of changed) {
-    for (const key of inventoryEventDependencyKeys(event)) resourceKeys.add(key);
-    // Everything stored in one node is ordered together.
-    for (const { position } of event.stockEffects) {
-      if (position.placementNodeId !== undefined) resourceKeys.add(inventoryPlacementContentsKey(position.placementNodeId));
+    if (throughEpochMs === -Infinity) return false;
+    for (const { correction, occurredAtEpochMs } of displaced) {
+      // A correction can displace facts on either side of its new time.
+      if (correction !== undefined || occurredAtEpochMs <= throughEpochMs) return true;
     }
   }
-  await read(resourceKeys);
-  /** Corrections can bring a fact here from unrelated stock. */
-  const missingRoots = new Set<string>();
-  for (const { correction } of corrections) {
-    if (!facts.has(correction!.correctsEventId)) missingRoots.add("dep:event:" + correction!.correctsEventId);
-  }
-  await read(missingRoots);
-  corrections.sort(/** The last retained correction wins. */ (left, right) => left.recordSequence - right.recordSequence);
-  for (const { correction, correctionReplacement } of corrections) {
-    const eventId = correction!.correctsEventId;
-    // A root still missing is settled, so it precedes every loaded fact.
-    facts.set(eventId, { recordSequence: facts.get(eventId)?.recordSequence ?? 0, occurredAtEpochMs: correctionReplacement?.occurredAtEpochMs });
-  }
-  const durable = [...facts.values()];
-  // The corrected fact takes part with both its old and its new time.
-  if (root !== undefined) for (const { occurredAtEpochMs } of changed) durable.push({ recordSequence: root.recordSequence, occurredAtEpochMs });
-  durable.sort(/** Replay in durable order. */ (left, right) => left.recordSequence - right.recordSequence);
-  let latest = -Infinity;
-  /** Range in which a late assertion finds a later fact recorded before an earlier one. */
-  let misplacedFrom = Infinity;
-  let misplacedBefore = -Infinity;
-  for (const { recordSequence, occurredAtEpochMs } of durable) {
-    if (occurredAtEpochMs === undefined) continue;
-    if (occurredAtEpochMs < latest) {
-      misplacedFrom = Math.min(misplacedFrom, occurredAtEpochMs);
-      misplacedBefore = Math.max(misplacedBefore, latest);
-    } else latest = occurredAtEpochMs;
-    // Settled facts recorded after this one were not read.
-    if (recordSequence === 0 && latest >= changesFromEpochMs) {
-      misplacedFrom = -Infinity;
-      misplacedBefore = latest;
-    }
-  }
-  if (misplacedFrom >= misplacedBefore) return false;
-  if (root === undefined) {
-    for (const { occurredAtEpochMs } of changed) if (misplacedFrom <= occurredAtEpochMs && occurredAtEpochMs < misplacedBefore) return true;
-  }
-  return hasRepairBetween(storage, misplacedFrom, misplacedBefore - 1);
+  return false;
 }
 
 /** Age and availability facts of a movement read without its event body. */

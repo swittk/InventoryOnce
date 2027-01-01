@@ -8,6 +8,7 @@ import {
   createInventoryEventPage,
   inventoryEventTimeKeys,
   inventoryEventDayKeys,
+  inventoryDisplacedEventKeys,
   inventoryEventDependencyIndexKeys,
   inventoryEventEffectiveKinds,
   inventoryEventMatchesQuery,
@@ -299,9 +300,10 @@ export class InventoryOnceIndexedJournal {
     // The receipt belongs to the outer event, including seeded and migrated facts.
     keys.add('identity:operation:' + event.operationId);
     for (const kind of inventoryEventEffectiveKinds(event)) keys.add('filter:kind:' + kind);
+    let root: InventoryCommittedEvent | undefined;
     if (event.correction) {
       const correctedId = event.correction.correctsEventId;
-      const root = await this.readEventById(correctedId, event.recordSequence - 1);
+      root = await this.readEventById(correctedId, event.recordSequence - 1);
       for (const key of inventoryEventResourceKeys(root)) keys.add(key);
       for (const key of inventoryEventDependencyIndexKeys(root)) keys.add(key);
       // The next correction can move a replacement out of a different day than its root.
@@ -326,6 +328,12 @@ export class InventoryOnceIndexedJournal {
     }
     // Never infer the entire prefix from the last event. A late receipt can predate any earlier row.
     const previous = await this.timesThrough(event.recordSequence - 1);
+    for (const key of inventoryDisplacedEventKeys({
+      event, occurrenceBound: previous.occurrenceBound,
+      ...(root === undefined ? {} : {
+        root: { event: root, occurrenceBound: await this.occurrenceBoundThrough(root.recordSequence - 1) },
+      }),
+    })) keys.add(key);
     let occurrenceStart = Math.min(previous.occurrenceStart, event.occurredAtEpochMs,
       event.correctionReplacement?.occurredAtEpochMs ?? Infinity);
     for (const assertion of event.historicalRepair?.assertions ?? [])

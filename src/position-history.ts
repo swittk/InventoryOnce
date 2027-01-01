@@ -60,7 +60,10 @@ export interface InventoryPositionHistoryPage {
   readonly nextAfterRecordSequence?: number;
 }
 
-/** Optional adapter capability for reading one balance without hydrating its events. */
+/**
+ * Optional adapter capability for reading one balance without hydrating its events.
+ * The journal also posts inventoryDisplacedEventKeys for each event, which late-history planning reads by resource key.
+ */
 export interface InventoryPositionHistoryStorageCapability {
   /** Read one ordered page of movements at an exact stock position. */
   queryInventoryPositionHistory(input: InventoryPositionHistoryQuery): InventorySegmentedResult<InventoryPositionHistoryPage>;

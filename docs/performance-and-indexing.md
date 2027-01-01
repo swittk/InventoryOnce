@@ -52,7 +52,7 @@ An exact position posting carries its event's signed change, time and age routes
 
 The planner reads earlier movements when the published balance cannot settle a decimal scale, a stock age or shortage evidence. It uses the dependency closure below when an edit has serials, transfers, topology, traceability or anchors, changes a lot master, uses a closed or embodied placement, or changes an age that moved elsewhere. Late entries also use it when the balance has out-of-order movements, including late entries about other balances.
 
-A late entry puts connected facts in physical order, which can also change another lot, another item in the same placement, or the placement itself. Planning a late entry, or correcting a fact recorded before a later repair, therefore reads the later facts sharing the edited stock, lot or placement. It uses the closure when a late entry falls between two of them that were recorded out of order.
+A late entry puts connected facts in physical order, which can also change another lot, another item in the same placement, or the placement itself. Only a fact recorded after a physically later one can change place. The journal posts those facts under their own resource keys, so planning a late entry, or correcting a fact recorded before a later repair, reads only the out-of-order facts sharing its stock, lot or placement. It uses the closure when it finds one within the affected time. The number of other receipts on the shelf does not matter.
 
 `affectedEventIds` names the edited facts and movements whose stock coverage changed. A receipt which merely shares a shelf is not affected.
 

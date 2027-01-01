@@ -704,6 +704,50 @@ export function inventoryEventDependencyIndexKeys(
   return inventoryEventDependencyKeysForMode(event, "index");
 }
 
+/** One retained fact and the latest physical time recorded before it. */
+interface InventoryEventAfterPrefix {
+  /** Retained event. */
+  readonly event: InventoryCommittedEvent;
+  /** Greatest physical time in the journal before this event. */
+  readonly occurrenceBound: number;
+}
+
+/** One appended event, with the fact it corrects. */
+export interface InventoryDisplacedEventKeysInput extends InventoryEventAfterPrefix {
+  /** Corrected root, required for a correction. */
+  readonly root?: InventoryEventAfterPrefix;
+}
+
+/** Posting key for displaced facts using one replay resource. */
+export const inventoryDisplacedDependencyKey = (dependencyKey: string): string => "displaced:" + dependencyKey;
+
+/**
+ * Resources of each fact retained behind a physically later one.
+ * Only these can change place when a late assertion is replayed, so its planner need not read the facts in order.
+ */
+export function inventoryDisplacedEventKeys({ event, occurrenceBound, root }: InventoryDisplacedEventKeysInput): ReadonlySet<string> {
+  const keys = new Set<string>();
+  /** Post one displaced assertion with exactly the keys replay orders by. */
+  const add = (asserted: InventoryEventDraft): void => {
+    for (const key of inventoryEventDependencyKeys(asserted)) keys.add(inventoryDisplacedDependencyKey(key));
+  };
+  if (event.historicalRepair !== undefined) {
+    for (const assertion of event.historicalRepair.assertions) {
+      // An anchor chooses a place regardless of time.
+      if (assertion.afterEventId !== undefined || assertion.event.occurredAtEpochMs < occurrenceBound) add(assertion.event);
+    }
+  } else if (root !== undefined) {
+    const replacement = event.correctionReplacement;
+    // The replacement keeps its root's place. Moving it later can displace the ordinary facts behind it.
+    if (replacement && (replacement.occurredAtEpochMs < root.occurrenceBound ||
+        replacement.occurredAtEpochMs > root.event.occurredAtEpochMs)) {
+      add(root.event);
+      add(replacement);
+    }
+  } else if (event.occurredAtEpochMs < occurrenceBound) add(event);
+  return keys;
+}
+
 /** Keep stock-resource coupling narrow while joining referenced metadata/topology providers. */
 function inventoryEventDependencyKeysForMode(
   event: InventoryEventDraft,

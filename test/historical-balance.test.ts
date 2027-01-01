@@ -245,7 +245,7 @@ describe("historical edits compared through their own balances", () => {
     expect(plans).toBeGreaterThan(seeds * 4);
     expect(exact).toBeGreaterThan(plans * 0.95);
     // Age and out-of-order dependencies may still need connected history.
-    expect(selected).toBeGreaterThan(attempts / 5);
+    expect(selected).toBeGreaterThan(attempts / 6);
   }, 30_000);
 
   it.each([
@@ -405,6 +405,81 @@ describe("historical edits compared through their own balances", () => {
       replaceWith: (plans) => plans.omit(),
     });
     expect(await parents("shelf")).toEqual(["shelf-south", "shelf-south"]);
+  });
+
+  it("keeps the stock age of other lots when a late entry changes which receipts come first", async () => {
+    /** One receipt, by bin, lot and time. An omission takes back the first receipt instead of adding more. */
+    type Entry = readonly [placementNodeId: string, lotId: string, occurredAt: number];
+    const histories: readonly { readonly steps: readonly (readonly [kind: "ordinary" | "late", entry: Entry])[]; readonly edit: readonly Entry[] | "omit" }[] = [
+      // The earlier ordinary receipt follows a late entry recorded before it.
+      { steps: [["late", ["bin", "b", 50]], ["ordinary", ["bin", "b", 20]]], edit: [["bin", "a", 40]] },
+      // Only the earlier of two entries passes the receipts recorded out of order.
+      { steps: [["ordinary", ["bin", "b", 50]], ["ordinary", ["bin", "b", 20]], ["ordinary", ["bin", "c", 90]]], edit: [["bin", "a", 40], ["bin", "a", 80]] },
+      // A second late entry was placed ahead of the receipt being omitted.
+      { steps: [["late", ["bin", "a", 49]], ["ordinary", ["rack", "b", 30]], ["ordinary", ["rack", "b", 20]], ["late", ["bin", "b", 40]]], edit: "omit" },
+      { steps: [["ordinary", ["bin", "a", 49]], ["ordinary", ["rack", "b", 30]], ["ordinary", ["rack", "b", 20]], ["late", ["bin", "b", 40]]], edit: "omit" },
+    ];
+    for (const [index, { steps, edit }] of histories.entries()) {
+      const storage = createInMemoryInventoryDurableStorage();
+      const inventory = createInventoryOnce({ catalog, storage, clock: { nowEpochMs: () => time0 + 200 } });
+      /** Receive one piece at the named time. */
+      const receipt = ([placementNodeId, lotId, occurredAt]: Entry) => ({
+        occurredAtEpochMs: time0 + occurredAt, to: { itemId: "cloth", placementNodeId, lotId }, amount: stockAmount("1", "piece"),
+      });
+      /** Record these missed receipts together. */
+      const late = (operationId: string, entries: readonly Entry[], omittedAssertionIds: readonly string[] = []) => inventory.stock.recordHistorical({
+        operationId, occurredAtEpochMs: time0 + 150, reason: "Found the paper record.", omittedAssertionIds,
+        assertions: entries.map((entry, line) => ({ assertionId: operationId + "-" + line, assert: (plans) => plans.receive(receipt(entry)) })),
+      });
+      const ordinaryEventIds: string[] = [];
+      for (const [step, [kind, entry]] of steps.entries()) {
+        if (kind === "late") await late("step-" + step, [entry]);
+        else ordinaryEventIds[step] = (await inventory.stock.receive({ operationId: "step-" + step, ...receipt(entry) })).event.eventId;
+      }
+      /** Compare every published age with a rebuild. */
+      const check = async (at: string) => {
+        const { projection } = await storage.readWorld();
+        const { actualProjection } = replayInventoryHistoricalScenario({ catalog, deficitPolicy: InventoryDeficitPolicy.Reject, projection });
+        expect(projection.positiveLayerStartedAtEpochMsByPositionId, `history ${index} ${at}`).toEqual(actualProjection.positiveLayerStartedAtEpochMsByPositionId);
+      };
+      await check("before");
+      const correctsEventId = ordinaryEventIds[0];
+      if (edit !== "omit") await late("edit", edit);
+      else if (correctsEventId === undefined) await late("edit", [], ["step-0-0"]);
+      else await inventory.stock.correct({
+        operationId: "edit", occurredAtEpochMs: time0 + 150, correctsEventId, reason: "Entered twice.", replaceWith: (plans) => plans.omit(),
+      });
+      await check("after");
+    }
+  });
+
+  it("plans a backdated receipt without reading the other items on its shelf", async () => {
+    /** Journal rows returned while planning. */
+    let rows = 0;
+    const storage = documentStorage((family, count) => {
+      if (family === "postings" || family === INVENTORY_ONCE_JOURNAL_EVENT_FAMILY) rows += count;
+    });
+    const inventory = createInventoryOnce({ catalog, storage, clock: { nowEpochMs: () => time0 + 10_000 } });
+    const counts: number[] = [];
+    for (let index = 0; index < 200; index += 1) {
+      await inventory.stock.receive({
+        operationId: "receipt-" + index, occurredAtEpochMs: time0 + 10 + index,
+        to: { itemId: "cloth", placementNodeId: "shelf", lotId: "lot-" + index }, amount: stockAmount("1", "piece"),
+      });
+      if (index !== 19 && index !== 199) continue;
+      rows = 0;
+      const planned = await inventory.stock.planHistorical({
+        operationId: "late", occurredAtEpochMs: time0 + 9_000, reason: "Found the paper record.",
+        assertions: [{ assertionId: "late", assert: (plans) => plans.receive({
+          occurredAtEpochMs: time0 + 1, to: { itemId: "cloth", placementNodeId: "shelf", lotId: "missed" }, amount: stockAmount("1", "piece"),
+        }) }],
+      });
+      expect(planned).toMatchObject({ valid: true });
+      counts.push(rows);
+    }
+    // Finding the edit's place in the journal is a binary search.
+    expect(counts[1]! - counts[0]!).toBeLessThanOrEqual(8);
+    expect(counts[1]).toBeLessThanOrEqual(20);
   });
 
   it("expands a receipt of many positions once", async () => {
