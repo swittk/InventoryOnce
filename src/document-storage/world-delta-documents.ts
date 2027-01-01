@@ -1,5 +1,5 @@
-import type { InventoryCommittedEvent } from '../index.js';
 import type { InventoryOnceAtomicDocument, InventoryOncePublicationDocumentPort } from './document-port.js';
+import type { InventoryOnceJournalEventReference } from './indexed-journal.js';
 import { inventoryOnceDurableDigest, inventoryOnceDurableObjectId } from './immutable-blob-store.js';
 import { INVENTORY_ONCE_HEAD_CLASS, InventoryOnceFenceKind } from './publication-documents.js';
 
@@ -22,19 +22,11 @@ export interface InventoryOnceWorldDeltaDocument {
   readonly nextRevision: number;
   /** Original authority time used for replay. */
   readonly recordedAtEpochMs: number;
-  /** Canonical accepted event, or literal JSON null. */
-  readonly eventJson: string;
-  /** Digest of the exact retained event JSON. */
+  /** Sequence of the published event, or zero without one. */
+  readonly recordSequence: number;
+  /** Digest of the event body kept by the journal, or an empty string without an event. */
   readonly eventSha256: string;
-  /** Count-book delta, or literal JSON null. */
-  readonly countDeltaJson: string;
-  /** Digest of the exact retained count delta JSON. */
-  readonly countDeltaSha256: string;
-  /** Reservation-book delta, or literal JSON null. */
-  readonly reservationDeltaJson: string;
-  /** Digest of the exact retained reservation delta JSON. */
-  readonly reservationDeltaSha256: string;
-  /** Exact state plan for bounded repair of the published revision. */
+  /** Inline repair plan, or only the lifecycle rows of a staged operation. */
   readonly stateChangesJson: string;
   /** Digest of the exact retained state plan JSON. */
   readonly stateChangesSha256: string;
@@ -54,13 +46,9 @@ export interface InventoryOnceWorldDeltaStageInput {
   readonly nextRevision: number;
   /** Original authority time used for replay. */
   readonly recordedAtEpochMs: number;
-  /** Selected event; eventless plans use the staged fence path. */
-  readonly event?: InventoryCommittedEvent | undefined;
-  /** Already accepted count-book changes. */
-  readonly countDelta?: object | undefined;
-  /** Already accepted reservation-book changes. */
-  readonly reservationDelta?: object | undefined;
-  /** Already accepted state repair plan. */
+  /** Body already stored by the journal; absent for an eventless operation. */
+  readonly event?: InventoryOnceJournalEventReference | undefined;
+  /** Accepted repair rows to retain with this operation. */
   readonly statePlan: object;
 }
 
@@ -130,18 +118,13 @@ export class InventoryOnceWorldDeltaDocuments {
 
   /** Produce the same immutable scalar row for both append and claimed staging. */
   private stageRow(input: InventoryOnceWorldDeltaStageInput): InventoryOnceAtomicDocument {
-    const eventJson = JSON.stringify(input.event ?? null);
-    const countDeltaJson = JSON.stringify(input.countDelta ?? null);
-    const reservationDeltaJson = JSON.stringify(input.reservationDelta ?? null);
     const stateChangesJson = JSON.stringify(input.statePlan);
     return {
       namespaceId: this.namespaceId, operationId: input.operationId,
       intentFingerprint: input.intentFingerprint, previousDeltaId: input.previousDeltaId,
       baseRevision: input.baseRevision, nextRevision: input.nextRevision,
       recordedAtEpochMs: input.recordedAtEpochMs,
-      eventJson, eventSha256: inventoryOnceDurableDigest(eventJson),
-      countDeltaJson, countDeltaSha256: inventoryOnceDurableDigest(countDeltaJson),
-      reservationDeltaJson, reservationDeltaSha256: inventoryOnceDurableDigest(reservationDeltaJson),
+      recordSequence: input.event?.recordSequence ?? 0, eventSha256: input.event?.eventSha256 ?? '',
       stateChangesJson, stateChangesSha256: inventoryOnceDurableDigest(stateChangesJson),
     };
   }
@@ -165,44 +148,43 @@ export class InventoryOnceWorldDeltaDocuments {
       JSON.stringify(this.decode(retained)) === JSON.stringify(this.decode(expected));
   }
 
-  /** Freeze the exact event and state plan, then append their pointer against the repaired head. */
-  async publishAppend<Roots extends object>(
-    head: InventoryOnceAppendHead,
-    event: InventoryCommittedEvent,
-    statePlan: {
+  /** Freeze one accepted operation, then append its pointer against the repaired head. */
+  async publishAppend<Roots extends object>({ head, statePlan, ...operation }: {
+    /** Repaired head against which the operation was planned. */
+    readonly head: InventoryOnceAppendHead;
+    /** Frozen operation retry identity. */
+    readonly operationId: string;
+    /** Intent frozen by the authority for this operation. */
+    readonly intentFingerprint: string;
+    /** Authority time associated with this attempt. */
+    readonly recordedAtEpochMs: number;
+    /** Body already stored by the journal; absent for an eventless operation. */
+    readonly event: InventoryOnceJournalEventReference | undefined;
+    /** Changed rows selected for repair. */
+    readonly statePlan: {
       /** Complete roots for the selected repair plan. */
       readonly roots: Roots;
-    },
-    intentFingerprint: string,
-    recordedAtEpochMs: number,
-  ): Promise<{
-    /** Exact committed event retained by the first valid stage. */
-    readonly event: InventoryCommittedEvent;
-    /** Original authority time associated with that event. */
-    readonly recordedAtEpochMs: number;
-  } | 'changed-plan' | 'contended'> {
-    const id = this.id(head.revision, event.operationId);
+    };
+  }): Promise<InventoryOnceWorldDeltaDocument | 'changed-plan' | 'contended'> {
+    const { operationId, intentFingerprint } = operation;
+    const id = this.id(head.revision, operationId);
     const row = this.stageRow({
-      operationId: event.operationId,
-      intentFingerprint,
+      ...operation,
       previousDeltaId: head.worldDeltaHeadId,
       baseRevision: head.revision,
       nextRevision: head.revision + 1,
-      recordedAtEpochMs,
-      event,
       statePlan,
     });
     // Seed both repair passes only with a confirmed create. A collision belongs to the first writer.
     if (await this.documents.create(INVENTORY_ONCE_WORLD_DELTA_FAMILY, id, row) === 'created')
       this.cachedDelta = { id, value: this.decode(row) };
     const retained = await this.readPublished(id);
-    if (retained.operationId !== event.operationId || retained.intentFingerprint !== intentFingerprint ||
+    if (retained.operationId !== operationId || retained.intentFingerprint !== intentFingerprint ||
         retained.previousDeltaId !== head.worldDeltaHeadId || retained.baseRevision !== head.revision ||
         retained.nextRevision !== head.revision + 1)
       return 'changed-plan';
     // The retry time is not part of the intent. Publish the immutable event and
     // repair plan chosen by the first stage, not a newly computed replacement.
-    const frozenEvent = JSON.parse(retained.eventJson) as InventoryCommittedEvent;
     const frozenPlan = JSON.parse(retained.stateChangesJson) as typeof statePlan;
 
     const published = await this.documents.compareAndSet(
@@ -220,13 +202,13 @@ export class InventoryOnceWorldDeltaDocuments {
       },
       {
         revision: head.revision + 1,
-        recordSequence: frozenEvent.recordSequence,
+        recordSequence: retained.recordSequence || head.recordSequence,
         worldRoot: '',
         stateRootsJson: JSON.stringify(frozenPlan.roots),
         worldDeltaHeadId: id,
         worldDeltaCount: head.worldDeltaCount + 1,
       },
     );
-    return published ? { event: frozenEvent, recordedAtEpochMs: retained.recordedAtEpochMs } : 'contended';
+    return published ? retained : 'contended';
   }
 }

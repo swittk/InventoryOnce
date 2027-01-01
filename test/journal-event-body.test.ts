@@ -1,0 +1,184 @@
+import { describe, expect, it } from 'vitest';
+import { InventoryDeficitPolicy, inventoryStockSelector, parseQuantity, stockAmount, type InventoryOnce } from '../src/index.js';
+import { createAtomicDocumentInventoryOnceDurableStorage, type InventoryOnceAtomicDocument, type InventoryOnceAtomicDocumentPort } from '../src/document-storage-api.js';
+import { InventoryDurableOperationState } from '../src/storage-api.js';
+import { clockAt, createTabletCatalog, createTestInventory, loosePosition, time0, time1, time2 } from './test-fixtures.js';
+
+/** Conditional writes that can stop one adapter without touching the durable rows. */
+type DocumentWrites = Pick<InventoryOnceAtomicDocumentPort, 'create' | 'compareAndSet'>;
+
+/** Small exact document store shared by independent adapters. */
+function documentStore() {
+  /** Rows by family, then deterministic id. */
+  const families = new Map<string, Map<string, InventoryOnceAtomicDocument>>();
+  /** Open one family on first use. */
+  const family = (name: string) => {
+    let rows = families.get(name);
+    if (!rows) families.set(name, rows = new Map());
+    return rows;
+  };
+  const documents: InventoryOnceAtomicDocumentPort = {
+    /** Maps need no physical schema. */
+    ensureClass: async () => {},
+    /** Read one exact row. */
+    read: async (name, id) => family(name).get(id),
+    /** Keep requested order and missing slots. */
+    readMany: async (name, ids) => ids.map(/** Read one requested slot. */ id => family(name).get(id)),
+    /** Select postings in their durable sequence order. */
+    readJournalPostings: async query => [...family('journal-posting').values()]
+      .filter(/** Apply the exact key and window. */ row => query.resourceKeys.includes(String(row.resourceKey)) &&
+        Number(row.recordSequence) >= query.from && Number(row.recordSequence) <= query.through)
+      .sort(/** Follow the requested direction. */ (a, b) => query.direction * (Number(a.recordSequence) - Number(b.recordSequence)))
+      .slice(0, query.limit),
+    /** Return a superset of live rows in key order; callers verify their own selection. */
+    readStateRecords: async query => [...family('state').values()]
+      .filter(/** Apply the filters these commands use. */ row => row.recordKind === query.recordKind && row.present === true &&
+        (query.afterKey === undefined || String(row.recordKey) > query.afterKey) &&
+        (query.itemId === undefined || row.itemId === query.itemId) &&
+        (query.itemRevisionIds === undefined || query.itemRevisionIds.includes(String(row.itemRevisionId))) &&
+        (query.placementNodeIds === undefined || query.placementNodeIds.includes(String(row.placementNodeId))) &&
+        (query.positionIds === undefined || query.positionIds.includes(String(row.positionId))) &&
+        (query.lotIdentities === undefined || query.lotIdentities.includes(String(row.lotIdentity))))
+      .sort(/** Use stable key order. */ (a, b) => String(a.recordKey) < String(b.recordKey) ? -1 : 1)
+      .slice(0, query.limit),
+    /** Insert only an absent row. */
+    create: async (name, id, row) => {
+      if (family(name).has(id)) return 'existing';
+      family(name).set(id, row);
+      return 'created';
+    },
+    /** Change a row only when every expected column still matches. */
+    compareAndSet: async (name, id, expected, replacement) => {
+      const row = family(name).get(id);
+      if (!row || Object.entries(expected).some(/** Find one changed column. */ ([key, value]) => row[key] !== value)) return false;
+      family(name).set(id, { ...row, ...replacement });
+      return true;
+    },
+  };
+  /** Open a new process over the same rows. */
+  const open = (writes: Partial<DocumentWrites> = {}) => {
+    const storage = createAtomicDocumentInventoryOnceDurableStorage({ namespaceId: 'bodies', documents: { ...documents, ...writes } });
+    return { storage, inventory: createTestInventory(storage, createTabletCatalog(), clockAt(time2), InventoryDeficitPolicy.Record) };
+  };
+  return { documents, family, families, open };
+}
+
+/** Stop at one numbered write, either before it happens or just after it is stored. */
+function stopAt(documents: DocumentWrites, stop: number, after: boolean) {
+  /** Writes attempted by this process. */
+  let writes = 0;
+  /** Count one write around its durable effect. */
+  async function write<T>(apply: () => Promise<T>): Promise<T> {
+    const selected = ++writes >= stop;
+    if (selected && !after) throw new Error('process stopped');
+    const result = await apply();
+    if (selected) throw new Error('process stopped');
+    return result;
+  }
+  return {
+    /** Whether the command reached the selected write. */
+    reached: () => writes >= stop,
+    /** Conditional writes of the stopped process. */
+    writes: {
+      create: (...input) => write(/** Store the selected row. */ () => documents.create(...input)),
+      compareAndSet: (...input) => write(/** Change the selected row. */ () => documents.compareAndSet(...input)),
+    } satisfies DocumentWrites,
+  };
+}
+
+/** Count the ten pieces already on the shelf. */
+const count = (inventory: InventoryOnce, operationId: string, pieces: string) => inventory.counts.replaceAbsolute({
+  countId: operationId + ':count', operationId, itemRevisionId: 'item-a-v2', occurredAtEpochMs: time1, reason: 'Shelf count',
+  selector: inventoryStockSelector('item-a', { placementNodeIds: ['shelf'] }),
+  observedMeasurements: { primary: { axisId: 'pieces', quantity: parseQuantity(pieces, 'piece') }, independent: [] },
+});
+
+/** Ordinary commands covering event-only, lifecycle-only and combined publications. */
+const commands: Readonly<Record<string, (inventory: InventoryOnce, operationId: string) => Promise<unknown>>> = {
+  receipt: (inventory, operationId) => inventory.stock.receive({
+    operationId, occurredAtEpochMs: time1, to: loosePosition('shelf'), amount: stockAmount('3', 'piece'),
+  }),
+  'matching count': (inventory, operationId) => count(inventory, operationId, '10'),
+  'adjusting count': (inventory, operationId) => count(inventory, operationId, '8'),
+  reservation: (inventory, operationId) => inventory.reservations.reserve({
+    operationId, reservationId: operationId + ':claim', itemRevisionId: 'item-a-v2', createdAtEpochMs: time2,
+    selector: inventoryStockSelector('item-a', { placementNodeIds: ['shelf'] }), requested: parseQuantity('2', 'piece'),
+  }),
+};
+
+/** Start with ten pieces on one shelf. */
+const stockShelf = (inventory: InventoryOnce) => inventory.stock.receive({
+  operationId: 'opening', occurredAtEpochMs: time0, to: loosePosition('shelf'), amount: stockAmount('10', 'piece'),
+});
+
+it('stores each event body once and publishes ordinary counts without a staged plan', async () => {
+  const store = documentStore();
+  const { inventory, storage } = store.open();
+  await stockShelf(inventory);
+  const blobs = store.family('blob').size;
+  for (const [name, run] of Object.entries(commands)) await run(inventory, name);
+  expect(store.family('blob').size).toBe(blobs);
+  const world = await storage.readWorld();
+  for (const event of Object.values(world.projection.events)) {
+    const holders: string[] = [];
+    for (const [name, rows] of store.families) for (const row of rows.values())
+      if (Object.values(row).includes(JSON.stringify(event))) holders.push(name);
+    expect(holders).toEqual(['journal-event']);
+  }
+  for (const name of ['world-delta', 'history']) for (const row of store.family(name).values())
+    expect(JSON.stringify(row)).not.toContain('stockEffects');
+  expect(await store.open().storage.readWorld()).toEqual(world);
+});
+
+describe.each(Object.keys(commands))('interrupted %s', name => {
+  it.each([false, true])('recovers one publication from every write (after the write: %s)', async after => {
+    for (let stop = 1; ; stop++) {
+      const store = documentStore();
+      await stockShelf(store.open().inventory);
+      const stopped = stopAt(store.documents, stop, after);
+      await commands[name]!(store.open(stopped.writes).inventory, 'target').catch(/** Only the selected stop may fail it. */ (error: unknown) => {
+        if (!stopped.reached()) throw error;
+      });
+      const finished = !stopped.reached();
+      // Another command takes the next sequence unless the interrupted one had already been published.
+      // It also stops, as soon as its head is selected and before it can index its own event.
+      await expect(store.open({
+        /** Select the peer publication, then lose the process. */
+        compareAndSet: async (family, id, expected, replacement) => {
+          const changed = await store.documents.compareAndSet(family, id, expected, replacement);
+          if (changed && replacement.worldDeltaHeadId !== undefined) throw new Error('process stopped');
+          return changed;
+        },
+      }).inventory.stock.receive({
+        operationId: 'peer', occurredAtEpochMs: time1, to: loosePosition('other'), amount: stockAmount('1', 'piece'),
+      })).rejects.toThrow('process stopped');
+      // A third process stores its event body and stops. The live retry must still publish its own.
+      await expect(store.open({
+        /** Lose the process before its operation is frozen. */
+        create: async (family, id, row) => {
+          if (family === 'world-delta') throw new Error('process stopped');
+          return store.documents.create(family, id, row);
+        },
+      }).inventory.stock.receive({
+        operationId: 'abandoned', occurredAtEpochMs: time1, to: loosePosition('other'), amount: stockAmount('5', 'piece'),
+      })).rejects.toThrow('process stopped');
+      await commands[name]!(store.open().inventory, 'target');
+      const { storage, inventory } = store.open();
+      const world = await storage.readWorld();
+      const operation = await storage.readOperation('target');
+      expect(operation?.state).toBe(InventoryDurableOperationState.Completed);
+      const events = Object.values(world.projection.events);
+      expect(events.map(/** Every accepted command has one event at most. */ event => event.operationId).sort())
+        .toEqual(operation?.event ? ['opening', 'peer', 'target'] : ['opening', 'peer']);
+      expect(events.map(/** Sequences stay contiguous. */ event => event.recordSequence).sort())
+        .toEqual(events.map(/** Start at one. */ (_event, index) => index + 1));
+      // Exact journal reads use the sequence slot, which an unpublished writer may have filled first.
+      const indexed = await inventory.read.eventsById(events.map(/** Read every accepted event. */ event => event.eventId));
+      expect(indexed).toEqual(new Map(events.map(/** Index the replayed facts alike. */ event => [event.eventId, event])));
+      if (operation?.event) expect(world.projection.events[operation.event.eventId]).toEqual(operation.event);
+      if (name.endsWith('count')) expect(world.counts.counts['target:count']?.status).toBe('completed');
+      if (name === 'reservation') expect(world.reservations.reservations['target:claim']).toBeDefined();
+      if (finished) break;
+    }
+  });
+});

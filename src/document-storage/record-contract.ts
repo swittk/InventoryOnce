@@ -137,12 +137,8 @@ export const InventoryOnceWorldDeltaFields: InventoryOnceAtomicClassFields = {
   baseRevision: "Number",
   nextRevision: "Number",
   recordedAtEpochMs: "Number",
-  eventJson: "String",
+  recordSequence: "Number",
   eventSha256: "String",
-  countDeltaJson: "String",
-  countDeltaSha256: "String",
-  reservationDeltaJson: "String",
-  reservationDeltaSha256: "String",
   stateChangesJson: "String",
   stateChangesSha256: "String",
 };
@@ -199,19 +195,14 @@ export type InventoryOnceWorldDeltaType = {
   readonly nextRevision: number;
   /** Durable clock instant frozen before the first write. */
   readonly recordedAtEpochMs: number;
-  /** Exact committed core event, or JSON null for an eventless operation. */
-  readonly eventJson: string;
-  /** Digest of the exact optional event bytes. */
+  /** Sequence of the event this operation published, or zero without one. */
+  readonly recordSequence: number;
+  /** Digest naming the event body at that sequence, or an empty string without an event. */
   readonly eventSha256: string;
-  /** Core-owned count row and lifecycle operation, or JSON null. */
-  readonly countDeltaJson: string;
-  /** Digest of the count lifecycle facts. */
-  readonly countDeltaSha256: string;
-  /** Core-owned reservation row and immutable lifecycle evidence, or JSON null. */
-  readonly reservationDeltaJson: string;
-  /** Digest of the reservation facts. */
-  readonly reservationDeltaSha256: string;
-  /** Exact changed current rows, frozen before publication for crash repair. */
+  /**
+   * Changed current rows frozen before publication. An inline publication repairs from them.
+   * A staged one has its own paged plan and keeps only the count and reservation rows that replay needs.
+   */
   readonly stateChangesJson: string;
   /** Digest of every changed row in the repair plan. */
   readonly stateChangesSha256: string;
@@ -286,12 +277,8 @@ export function decodeInventoryOnceWorldDelta(
     baseRevision: readRevision(raw, "baseRevision"),
     nextRevision: readRevision(raw, "nextRevision"),
     recordedAtEpochMs: readStoredNumber(raw, "recordedAtEpochMs"),
-    eventJson: readStoredString(raw, "eventJson"),
+    recordSequence: readRevision(raw, "recordSequence"),
     eventSha256: readStoredString(raw, "eventSha256"),
-    countDeltaJson: readStoredString(raw, "countDeltaJson"),
-    countDeltaSha256: readStoredString(raw, "countDeltaSha256"),
-    reservationDeltaJson: readStoredString(raw, "reservationDeltaJson"),
-    reservationDeltaSha256: readStoredString(raw, "reservationDeltaSha256"),
     stateChangesJson: readStoredString(raw, "stateChangesJson"),
     stateChangesSha256: readStoredString(raw, "stateChangesSha256"),
   };

@@ -6,7 +6,7 @@ import { cloneInventorySparseRecord, freezeInventoryOwnedValue, setInventorySpar
 import { retainedInventoryOperation, stampInventoryOperationReplay } from '../operation-replay.js';
 import { InventoryDocumentPublicationRepair } from './publication-repair.js';
 import { applyInventoryDocumentStatePlan } from './state-plan-repair.js';
-import { InventoryOnceIndexedJournal } from './indexed-journal.js';
+import { InventoryOnceIndexedJournal, type InventoryOnceJournalEventReference } from './indexed-journal.js';
 import {
   InventoryOncePublicationDocuments,
   InventoryOnceFenceKind,
@@ -16,7 +16,7 @@ import {
   INVENTORY_ONCE_HISTORY_CLASS,
   type InventoryOnceRetainedTerminalReceipt,
 } from './publication-documents.js';
-import { InventoryOnceWorldDeltaDocuments, INVENTORY_ONCE_WORLD_DELTA_FAMILY } from './world-delta-documents.js';
+import { InventoryOnceWorldDeltaDocuments, INVENTORY_ONCE_WORLD_DELTA_FAMILY, type InventoryOnceWorldDeltaDocument } from './world-delta-documents.js';
 import {
   createInventoryOnceImmutableBlobStore,
   inventoryOnceDurableDigest,
@@ -342,16 +342,19 @@ export function createAtomicDocumentInventoryOnceDurableStorage<CountEvidence = 
  * Retain one published reservation change. Admission checked it against the placement topology of its own
  * revision, which later moves can change, so replay must not judge selector containment again.
  */
-function replayReservationDelta(
+function replayReservationOperation(
   base: InventoryReservationBook,
-  { reservation, operation }: InventoryReservationBookDelta,
+  operation: InventoryReservationOperation,
 ): InventoryReservationBook {
   const reservations = cloneInventorySparseRecord(base.reservations);
-  setInventorySparseRecordValue(reservations, reservation.reservationId, reservation);
+  setInventorySparseRecordValue(reservations, operation.reservationId, operation.reservationAfter);
   const operations = cloneInventorySparseRecord(base.operations);
   setInventorySparseRecordValue(operations, operation.operationId, operation);
   return { reservations, operations };
 }
+
+/** State rows that also carry the lifecycle facts replayed into an explicit world. */
+const lifecycleKinds: ReadonlySet<string> = new Set([StateKind.Count, StateKind.CountOperation, StateKind.ReservationOperation]);
 
 /** Match the coordinator's stage order. Eventless plans already have both event flags. */
 const operationStages = [
@@ -466,13 +469,51 @@ interface InventoryOnceOperationFenceInput {
 interface InventoryOnceDeltaFacts {
   /** Optional accepted physical or catalogue event. */
   readonly event?: InventoryCommittedEvent;
-  /** Optional count state and immutable lifecycle operation. */
-  readonly countDelta?: InventoryCountBookDelta;
-  /** Optional reservation row and immutable lifecycle operation. */
-  readonly reservationDelta?: InventoryReservationBookDelta;
+  /** Count after its operation; absent when the operation left the row unchanged. */
+  readonly count?: InventoryCount;
+  /** Optional immutable count lifecycle operation. */
+  readonly countOperation?: InventoryCountBookDelta['operation'];
+  /** Optional immutable reservation operation, including its resulting claim. */
+  readonly reservationOperation?: InventoryReservationOperation;
 }
 
-/** Compact terminal operation payload stored in immutable history. */
+/** Result of one inline append. Lifecycle facts are present only while they are still current. */
+interface InventoryOnceNativePublication extends InventoryOnceDeltaFacts {
+  /** Completed operation, including the event that was actually published. */
+  readonly operation: InventoryOnceOperationHistoryPayload;
+  /** Whether an earlier publication answered this request. */
+  readonly replayed: boolean;
+}
+
+/** Progress kept only for an operation that never published. */
+interface InventoryOnceAbortedOperation {
+  /** Event the journal never received. */
+  readonly event?: InventoryCommittedEvent;
+  /** Whether the event component had been staged. */
+  readonly eventWritten: boolean;
+  /** Whether the projection component had been staged. */
+  readonly projectionWritten: boolean;
+  /** Whether reservations had been staged. */
+  readonly reservationsWritten: boolean;
+  /** Whether counts had been staged. */
+  readonly countsWritten: boolean;
+  /** Whether the receipt had been staged. */
+  readonly receiptWritten: boolean;
+}
+
+/** Stored terminal payload. Identity, intent and outcome are columns of the same row. */
+interface InventoryOnceStoredOperationHistory extends Partial<InventoryOnceJournalEventReference> {
+  /** Base published revision. */
+  readonly baseRevision: number;
+  /** Durable record time. */
+  readonly recordedAtEpochMs: number;
+  /** Frozen replay receipt. */
+  readonly receipt: InventoryOperationReceipt;
+  /** Present only on an abort. A completion finished every stage and its event is in the journal. */
+  readonly aborted?: InventoryOnceAbortedOperation;
+}
+
+/** Terminal operation rebuilt from its immutable history row and journal event. */
 interface InventoryOnceOperationHistoryPayload {
   /** Public operation identity. */
   readonly operationId: string;
@@ -734,61 +775,68 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
   }
 
   /** Decode only the immutable core facts owned by one published revision. */
-  private factsFromWorldDelta(row: InventoryOnceWorldDeltaType): InventoryOnceDeltaFacts {
+  private factsFromWorldDelta(
+    row: InventoryOnceWorldDeltaDocument,
+    event: InventoryCommittedEvent | undefined
+  ): InventoryOnceDeltaFacts {
     if (
-      inventoryOnceDurableDigest(row.eventJson) !== row.eventSha256 ||
-      inventoryOnceDurableDigest(row.countDeltaJson) !== row.countDeltaSha256 ||
-      inventoryOnceDurableDigest(row.reservationDeltaJson) !== row.reservationDeltaSha256
-    ) {
-      throw new Error('InventoryOnce native operation has corrupt event or lifecycle facts.');
-    }
-    const event = JSON.parse(row.eventJson) as InventoryCommittedEvent | null;
-    const countDelta = JSON.parse(row.countDeltaJson) as InventoryCountBookDelta | null;
-    const reservationDelta = JSON.parse(
-      row.reservationDeltaJson
-    ) as InventoryReservationBookDelta | null;
-    if (
-      event !== null &&
-      (event.operationId !== row.operationId ||
-        event.recordedAtEpochMs !== row.recordedAtEpochMs ||
-        !isEligibleWorldDeltaEvent(event))
+      event === undefined
+        ? row.recordSequence !== 0
+        : event.operationId !== row.operationId ||
+          event.recordedAtEpochMs !== row.recordedAtEpochMs ||
+          !isEligibleWorldDeltaEvent(event)
     ) {
       throw new Error('Invalid durable InventoryOnce native event.');
     }
-    if (countDelta !== null && countDelta.operation.operationId !== row.operationId) {
-      throw new Error('InventoryOnce native count operation identity disagrees with its receipt.');
-    }
-    if (reservationDelta !== null && reservationDelta.operation.operationId !== row.operationId) {
-      throw new Error('InventoryOnce native reservation identity disagrees with its receipt.');
+    let count: InventoryCount | undefined;
+    let countOperation: InventoryCountBookDelta['operation'] | undefined;
+    let reservationOperation: InventoryReservationOperation | undefined;
+    const { rows } = JSON.parse(row.stateChangesJson) as Pick<InventoryOnceStatePlan, 'rows'>;
+    for (const { recordKind, recordKey, payloadJson } of rows) {
+      if (recordKind === StateKind.Count) count = JSON.parse(payloadJson) as InventoryCount;
+      else if (recordKey !== row.operationId) continue;
+      else if (recordKind === StateKind.CountOperation)
+        countOperation = JSON.parse(payloadJson) as InventoryCountBookDelta['operation'];
+      else if (recordKind === StateKind.ReservationOperation)
+        reservationOperation = JSON.parse(payloadJson) as InventoryReservationOperation;
     }
     // An unchanged catalogue declaration retains its receipt without physical or lifecycle facts.
     return {
-      ...(event === null ? {} : { event }),
-      ...(countDelta === null ? {} : { countDelta }),
-      ...(reservationDelta === null ? {} : { reservationDelta }),
+      ...(event === undefined ? {} : { event }),
+      ...(count === undefined ? {} : { count }),
+      ...(countOperation === undefined ? {} : { countOperation }),
+      ...(reservationOperation === undefined ? {} : { reservationOperation }),
     };
   }
 
+  /** Read the journal body named by one native append. */
+  private async eventFromWorldDelta(
+    row: InventoryOnceWorldDeltaDocument
+  ): Promise<InventoryCommittedEvent | undefined> {
+    return row.recordSequence === 0 ? undefined : (await this.journal.readBodies([row]))[0];
+  }
+
   /** Exact native replay payload, before or after a later explicit checkpoint. */
-  private operationFromWorldDelta(row: InventoryOnceWorldDeltaType): InventoryDurableOperation {
-    const { event, countDelta, reservationDelta } = this.factsFromWorldDelta(row);
-    const receipt: InventoryOperationReceipt = {
-      operationId: row.operationId,
-      recordedAtEpochMs: row.recordedAtEpochMs,
-      worldRevision: row.nextRevision,
-      ...(event === undefined ? {} : { eventId: event.eventId }),
-      ...(countDelta === undefined ? {} : { countId: countDelta.count.countId }),
-      ...(reservationDelta === undefined
-        ? {}
-        : { reservationId: reservationDelta.reservation.reservationId }),
-    };
+  private operationFromWorldDelta(
+    row: InventoryOnceWorldDeltaDocument,
+    { event, countOperation, reservationOperation }: InventoryOnceDeltaFacts
+  ): InventoryOnceOperationHistoryPayload {
     return {
       operationId: row.operationId,
       intentFingerprint: row.intentFingerprint,
       baseRevision: row.baseRevision,
       recordedAtEpochMs: row.recordedAtEpochMs,
       state: InventoryDurableOperationState.Completed,
-      receipt,
+      receipt: {
+        operationId: row.operationId,
+        recordedAtEpochMs: row.recordedAtEpochMs,
+        worldRevision: row.nextRevision,
+        ...(event === undefined ? {} : { eventId: event.eventId }),
+        ...(countOperation === undefined ? {} : { countId: countOperation.countId }),
+        ...(reservationOperation === undefined
+          ? {}
+          : { reservationId: reservationOperation.reservationId }),
+      },
       ...(event === undefined ? {} : { event }),
       eventWritten: true,
       projectionWritten: true,
@@ -1191,17 +1239,9 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
     const { event, statePlan } = planned;
     const completeState = await this.extendEventPlan(head.revision, event, statePlan);
     if (!completeState) return undefined;
-    const compact = this.failpoint ? undefined : await this.compactRepairPlan(event, completeState);
-    if (compact) {
-      return this.publishWorldDelta({
-        head,
-        event,
-        statePlan: compact,
-        state: attempt?.state,
-        intentFingerprint: input.intentFingerprint,
-        recordedAtEpochMs: input.recordedAtEpochMs,
-      });
-    }
+    const compact = this.failpoint ? undefined : await this.compactRepairPlan(completeState);
+    if (compact)
+      return publishedStockEvent(await this.publishWorldDelta({ ...input, head, event, statePlan: compact, state: attempt?.state }));
     const plan: InventoryOnceSegmentedOperationPlan = {
       format: 'inventoryonce-segmented-plan-v1',
       baseCatalogRoot: head.catalogRoot,
@@ -1319,20 +1359,9 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
       onWorldProjectionRequired?.();
       return undefined;
     }
-    const compact = genesis.rows.length === 0 &&
-      event.kind !== InventoryEventKind.Transformation &&
-      (event.lotDefinitions?.length ?? 0) === 0 && !this.failpoint
-      ? await this.compactRepairPlan(event, statePlan) : undefined;
-    if (compact) {
-      return this.publishWorldDelta({
-        head,
-        event,
-        statePlan: compact,
-        state: attempt?.state,
-        intentFingerprint: input.intentFingerprint,
-        recordedAtEpochMs: input.recordedAtEpochMs,
-      });
-    }
+    const compact = genesis.rows.length === 0 && !this.failpoint ? await this.compactRepairPlan(statePlan) : undefined;
+    if (compact)
+      return publishedStockEvent(await this.publishWorldDelta({ ...input, head, event, statePlan: compact, state: attempt?.state }));
     // Larger selected batches use the same staged owner and chunked immutable plan as other native operations.
     const plan: InventoryOnceSegmentedOperationPlan = {
       format: 'inventoryonce-segmented-plan-v1',
@@ -1770,6 +1799,17 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
     const statePlan =
       event === undefined ? combined : await this.extendEventPlan(head.revision, event, combined);
     if (!statePlan) return undefined;
+    const compact = genesis.rows.length === 0 && !this.failpoint ? await this.compactRepairPlan(statePlan) : undefined;
+    if (compact) {
+      if (!(await this.operationIdentityIsFree(head, input.operationId, event))) return undefined;
+      const published = await this.publishWorldDelta({ ...input, head, event, statePlan: compact, state: attempt?.state });
+      if (published === undefined) return undefined;
+      const { operation: { receipt, event: publishedEvent }, reservationOperation, replayed } = published;
+      const reservation = reservationOperation?.reservationAfter ??
+        (await this.readSegmentedReservationState({ reservationId: delta.reservation.reservationId })).reservation;
+      if (!reservation) throw new Error('InventoryOnce published reservation is missing.');
+      return { receipt, reservation, ...(publishedEvent === undefined ? {} : { event: publishedEvent }), replayed };
+    }
     const plan: InventoryOnceSegmentedOperationPlan = {
       format: 'inventoryonce-segmented-plan-v1',
       baseCatalogRoot: head.catalogRoot,
@@ -1921,6 +1961,16 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
         ? combined
         : await this.extendEventPlan(head.revision, event, combined, countEvidence);
     if (!statePlan) return undefined;
+    const compact = genesis.rows.length === 0 && !this.failpoint ? await this.compactRepairPlan(statePlan) : undefined;
+    if (compact) {
+      if (!(await this.operationIdentityIsFree(head, input.operationId, event))) return undefined;
+      const published = await this.publishWorldDelta({ ...input, head, event, statePlan: compact, state: attempt?.state });
+      if (published === undefined) return undefined;
+      const { operation: { receipt, event: publishedEvent }, count: current, replayed } = published;
+      const count = current ?? (await this.readSegmentedCountState({ countId })).count;
+      if (count === undefined) throw new Error('InventoryOnce published count is missing.');
+      return { receipt, count, ...(publishedEvent === undefined ? {} : { event: publishedEvent }), replayed };
+    }
     const plan: InventoryOnceSegmentedOperationPlan = {
       format: 'inventoryonce-segmented-plan-v1',
       baseCatalogRoot: head.catalogRoot,
@@ -2022,6 +2072,23 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
     }, plan, state);
   }
 
+  /** An accepted event can own an operation id without a terminal receipt. */
+  private async operationIdentityIsFree(
+    head: InventoryOnceHeadState,
+    operationId: string,
+    event: InventoryCommittedEvent | undefined
+  ): Promise<boolean> {
+    if ((await this.journal.findEventByOperationId(operationId, head.recordSequence)) === undefined) return true;
+    // Keep a peer's applying fence and a moved head ahead of the identity check.
+    const current = await this.readHead();
+    if (current.fenceKind !== InventoryOnceFenceKind.None)
+      assertHeadCanClaimOperation(current, head.revision);
+    // An eventless plan cannot take the operation id of an accepted kernel event.
+    if (current.revision === head.revision && event === undefined)
+      throw new Error('InventoryOnce operationId has a different retained intent.');
+    return false;
+  }
+
   /** Retain one native plan behind the same Applying fence used by generic repair. */
   private async beginSegmentedOperation(
     head: InventoryOnceHeadState,
@@ -2032,19 +2099,8 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
   ): Promise<InventoryOnceHeadState | false | undefined> {
     // readClaim checked the receipt after capturing this fence epoch. Any intervening
     // claim, even an abort without a revision change, invalidates the CAS below.
-    if (
-      !operationPostingChecked && (await this.journal.findEventByOperationId(operationId, head.recordSequence)) !== undefined
-    ) {
-      // Keep a peer's applying fence and a moved head ahead of the identity check.
-      const current = await this.readHead();
-      if (current.fenceKind !== InventoryOnceFenceKind.None)
-        assertHeadCanClaimOperation(current, head.revision);
-      if (current.revision !== head.revision) return undefined;
-      // An eventless plan cannot take the operation id of an accepted kernel event.
-      if (plan.event === undefined)
-        throw new Error('InventoryOnce operationId has a different retained intent.');
+    if (!operationPostingChecked && !(await this.operationIdentityIsFree(head, operationId, plan.event)))
       return undefined;
-    }
     if (
       plan.event !== undefined &&
       (await this.journal.findEventById(plan.event.eventId, head.recordSequence)) !== undefined
@@ -2377,12 +2433,14 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
     }
   }
 
-  /** Publish one immutable event and exact changed-row plan with a single head CAS. */
+  /** Publish one optional immutable event and exact changed-row plan with a single head CAS. */
   private async publishWorldDelta(input: {
     /** Exact repaired head against which the public reducer planned. */
     readonly head: InventoryOnceHeadState;
-    /** Accepted immutable native event. */
-    readonly event: InventoryCommittedEvent;
+    /** Public retry identity. */
+    readonly operationId: string;
+    /** Accepted immutable native event, absent for lifecycle-only work. */
+    readonly event: InventoryCommittedEvent | undefined;
     /** Changed indexed values and their resulting component commitments. */
     readonly statePlan: InventoryOnceStatePlan;
     /** Only matching predecessor slots can skip an optimistic state write lookup. */
@@ -2391,22 +2449,16 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
     readonly intentFingerprint: string;
     /** Durable time frozen by the core clock. */
     readonly recordedAtEpochMs: number;
-  }): Promise<CommitInventorySegmentedStockEventResult | undefined> {
-    const { head, event, statePlan, intentFingerprint, recordedAtEpochMs } = input;
+  }): Promise<InventoryOnceNativePublication | undefined> {
+    const { head, operationId, event, statePlan, intentFingerprint, recordedAtEpochMs } = input;
+    let reference: InventoryOnceJournalEventReference | undefined;
     let previous: InventoryOnceHeadState | undefined;
     for (let observed = head; ; previous = observed, observed = await this.readHead()) {
       // readClaim checked the first epoch. A lost CAS requires a new lookup even at the same revision.
-      const retained = previous && await this.readOperationHistory(event.operationId);
+      const retained = previous && await this.readOperationHistory(operationId);
       if (retained) {
         assertOperationHistoryIntent(retained, intentFingerprint);
-        if (retained.event)
-          return {
-            worldRevision: retained.receipt.worldRevision,
-            recordedAtEpochMs: retained.recordedAtEpochMs,
-            event: retained.event,
-            replayed: true,
-          };
-        return undefined;
+        return { operation: retained, replayed: true };
       }
       if (previous) {
         if (observed.fenceKind !== InventoryOnceFenceKind.None)
@@ -2414,20 +2466,28 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
         // Different work can take and release a fence without changing this plan.
         if (observed.revision !== previous.revision || observed.fenceEpoch === previous.fenceEpoch)
           return undefined;
-      } else if (await this.journal.findEventById(event.eventId, head.recordSequence)) {
+      } else if (event && await this.journal.findEventById(event.eventId, head.recordSequence)) {
         // Check the captured prefix only after resolving exact operation
         // ownership. The same head CAS still excludes later publications.
         throw new Error('InventoryOnce eventId already belongs to a retained event.');
       }
-      const publication = await this.worldDeltas.publishAppend(
-        observed, event, statePlan, intentFingerprint, recordedAtEpochMs
-      );
+      // The journal keeps the only full body. Store it before anything durable refers to it.
+      reference ??= event && await this.journal.prepare(event);
+      const publication = await this.worldDeltas.publishAppend({
+        head: observed, operationId, intentFingerprint, recordedAtEpochMs, event: reference, statePlan,
+      });
       if (publication === 'changed-plan') return undefined;
       if (publication !== 'contended') {
-        await this.publicationRepair.repair(await this.readHeadUninitialized(),
+        const facts = this.factsFromWorldDelta(publication, await this.eventFromWorldDelta(publication));
+        const current = await this.publicationRepair.repair(await this.readHeadUninitialized(),
           /** A newer peer publication must never inherit this attempt's row observations. */
           current => this.applyPublishedState(current, undefined, current.revision === head.revision + 1 ? input.state : undefined));
-        return { worldRevision: head.revision + 1, ...publication, replayed: false };
+        return {
+          // A later publication can already have changed this count or claim. Callers then read the current row.
+          ...(current.revision === publication.nextRevision ? facts : {}),
+          operation: this.operationFromWorldDelta(publication, facts),
+          replayed: false,
+        };
       }
     }
   }
@@ -3019,10 +3079,9 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
       baseRevision: head.fenceBaseRevision,
       nextRevision: plan.receipt.worldRevision,
       recordedAtEpochMs: head.fenceRecordedAt,
-      event: plan.event,
-      countDelta: plan.countDelta,
-      reservationDelta: plan.reservationDelta,
-      statePlan: plan.statePlan,
+      event: plan.event && this.journal.reference(plan.event),
+      // The claimed plan repairs every row. World replay needs only the lifecycle facts.
+      statePlan: { rows: plan.statePlan.rows.filter(/** Keep the count and reservation evidence. */ ({ recordKind }) => lifecycleKinds.has(recordKind)) },
     };
     let fresh: Awaited<ReturnType<typeof this.persistStatePlan>> | undefined;
     if (head.worldWritten && !head.worldPublished &&
@@ -3748,14 +3807,20 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
         );
       }
       const ordered = reversed.reverse();
-      const facts = ordered.map(/** Project the selected row for this bounded operation. */ (row) => this.factsFromWorldDelta(row));
+      const bodies = await this.journal.readBodies(ordered.filter(/** Eventless operations have no body. */ (row) => row.recordSequence !== 0));
+      let body = 0;
+      const facts = ordered.map(/** Project the selected row for this bounded operation. */ (row) =>
+        this.factsFromWorldDelta(row, row.recordSequence === 0 ? undefined : bodies[body++]));
       const committed = facts.flatMap(/** Expand the retained rows represented by the selected entries for this bounded operation. */ ({ event }) => (event === undefined ? [] : [event]));
       let counts = world.counts;
       let reservations = world.reservations;
-      for (const { countDelta, reservationDelta } of facts) {
-        if (countDelta) counts = applyInventoryCountBookDelta(counts, countDelta);
-        if (reservationDelta)
-          reservations = replayReservationDelta(reservations, reservationDelta);
+      for (const { count, countOperation, reservationOperation } of facts) {
+        if (countOperation)
+          counts = applyInventoryCountBookDelta(counts, {
+            count: count ?? counts.counts[countOperation.countId]!, operation: countOperation,
+          });
+        if (reservationOperation)
+          reservations = replayReservationOperation(reservations, reservationOperation);
       }
       const catalogSnapshot =
         world.catalogCommitment === head.catalogRoot
@@ -3848,25 +3913,13 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
       case InventoryOnceFenceKind.None:
         if (head.worldDeltaHeadId) {
           const row = await this.worldDeltas.readPublished(head.worldDeltaHeadId);
-          const operation = this.operationFromWorldDelta(row);
+          const event = await this.eventFromWorldDelta(row);
+          if (!event) throw new Error('InventoryOnce published operation lost its journal event.');
           // Keep the native receipt under its operation key before advancing the journal prefix.
           // Future canonical publication never needs to walk the old delta chain to preserve retries.
-          await this.writeOperationHistory({
-            operationId: operation.operationId,
-            intentFingerprint: operation.intentFingerprint,
-            baseRevision: operation.baseRevision,
-            recordedAtEpochMs: operation.recordedAtEpochMs,
-            state: InventoryDurableOperationState.Completed,
-            receipt: operation.receipt,
-            ...(operation.event === undefined ? {} : { event: operation.event }),
-            eventWritten: true,
-            projectionWritten: true,
-            reservationsWritten: true,
-            countsWritten: true,
-            receiptWritten: true,
-            worldPublished: true,
-          });
-          events = [operation.event!];
+          await this.writeOperationHistory(
+            this.operationFromWorldDelta(row, this.factsFromWorldDelta(row, event)), row);
+          events = [event];
         } else if (head.journalIndexedThrough === 0) {
           // Only a deliberately seeded genesis world can start with a nonempty journal.
           const seed = await this.blobs.get<InventoryWorldState>(
@@ -3909,14 +3962,9 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
     return previous;
   }
 
-  /** Use the inline append only when event, roots, rows and frozen predecessors all fit. */
-  private async compactRepairPlan(
-    event: InventoryCommittedEvent,
-    plan: InventoryOnceStatePlan,
-  ): Promise<InventoryOnceStatePlan | undefined> {
-    const budget = 128000 - Buffer.byteLength(JSON.stringify(event)) -
-      Buffer.byteLength(',"roots":') - Buffer.byteLength(JSON.stringify(plan.roots));
-    if (budget <= 0) return undefined;
+  /** Use the inline append only when roots, rows and frozen predecessors all fit. */
+  private async compactRepairPlan(plan: InventoryOnceStatePlan): Promise<InventoryOnceStatePlan | undefined> {
+    const budget = 128000 - Buffer.byteLength(',"roots":') - Buffer.byteLength(JSON.stringify(plan.roots));
     const capture = this.extension?.beforeStatePage ? this.capturePagePredecessors.bind(this) : undefined;
     for await (const { page, bytes } of inventoryOnceStatePlanPages(plan.rows, budget, capture)) {
       // The first split or indivisible wide row already rules out a compact publication.
@@ -3965,6 +4013,9 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
       const row = await this.worldDeltas.readPublished(head.worldDeltaHeadId);
       if (row.baseRevision !== head.stateIndexedRevision || row.nextRevision !== head.revision)
         throw new Error('InventoryOnce native state repair skipped a revision.');
+      // Journal repair never sees an eventless append, so its receipt is retained here before any row changes.
+      if (row.recordSequence === 0)
+        await this.writeOperationHistory(this.operationFromWorldDelta(row, this.factsFromWorldDelta(row, undefined)));
       plan = JSON.parse(row.stateChangesJson) as InventoryOnceStatePlan;
     } else {
       throw new Error('InventoryOnce current state has no published repair evidence.');
@@ -4099,13 +4150,33 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
     return migrationFromHistory(history);
   }
 
-  /** Read one compact terminal operation history row. */
+  /** Read one compact terminal operation row and the journal event it names. */
   private async readOperationHistory(
     operationId: string
   ): Promise<InventoryOnceOperationHistoryPayload | undefined> {
-    return this.publicationDocuments.readTerminalReceipt(
+    const retained = await this.publicationDocuments.readTerminalReceiptEvidence<InventoryOnceStoredOperationHistory>(
       InventoryOnceHistoryKind.Operation, operationId,
     );
+    if (retained === undefined) return undefined;
+    const { baseRevision, recordedAtEpochMs, receipt, recordSequence, eventSha256, aborted } = retained.payload;
+    const shared = { operationId, intentFingerprint: retained.intent, baseRevision, recordedAtEpochMs, receipt };
+    if (aborted) return { ...shared, state: InventoryDurableOperationState.Aborted, ...aborted, worldPublished: false };
+    let event: InventoryCommittedEvent | undefined;
+    if (recordSequence !== undefined && eventSha256 !== undefined) {
+      [event] = await this.journal.readBodies([{ recordSequence, eventSha256 }]);
+      if (!event) throw new Error('InventoryOnce operation receipt lost its journal event.');
+    }
+    return {
+      ...shared,
+      state: InventoryDurableOperationState.Completed,
+      ...(event === undefined ? {} : { event }),
+      eventWritten: true,
+      projectionWritten: true,
+      reservationsWritten: true,
+      countsWritten: true,
+      receiptWritten: true,
+      worldPublished: true,
+    };
   }
 
   /** Read one compact terminal migration history row. */
@@ -4117,16 +4188,28 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
     );
   }
 
-  /** Write one immutable compact operation history row. */
+  /** Write one immutable compact operation row. A published event stays in the journal only. */
   private writeOperationHistory(
-    payload: InventoryOnceOperationHistoryPayload
-  ): Promise<InventoryOnceRetainedTerminalReceipt<InventoryOnceOperationHistoryPayload>> {
+    operation: InventoryOnceOperationHistoryPayload,
+    body: InventoryOnceJournalEventReference | undefined = operation.event && this.journal.reference(operation.event)
+  ): Promise<InventoryOnceRetainedTerminalReceipt<InventoryOnceStoredOperationHistory>> {
+    const { baseRevision, recordedAtEpochMs, receipt, event } = operation;
+    let evidence: Partial<InventoryOnceStoredOperationHistory> = {};
+    if (operation.state === InventoryDurableOperationState.Aborted) {
+      const { eventWritten, projectionWritten, reservationsWritten, countsWritten, receiptWritten } = operation;
+      evidence = {
+        aborted: {
+          ...(event === undefined ? {} : { event }),
+          eventWritten, projectionWritten, reservationsWritten, countsWritten, receiptWritten,
+        },
+      };
+    } else if (body) evidence = { recordSequence: body.recordSequence, eventSha256: body.eventSha256 };
     return this.publicationDocuments.writeTerminalReceipt({
       kind: InventoryOnceHistoryKind.Operation,
-      entityId: payload.operationId,
-      intent: payload.intentFingerprint,
-      state: payload.state,
-      payload,
+      entityId: operation.operationId,
+      intent: operation.intentFingerprint,
+      state: operation.state,
+      payload: { baseRevision, recordedAtEpochMs, receipt, ...evidence },
     });
   }
 
@@ -4423,6 +4506,16 @@ function operationHistoryFromHead(
     receiptWritten: head.receiptWritten,
     worldPublished: head.worldPublished,
   };
+}
+
+/** Expose the stock result only for an operation that retained an event. */
+function publishedStockEvent(
+  published: InventoryOnceNativePublication | undefined
+): CommitInventorySegmentedStockEventResult | undefined {
+  const event = published?.operation.event;
+  if (!published || !event) return undefined;
+  const { receipt, recordedAtEpochMs } = published.operation;
+  return { worldRevision: receipt.worldRevision, recordedAtEpochMs, event, replayed: published.replayed };
 }
 
 /** Commit one natively planned event with the replay evidence a reseeded world restores it from. */

@@ -25,6 +25,7 @@ import type {
   InventoryOnceAtomicClassFields,
   InventoryOnceAtomicDocument,
   InventoryOnceIndexedJournalPort,
+  InventoryOncePublicationDocumentPort,
 } from './document-port.js';
 import { inventoryOnceDurableDigest, inventoryOnceDurableObjectId } from './immutable-blob-store.js';
 import {
@@ -62,6 +63,30 @@ interface JournalTimes {
   /** Latest durable clock time. */
   readonly recordedEnd: number;
 }
+
+/** One event body with the prefix it extends. */
+interface PreparedJournalEvent {
+  /** Event exactly as its stored JSON reads back. */
+  readonly event: InventoryCommittedEvent;
+  /** Complete stored row. */
+  readonly row: InventoryOnceAtomicDocument & JournalTimes & {
+    /** Digest naming this exact body. */
+    readonly eventDigest: string;
+  };
+  /** Time range before this event. */
+  readonly previous: JournalTimes;
+}
+
+/** Exact body selected by a published operation. */
+export interface InventoryOnceJournalEventReference {
+  /** Sequence assigned to the event. */
+  readonly recordSequence: number;
+  /** Digest of its stored JSON. */
+  readonly eventSha256: string;
+}
+
+/** Bodies read together when an explicit world replays many operations. */
+const EVENT_BODY_BATCH = 64;
 
 /** Before the first append neither time domain constrains a search. */
 const emptyTimes: JournalTimes = {
@@ -136,10 +161,16 @@ export class InventoryOnceIndexedJournal {
     return (await this.timesThrough(sequence)).occurrenceBound;
   }
 
+  /** Body written by this adapter and not yet appended. */
+  private prepared: PreparedJournalEvent & {
+    /** False when another writer occupied the sequence first. */
+    readonly inPlace: boolean;
+  } | undefined;
+
   /** Bind the posting index to one portable document namespace. */
   constructor(
     /** Portable row storage with bounded posting reads. */
-    private readonly documents: InventoryOnceIndexedJournalPort,
+    private readonly documents: InventoryOnceIndexedJournalPort & InventoryOncePublicationDocumentPort,
     /** Stable isolated inventory stream. */
     private readonly namespaceId: string
   ) {}
@@ -161,6 +192,97 @@ export class InventoryOnceIndexedJournal {
     return inventoryOnceDurableObjectId(
       JSON.stringify(['inventory-journal', this.namespaceId, sequence])
     );
+  }
+
+  /** A losing writer can already occupy the sequence. Its competitor keeps the body here until it is published. */
+  private contendedEventId(sequence: number, digest: string): string {
+    return inventoryOnceDurableObjectId(
+      JSON.stringify(['inventory-journal-contended', this.namespaceId, sequence, digest])
+    );
+  }
+
+  /** Encode one event and extend the times of its immutable prefix. */
+  private async encode(event: InventoryCommittedEvent): Promise<PreparedJournalEvent> {
+    // Never infer the entire prefix from the last event. A late receipt can predate any earlier row.
+    const previous = await this.timesThrough(event.recordSequence - 1);
+    let occurrenceStart = Math.min(previous.occurrenceStart, event.occurredAtEpochMs,
+      event.correctionReplacement?.occurredAtEpochMs ?? Infinity);
+    for (const assertion of event.historicalRepair?.assertions ?? [])
+      occurrenceStart = Math.min(occurrenceStart, assertion.event.occurredAtEpochMs);
+    const eventJson = JSON.stringify(event);
+    return {
+      event: JSON.parse(eventJson) as InventoryCommittedEvent,
+      previous,
+      row: {
+        namespaceId: this.namespaceId,
+        recordSequence: event.recordSequence,
+        eventJson,
+        eventDigest: inventoryOnceDurableDigest(eventJson),
+        occurrenceStart,
+        occurrenceBound: extendInventoryOccurrenceBound(previous.occurrenceBound, event),
+        recordedStart: Math.min(previous.recordedStart, event.recordedAtEpochMs),
+        recordedEnd: Math.max(previous.recordedEnd, event.recordedAtEpochMs),
+      },
+    };
+  }
+
+  /** Name the exact body the journal stores for this event, without writing it. */
+  reference(event: InventoryCommittedEvent): InventoryOnceJournalEventReference {
+    return { recordSequence: event.recordSequence, eventSha256: inventoryOnceDurableDigest(JSON.stringify(event)) };
+  }
+
+  /**
+   * Store the only full body of an event before its publication is attempted.
+   * Nothing reads beyond the published sequence, so a body whose operation loses stays invisible.
+   */
+  async prepare(event: InventoryCommittedEvent): Promise<InventoryOnceJournalEventReference> {
+    const prepared = await this.encode(event);
+    const { recordSequence } = event;
+    const { row } = prepared;
+    const id = this.eventId(recordSequence);
+    const inPlace = await this.documents.create(INVENTORY_ONCE_JOURNAL_EVENT_FAMILY, id, row) === 'created' ||
+      (await this.documents.read(INVENTORY_ONCE_JOURNAL_EVENT_FAMILY, id))?.eventDigest === row.eventDigest;
+    if (!inPlace)
+      await this.createRow(INVENTORY_ONCE_JOURNAL_EVENT_FAMILY, this.contendedEventId(recordSequence, row.eventDigest), row);
+    this.prepared = { ...prepared, inPlace };
+    return { recordSequence, eventSha256: row.eventDigest };
+  }
+
+  /** Read exact bodies in order, including one that is published but not yet indexed. */
+  async readBodies(
+    references: readonly InventoryOnceJournalEventReference[]
+  ): Promise<(InventoryCommittedEvent | undefined)[]> {
+    const prepared = this.prepared;
+    if (prepared && references.length === 1 && references[0]!.eventSha256 === prepared.row.eventDigest) return [prepared.event];
+    const events: (InventoryCommittedEvent | undefined)[] = [];
+    for (let start = 0; start < references.length; start += EVENT_BODY_BATCH) {
+      const batch = references.slice(start, start + EVENT_BODY_BATCH);
+      const rows = await this.documents.readMany(
+        INVENTORY_ONCE_JOURNAL_EVENT_FAMILY,
+        batch.map(/** Read each published sequence directly. */ ({ recordSequence }) => this.eventId(recordSequence))
+      );
+      for (const [index, { recordSequence, eventSha256 }] of batch.entries()) {
+        let row = rows[index];
+        // Only the last publication can still have a competitor in its place.
+        if (row?.eventDigest !== eventSha256)
+          row = await this.documents.read(INVENTORY_ONCE_JOURNAL_EVENT_FAMILY, this.contendedEventId(recordSequence, eventSha256));
+        events.push(row === undefined ? undefined : this.decode(row, recordSequence));
+      }
+    }
+    return events;
+  }
+
+  /** Put a published body at its sequence, replacing a writer that can no longer publish there. */
+  private async storePublished(row: PreparedJournalEvent['row'], sequence: number): Promise<void> {
+    const id = this.eventId(sequence);
+    if (await this.documents.create(INVENTORY_ONCE_JOURNAL_EVENT_FAMILY, id, row) === 'created') return;
+    const retained = (await this.documents.read(INVENTORY_ONCE_JOURNAL_EVENT_FAMILY, id))?.eventDigest;
+    if (retained === row.eventDigest) return;
+    if (typeof retained === 'string' &&
+        await this.documents.compareAndSet(INVENTORY_ONCE_JOURNAL_EVENT_FAMILY, id, { eventDigest: retained }, row)) return;
+    // Another worker can finish the same repair first.
+    if ((await this.documents.read(INVENTORY_ONCE_JOURNAL_EVENT_FAMILY, id))?.eventDigest !== row.eventDigest)
+      throw new Error('InventoryOnce committed journal row disagrees with its retained identity.');
   }
 
   /** Create a committed row once; a resumed publication may repeat the identical write. */
@@ -326,34 +448,19 @@ export class InventoryOnceIndexedJournal {
       for (const key of inventoryEventResourceKeys(assertion.event)) keys.add(key);
       for (const key of inventoryEventDependencyIndexKeys(assertion.event)) keys.add(key);
     }
-    // Never infer the entire prefix from the last event. A late receipt can predate any earlier row.
-    const previous = await this.timesThrough(event.recordSequence - 1);
+    // The publisher usually stored this body before its head moved. Nothing can have replaced it since.
+    const prepared = this.prepared?.event === event ? this.prepared : undefined;
+    const { row, previous } = prepared ?? await this.encode(event);
     for (const key of inventoryDisplacedEventKeys({
       event, occurrenceBound: previous.occurrenceBound,
       ...(root === undefined ? {} : {
         root: { event: root, occurrenceBound: await this.occurrenceBoundThrough(root.recordSequence - 1) },
       }),
     })) keys.add(key);
-    let occurrenceStart = Math.min(previous.occurrenceStart, event.occurredAtEpochMs,
-      event.correctionReplacement?.occurredAtEpochMs ?? Infinity);
-    for (const assertion of event.historicalRepair?.assertions ?? [])
-      occurrenceStart = Math.min(occurrenceStart, assertion.event.occurredAtEpochMs);
-    const times: JournalTimes = {
-      occurrenceStart,
-      occurrenceBound: extendInventoryOccurrenceBound(previous.occurrenceBound, event),
-      recordedStart: Math.min(previous.recordedStart, event.recordedAtEpochMs),
-      recordedEnd: Math.max(previous.recordedEnd, event.recordedAtEpochMs),
-    };
-    const eventJson = JSON.stringify(event);
-    await this.createRow(INVENTORY_ONCE_JOURNAL_EVENT_FAMILY, this.eventId(event.recordSequence), {
-      namespaceId: this.namespaceId,
-      recordSequence: event.recordSequence,
-      eventJson,
-      eventDigest: inventoryOnceDurableDigest(eventJson),
-      ...times,
-    });
+    if (!prepared?.inPlace) await this.storePublished(row, event.recordSequence);
+    this.prepared = undefined;
     this.indexedThrough = event.recordSequence;
-    this.times = times;
+    this.times = row;
     // An exact position posting also answers balance questions without a second row or event read.
     const movements = new Map<string, string>();
     for (const [positionId, movement] of inventoryEventPositionMovements(event))
