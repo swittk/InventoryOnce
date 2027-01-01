@@ -4,15 +4,15 @@
     "callableFields": 25,
     "callbackArgumentFields": 545,
     "callbackResultFields": 499,
-    "fields": 3420,
-    "inputFields": 2718,
+    "fields": 3423,
+    "inputFields": 2720,
     "nullableFields": 9,
-    "optionalFields": 1310,
-    "outputFields": 1414,
+    "optionalFields": 1311,
+    "outputFields": 1416,
     "recursiveTypeReferences": 6,
     "truncatedTypes": 0,
     "types": 614,
-    "undefinedFields": 23
+    "undefinedFields": 24
   },
   "entries": {
     "AbandonInventoryCountInput.book": {
@@ -18189,6 +18189,30 @@
       "optional": false,
       "rationale": "This field changes or observes the abstract catalogue, resource, reservation, count, traceability, migration, authority, or publication state."
     },
+    "InMemoryInventoryDurableStorage.countsBySource": {
+      "allowsNull": false,
+      "allowsUndefined": false,
+      "callSignatures": [],
+      "callable": false,
+      "classification": "abstract-semantic",
+      "declaration": "src/storage.ts",
+      "directions": [
+        "output"
+      ],
+      "discoveredType": "Map<string, Map<string, InventoryCount>>",
+      "executableEvidence": [
+        "test/formal-storage-refinement.test.ts",
+        "test/storage-conformance.test.ts"
+      ],
+      "formalModels": [
+        "InventoryOperation",
+        "PublishedHeadCAS",
+        "RepairLiveness"
+      ],
+      "gaps": [],
+      "optional": false,
+      "rationale": "This field changes or observes the abstract catalogue, resource, reservation, count, traceability, migration, authority, or publication state."
+    },
     "InMemoryInventoryDurableStorage.embodimentNodeIds": {
       "allowsNull": false,
       "allowsUndefined": false,
@@ -32449,6 +32473,30 @@
       "gaps": [],
       "optional": true,
       "rationale": "This field changes or observes the abstract catalogue, resource, reservation, count, traceability, migration, authority, or publication state."
+    },
+    "InventoryEventQuery.movedPlacementNodeIds": {
+      "allowsNull": false,
+      "allowsUndefined": false,
+      "callSignatures": [],
+      "callable": false,
+      "classification": "identity/retry-semantic",
+      "declaration": "src/event-query.ts",
+      "directions": [
+        "input"
+      ],
+      "discoveredType": "readonly string[]",
+      "executableEvidence": [
+        "test/formal-implementation-refinement.test.ts",
+        "test/formal-implementation-conformance.test.ts"
+      ],
+      "formalModels": [
+        "HistoricalRepair",
+        "CorrectionHistory",
+        "PublishedHeadCAS"
+      ],
+      "gaps": [],
+      "optional": true,
+      "rationale": "Exact identity, revision, token, sequence, digest, or replay field selects/fences a modeled fact and prevents changed-intent aliasing."
     },
     "InventoryEventQuery.occurredFromEpochMs": {
       "allowsNull": false,
@@ -75125,6 +75173,31 @@
       "optional": false,
       "rationale": "This field changes or observes the abstract catalogue, resource, reservation, count, traceability, migration, authority, or publication state."
     },
+    "NormalizedInventoryEventQuery.movedPlacementNodeIds": {
+      "allowsNull": false,
+      "allowsUndefined": true,
+      "callSignatures": [],
+      "callable": false,
+      "classification": "identity/retry-semantic",
+      "declaration": "src/event-query.ts",
+      "directions": [
+        "input",
+        "output"
+      ],
+      "discoveredType": "ReadonlySet<string> | undefined",
+      "executableEvidence": [
+        "test/formal-implementation-refinement.test.ts",
+        "test/formal-implementation-conformance.test.ts"
+      ],
+      "formalModels": [
+        "HistoricalRepair",
+        "CorrectionHistory",
+        "PublishedHeadCAS"
+      ],
+      "gaps": [],
+      "optional": false,
+      "rationale": "Exact identity, revision, token, sequence, digest, or replay field selects/fences a modeled fact and prevents changed-intent aliasing."
+    },
     "NormalizedInventoryEventQuery.occurredFromEpochMs": {
       "allowsNull": false,
       "allowsUndefined": false,
@@ -82396,5 +82469,5 @@
     ],
     "truncatedTypes": []
   },
-  "surfaceSha256": "add8cbaaf45a86b7cb468b6f616e6a9fb3984e6dfc3d35594cb1f31c1010a610"
+  "surfaceSha256": "87639374b3e7703a14d91b68ae45edb16b7a0e58e743cd67e61f33553fe80917"
 }
