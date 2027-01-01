@@ -11744,10 +11744,10 @@
               "column": 92,
               "file": "test/scoped-stock-planning.test.ts",
               "hasBody": true,
-              "id": "test/scoped-stock-planning.test.ts:314537:<anonymous@5034>",
+              "id": "test/scoped-stock-planning.test.ts:314662:<anonymous@5037>",
               "kind": "ArrowFunction",
-              "line": 5034,
-              "name": "<anonymous@5034>",
+              "line": 5037,
+              "name": "<anonymous@5037>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -12980,10 +12980,10 @@
               "column": 92,
               "file": "test/scoped-stock-planning.test.ts",
               "hasBody": true,
-              "id": "test/scoped-stock-planning.test.ts:314537:<anonymous@5034>",
+              "id": "test/scoped-stock-planning.test.ts:314662:<anonymous@5037>",
               "kind": "ArrowFunction",
-              "line": 5034,
-              "name": "<anonymous@5034>",
+              "line": 5037,
+              "name": "<anonymous@5037>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -19604,10 +19604,10 @@
               "column": 82,
               "file": "test/scoped-stock-planning.test.ts",
               "hasBody": true,
-              "id": "test/scoped-stock-planning.test.ts:337234:<anonymous@5374>",
+              "id": "test/scoped-stock-planning.test.ts:337359:<anonymous@5377>",
               "kind": "ArrowFunction",
-              "line": 5374,
-              "name": "<anonymous@5374>",
+              "line": 5377,
+              "name": "<anonymous@5377>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -36896,10 +36896,10 @@
               "column": 180,
               "file": "test/scoped-stock-planning.test.ts",
               "hasBody": true,
-              "id": "test/scoped-stock-planning.test.ts:438536:<anonymous@7200>",
+              "id": "test/scoped-stock-planning.test.ts:438661:<anonymous@7203>",
               "kind": "ArrowFunction",
-              "line": 7200,
-              "name": "<anonymous@7200>",
+              "line": 7203,
+              "name": "<anonymous@7203>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -38057,10 +38057,10 @@
               "column": 73,
               "file": "test/scoped-stock-planning.test.ts",
               "hasBody": true,
-              "id": "test/scoped-stock-planning.test.ts:310996:<anonymous@4976>",
+              "id": "test/scoped-stock-planning.test.ts:311121:<anonymous@4979>",
               "kind": "ArrowFunction",
-              "line": 4976,
-              "name": "<anonymous@4976>",
+              "line": 4979,
+              "name": "<anonymous@4979>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -51465,10 +51465,10 @@
               "column": 177,
               "file": "test/scoped-stock-planning.test.ts",
               "hasBody": true,
-              "id": "test/scoped-stock-planning.test.ts:426219:<anonymous@7038>",
+              "id": "test/scoped-stock-planning.test.ts:426344:<anonymous@7041>",
               "kind": "ArrowFunction",
-              "line": 7038,
-              "name": "<anonymous@7038>",
+              "line": 7041,
+              "name": "<anonymous@7041>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -58799,10 +58799,10 @@
               "column": 180,
               "file": "test/scoped-stock-planning.test.ts",
               "hasBody": true,
-              "id": "test/scoped-stock-planning.test.ts:438536:<anonymous@7200>",
+              "id": "test/scoped-stock-planning.test.ts:438661:<anonymous@7203>",
               "kind": "ArrowFunction",
-              "line": 7200,
-              "name": "<anonymous@7200>",
+              "line": 7203,
+              "name": "<anonymous@7203>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -78008,10 +78008,10 @@
               "column": 180,
               "file": "test/scoped-stock-planning.test.ts",
               "hasBody": true,
-              "id": "test/scoped-stock-planning.test.ts:438536:<anonymous@7200>",
+              "id": "test/scoped-stock-planning.test.ts:438661:<anonymous@7203>",
               "kind": "ArrowFunction",
-              "line": 7200,
-              "name": "<anonymous@7200>",
+              "line": 7203,
+              "name": "<anonymous@7203>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -81647,10 +81647,10 @@
               "column": 98,
               "file": "test/journal-event-body.test.ts",
               "hasBody": true,
-              "id": "test/journal-event-body.test.ts:20763:<anonymous@338>",
+              "id": "test/journal-event-body.test.ts:20905:<anonymous@341>",
               "kind": "ArrowFunction",
-              "line": 338,
-              "name": "<anonymous@338>",
+              "line": 341,
+              "name": "<anonymous@341>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -81790,10 +81790,10 @@
               "column": 98,
               "file": "test/journal-event-body.test.ts",
               "hasBody": true,
-              "id": "test/journal-event-body.test.ts:20763:<anonymous@338>",
+              "id": "test/journal-event-body.test.ts:20905:<anonymous@341>",
               "kind": "ArrowFunction",
-              "line": 338,
-              "name": "<anonymous@338>",
+              "line": 341,
+              "name": "<anonymous@341>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -84576,10 +84576,10 @@
               "column": 98,
               "file": "test/journal-event-body.test.ts",
               "hasBody": true,
-              "id": "test/journal-event-body.test.ts:20763:<anonymous@338>",
+              "id": "test/journal-event-body.test.ts:20905:<anonymous@341>",
               "kind": "ArrowFunction",
-              "line": 338,
-              "name": "<anonymous@338>",
+              "line": 341,
+              "name": "<anonymous@341>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -89238,10 +89238,10 @@
               "column": 177,
               "file": "test/scoped-stock-planning.test.ts",
               "hasBody": true,
-              "id": "test/scoped-stock-planning.test.ts:426219:<anonymous@7038>",
+              "id": "test/scoped-stock-planning.test.ts:426344:<anonymous@7041>",
               "kind": "ArrowFunction",
-              "line": 7038,
-              "name": "<anonymous@7038>",
+              "line": 7041,
+              "name": "<anonymous@7041>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -89370,10 +89370,10 @@
               "column": 177,
               "file": "test/scoped-stock-planning.test.ts",
               "hasBody": true,
-              "id": "test/scoped-stock-planning.test.ts:426219:<anonymous@7038>",
+              "id": "test/scoped-stock-planning.test.ts:426344:<anonymous@7041>",
               "kind": "ArrowFunction",
-              "line": 7038,
-              "name": "<anonymous@7038>",
+              "line": 7041,
+              "name": "<anonymous@7041>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -93255,10 +93255,10 @@
               "column": 82,
               "file": "test/scoped-stock-planning.test.ts",
               "hasBody": true,
-              "id": "test/scoped-stock-planning.test.ts:465760:<anonymous@7664>",
+              "id": "test/scoped-stock-planning.test.ts:465885:<anonymous@7667>",
               "kind": "ArrowFunction",
-              "line": 7664,
-              "name": "<anonymous@7664>",
+              "line": 7667,
+              "name": "<anonymous@7667>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -96011,10 +96011,10 @@
               "column": 3,
               "file": "test/scoped-stock-planning.test.ts",
               "hasBody": true,
-              "id": "test/scoped-stock-planning.test.ts:470565:<anonymous@7754>",
+              "id": "test/scoped-stock-planning.test.ts:470690:<anonymous@7757>",
               "kind": "ArrowFunction",
-              "line": 7754,
-              "name": "<anonymous@7754>",
+              "line": 7757,
+              "name": "<anonymous@7757>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -101259,10 +101259,10 @@
               "column": 98,
               "file": "test/journal-event-body.test.ts",
               "hasBody": true,
-              "id": "test/journal-event-body.test.ts:20763:<anonymous@338>",
+              "id": "test/journal-event-body.test.ts:20905:<anonymous@341>",
               "kind": "ArrowFunction",
-              "line": 338,
-              "name": "<anonymous@338>",
+              "line": 341,
+              "name": "<anonymous@341>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -104218,10 +104218,10 @@
               "column": 87,
               "file": "test/journal-event-body.test.ts",
               "hasBody": true,
-              "id": "test/journal-event-body.test.ts:18434:<anonymous@298>",
+              "id": "test/journal-event-body.test.ts:18576:<anonymous@301>",
               "kind": "ArrowFunction",
-              "line": 298,
-              "name": "<anonymous@298>",
+              "line": 301,
+              "name": "<anonymous@301>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -118132,10 +118132,10 @@
               "column": 117,
               "file": "test/scoped-stock-planning.test.ts",
               "hasBody": true,
-              "id": "test/scoped-stock-planning.test.ts:478544:<anonymous@7909>",
+              "id": "test/scoped-stock-planning.test.ts:478669:<anonymous@7912>",
               "kind": "ArrowFunction",
-              "line": 7909,
-              "name": "<anonymous@7909>",
+              "line": 7912,
+              "name": "<anonymous@7912>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -121779,10 +121779,10 @@
               "column": 87,
               "file": "test/journal-event-body.test.ts",
               "hasBody": true,
-              "id": "test/journal-event-body.test.ts:18434:<anonymous@298>",
+              "id": "test/journal-event-body.test.ts:18576:<anonymous@301>",
               "kind": "ArrowFunction",
-              "line": 298,
-              "name": "<anonymous@298>",
+              "line": 301,
+              "name": "<anonymous@301>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -121917,10 +121917,10 @@
               "column": 87,
               "file": "test/journal-event-body.test.ts",
               "hasBody": true,
-              "id": "test/journal-event-body.test.ts:18434:<anonymous@298>",
+              "id": "test/journal-event-body.test.ts:18576:<anonymous@301>",
               "kind": "ArrowFunction",
-              "line": 298,
-              "name": "<anonymous@298>",
+              "line": 301,
+              "name": "<anonymous@301>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -125008,10 +125008,10 @@
               "column": 92,
               "file": "test/scoped-stock-planning.test.ts",
               "hasBody": true,
-              "id": "test/scoped-stock-planning.test.ts:314537:<anonymous@5034>",
+              "id": "test/scoped-stock-planning.test.ts:314662:<anonymous@5037>",
               "kind": "ArrowFunction",
-              "line": 5034,
-              "name": "<anonymous@5034>",
+              "line": 5037,
+              "name": "<anonymous@5037>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -125466,10 +125466,10 @@
               "column": 92,
               "file": "test/scoped-stock-planning.test.ts",
               "hasBody": true,
-              "id": "test/scoped-stock-planning.test.ts:314537:<anonymous@5034>",
+              "id": "test/scoped-stock-planning.test.ts:314662:<anonymous@5037>",
               "kind": "ArrowFunction",
-              "line": 5034,
-              "name": "<anonymous@5034>",
+              "line": 5037,
+              "name": "<anonymous@5037>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -128984,10 +128984,10 @@
               "column": 82,
               "file": "test/scoped-stock-planning.test.ts",
               "hasBody": true,
-              "id": "test/scoped-stock-planning.test.ts:337234:<anonymous@5374>",
+              "id": "test/scoped-stock-planning.test.ts:337359:<anonymous@5377>",
               "kind": "ArrowFunction",
-              "line": 5374,
-              "name": "<anonymous@5374>",
+              "line": 5377,
+              "name": "<anonymous@5377>",
               "reason": "external-callback-dispatch"
             },
             {
