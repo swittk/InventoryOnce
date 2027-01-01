@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   InventoryAuthorityActivationKind,
   InventoryAuthorityCreateResult,
@@ -228,6 +228,43 @@ describe("portable InventoryOnce authority controller", () => {
       revision: Number.MAX_SAFE_INTEGER,
       mode: InventoryAuthorityMode.Legacy,
     });
+  });
+
+  it("opens a live stream with one fresh read and no speculative create", async () => {
+    const database = new TestAuthorityDatabase();
+    const namespaceId = "authority-open:primary";
+    const writer = createInventoryAuthorityControl({ store: new TestAuthorityStore(database), namespaceId });
+    const peer = createInventoryAuthorityControl({ store: new TestAuthorityStore(database), namespaceId });
+    const [created, observed] = await Promise.all([writer.read(), peer.read()]);
+    expect(observed).toEqual(created);
+
+    const store = new TestAuthorityStore(database);
+    const reads = vi.spyOn(store, "read");
+    const creates = vi.spyOn(store, "create");
+    const reopened = createInventoryAuthorityControl({ store, namespaceId });
+    expect(await reopened.read()).toEqual(created);
+    expect(reads).toHaveBeenCalledTimes(1);
+    const updated = await writer.certifyAdapter({ certificationDigest: "adapter-v1", certifiedAtEpochMs: time0 });
+    expect(await reopened.read()).toEqual(updated);
+    expect(reads).toHaveBeenCalledTimes(2);
+    database.document = undefined;
+    await expect(reopened.read()).rejects.toThrow("authority control row is missing");
+    expect(creates).not.toHaveBeenCalled();
+  });
+
+  it("does not turn a delayed first miss into a new Legacy row after another read opened the stream", async () => {
+    const database = new TestAuthorityDatabase();
+    const store = new TestAuthorityStore(database);
+    const authority = createInventoryAuthorityControl({ store, namespaceId: "authority-race:primary" });
+    const creates = vi.spyOn(store, "create");
+    vi.spyOn(store, "read").mockImplementationOnce(async () => {
+      // The second read completes before the original miss is delivered.
+      await authority.read();
+      database.document = undefined;
+      return undefined;
+    });
+    await expect(authority.read()).rejects.toThrow("authority control row is missing");
+    expect(creates).toHaveBeenCalledTimes(1);
   });
 
   it("observes initialization failure before first use without swallowing it", async () => {

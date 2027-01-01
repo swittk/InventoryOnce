@@ -4,11 +4,11 @@
     "callableFields": 43,
     "callbackArgumentFields": 597,
     "callbackResultFields": 624,
-    "fields": 3467,
+    "fields": 3468,
     "inputFields": 2745,
     "nullableFields": 9,
     "optionalFields": 1330,
-    "outputFields": 1425,
+    "outputFields": 1426,
     "recursiveTypeReferences": 6,
     "truncatedTypes": 0,
     "types": 626,
@@ -20872,6 +20872,28 @@
       "gaps": [],
       "optional": false,
       "rationale": "Exact identity, revision, token, sequence, digest, or replay field selects/fences a modeled fact and prevents changed-intent aliasing."
+    },
+    "InventoryAuthorityControl.opened": {
+      "allowsNull": false,
+      "allowsUndefined": false,
+      "callSignatures": [],
+      "callable": false,
+      "classification": "abstract-semantic",
+      "declaration": "src/authority.ts",
+      "directions": [
+        "output"
+      ],
+      "discoveredType": "boolean",
+      "executableEvidence": [
+        "test/formal-implementation-refinement.test.ts",
+        "test/authority.test.ts"
+      ],
+      "formalModels": [
+        "AuthorityWriterFence"
+      ],
+      "gaps": [],
+      "optional": false,
+      "rationale": "This field changes or observes the abstract catalogue, resource, reservation, count, traceability, migration, authority, or publication state."
     },
     "InventoryAuthorityControl.ready": {
       "allowsNull": false,
@@ -83883,5 +83905,5 @@
     ],
     "truncatedTypes": []
   },
-  "surfaceSha256": "9c4af0d845a2efbd6f19bc069e90a7f41442ac8f84a651af3dd2a09898b66031"
+  "surfaceSha256": "260af5e59f8ee4e7647d1994857c38b3ad4e3599310c9f7c1016ad72685ddd1b"
 }

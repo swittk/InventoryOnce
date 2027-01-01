@@ -346,14 +346,16 @@ export class InventoryAuthorityControl
   private readonly store: InventoryAuthorityStateStore;
   /** Stable inventory stream namespace. */
   private readonly namespaceId: string;
-  /** Shared row initialization. */
+  /** Shared schema preparation. */
   private readonly ready: Promise<void>;
+  /** A disappearing authority row must never silently reset a live stream to Legacy. */
+  private opened = false;
 
   /** Bind one stable inventory stream. */
   constructor(store: InventoryAuthorityStateStore, namespaceId: string) {
     this.namespaceId = requireText(namespaceId, "namespaceId");
     this.store = store;
-    this.ready = this.initialize();
+    this.ready = this.ensureSchema();
     // Observe boot-time storage failure immediately while preserving the rejected promise for callers.
     void this.ready.catch(
       /** Observe the rejection without converting the stored ready promise. */
@@ -364,9 +366,16 @@ export class InventoryAuthorityControl
   /** Read the current primary-stored state. */
   async read(): Promise<InventoryAuthorityState> {
     await this.ready;
-    const row = await this.store.read();
+    // Another first reader can open this stream while our lookup is pending.
+    const opening = !this.opened;
+    let row = await this.store.read();
+    if (row === undefined && opening) {
+      // A delayed miss must not recreate a row that this controller has already seen.
+      row = this.opened ? await this.store.read() : await this.createLegacyRow();
+    }
     if (row === undefined)
       throw new Error("InventoryOnce authority control row is missing.");
+    this.opened = true;
     return parseState(row, this.namespaceId);
   }
 
@@ -1208,8 +1217,8 @@ export class InventoryAuthorityControl
     );
   }
 
-  /** Ensure the durable class and default legacy row exist. */
-  private async initialize(): Promise<void> {
+  /** Prepare the durable schema without speculatively writing to an existing stream. */
+  private async ensureSchema(): Promise<void> {
     await this.store.ensure({
       namespaceId: "String",
       revision: "Number",
@@ -1235,6 +1244,10 @@ export class InventoryAuthorityControl
       compatibilityProjectionStatus: "String",
       compatibilityProjectionError: "String",
     });
+  }
+
+  /** Create only on first-use absence. Read the winner if another opener got there first. */
+  private async createLegacyRow(): Promise<InventoryAuthorityDocument | undefined> {
     const initial = stateDocument({
       namespaceId: this.namespaceId,
       revision: 0,
@@ -1262,14 +1275,8 @@ export class InventoryAuthorityControl
       compatibilityProjectionError: "",
     });
     const result = await this.store.create(initial);
-    if (result === InventoryAuthorityCreateResult.Existing) {
-      const row = await this.store.read();
-      if (row === undefined || row.namespaceId !== this.namespaceId) {
-        throw new Error(
-          "InventoryOnce authority row identity does not match its namespace."
-        );
-      }
-    }
+    this.opened = true;
+    return result === InventoryAuthorityCreateResult.Created ? initial : this.store.read();
   }
 }
 

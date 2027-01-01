@@ -3,8 +3,8 @@
     "authorityMethods": 14,
     "callAndConstructSignatures": 779,
     "classMethods": 144,
-    "compilerCallGraphCallables": 9718,
-    "compilerCallGraphEdges": 28869,
+    "compilerCallGraphCallables": 9722,
+    "compilerCallGraphEdges": 28880,
     "compilerCallGraphTestRoots": 90,
     "compilerCallGraphUnresolvedApis": 0,
     "compilerCallGraphWitnessedApis": 779,
@@ -15,7 +15,7 @@
     "kernelCallables": 231,
     "maximumTypeDepth": 16,
     "migrationCallables": 15,
-    "reachableFields": 3467,
+    "reachableFields": 3468,
     "reachableTypes": 626,
     "recursiveTypeReferences": 6,
     "rootCallables": 114,
@@ -67,9 +67,9 @@
               "column": 3,
               "file": "src/authority.ts",
               "hasBody": true,
-              "id": "src/authority.ts:33254:activate",
+              "id": "src/authority.ts:33720:activate",
               "kind": "MethodDeclaration",
-              "line": 869,
+              "line": 878,
               "name": "activate",
               "reason": "resolved-call"
             }
@@ -78,9 +78,9 @@
             "column": 3,
             "file": "src/authority.ts",
             "hasBody": true,
-            "id": "src/authority.ts:33254:activate",
+            "id": "src/authority.ts:33720:activate",
             "kind": "MethodDeclaration",
-            "line": 869,
+            "line": 878,
             "name": "activate"
           },
           "test": "test/authority-durable-shape.test.ts"
@@ -104,9 +104,9 @@
           "column": 3,
           "file": "src/authority.ts",
           "hasBody": true,
-          "id": "src/authority.ts:33254:activate",
+          "id": "src/authority.ts:33720:activate",
           "kind": "MethodDeclaration",
-          "line": 869,
+          "line": 878,
           "name": "activate"
         }
       ],
@@ -236,9 +236,9 @@
               "column": 3,
               "file": "src/authority.ts",
               "hasBody": true,
-              "id": "src/authority.ts:36953:activateGreenfield",
+              "id": "src/authority.ts:37419:activateGreenfield",
               "kind": "MethodDeclaration",
-              "line": 983,
+              "line": 992,
               "name": "activateGreenfield",
               "reason": "resolved-call"
             }
@@ -247,9 +247,9 @@
             "column": 3,
             "file": "src/authority.ts",
             "hasBody": true,
-            "id": "src/authority.ts:36953:activateGreenfield",
+            "id": "src/authority.ts:37419:activateGreenfield",
             "kind": "MethodDeclaration",
-            "line": 983,
+            "line": 992,
             "name": "activateGreenfield"
           },
           "test": "test/authority-durable-shape.test.ts"
@@ -273,9 +273,9 @@
           "column": 3,
           "file": "src/authority.ts",
           "hasBody": true,
-          "id": "src/authority.ts:36953:activateGreenfield",
+          "id": "src/authority.ts:37419:activateGreenfield",
           "kind": "MethodDeclaration",
-          "line": 983,
+          "line": 992,
           "name": "activateGreenfield"
         }
       ],
@@ -381,9 +381,9 @@
               "column": 3,
               "file": "src/authority.ts",
               "hasBody": true,
-              "id": "src/authority.ts:25285:admitLegacyWriter",
+              "id": "src/authority.ts:25751:admitLegacyWriter",
               "kind": "MethodDeclaration",
-              "line": 645,
+              "line": 654,
               "name": "admitLegacyWriter",
               "reason": "resolved-call"
             }
@@ -392,9 +392,9 @@
             "column": 3,
             "file": "src/authority.ts",
             "hasBody": true,
-            "id": "src/authority.ts:25285:admitLegacyWriter",
+            "id": "src/authority.ts:25751:admitLegacyWriter",
             "kind": "MethodDeclaration",
-            "line": 645,
+            "line": 654,
             "name": "admitLegacyWriter"
           },
           "test": "test/authority-durable-shape.test.ts"
@@ -418,9 +418,9 @@
           "column": 3,
           "file": "src/authority.ts",
           "hasBody": true,
-          "id": "src/authority.ts:25285:admitLegacyWriter",
+          "id": "src/authority.ts:25751:admitLegacyWriter",
           "kind": "MethodDeclaration",
-          "line": 645,
+          "line": 654,
           "name": "admitLegacyWriter"
         }
       ],
@@ -522,9 +522,9 @@
               "column": 3,
               "file": "src/authority.ts",
               "hasBody": true,
-              "id": "src/authority.ts:23565:authorizeCutover",
+              "id": "src/authority.ts:24031:authorizeCutover",
               "kind": "MethodDeclaration",
-              "line": 596,
+              "line": 605,
               "name": "authorizeCutover",
               "reason": "resolved-call"
             }
@@ -533,9 +533,9 @@
             "column": 3,
             "file": "src/authority.ts",
             "hasBody": true,
-            "id": "src/authority.ts:23565:authorizeCutover",
+            "id": "src/authority.ts:24031:authorizeCutover",
             "kind": "MethodDeclaration",
-            "line": 596,
+            "line": 605,
             "name": "authorizeCutover"
           },
           "test": "test/authority-durable-shape.test.ts"
@@ -559,9 +559,9 @@
           "column": 3,
           "file": "src/authority.ts",
           "hasBody": true,
-          "id": "src/authority.ts:23565:authorizeCutover",
+          "id": "src/authority.ts:24031:authorizeCutover",
           "kind": "MethodDeclaration",
-          "line": 596,
+          "line": 605,
           "name": "authorizeCutover"
         }
       ],
@@ -667,9 +667,9 @@
               "column": 3,
               "file": "src/authority.ts",
               "hasBody": true,
-              "id": "src/authority.ts:15861:certifyAdapter",
+              "id": "src/authority.ts:16327:certifyAdapter",
               "kind": "MethodDeclaration",
-              "line": 374,
+              "line": 383,
               "name": "certifyAdapter",
               "reason": "resolved-call"
             }
@@ -678,9 +678,9 @@
             "column": 3,
             "file": "src/authority.ts",
             "hasBody": true,
-            "id": "src/authority.ts:15861:certifyAdapter",
+            "id": "src/authority.ts:16327:certifyAdapter",
             "kind": "MethodDeclaration",
-            "line": 374,
+            "line": 383,
             "name": "certifyAdapter"
           },
           "test": "test/authority-durable-shape.test.ts"
@@ -704,9 +704,9 @@
           "column": 3,
           "file": "src/authority.ts",
           "hasBody": true,
-          "id": "src/authority.ts:15861:certifyAdapter",
+          "id": "src/authority.ts:16327:certifyAdapter",
           "kind": "MethodDeclaration",
-          "line": 374,
+          "line": 383,
           "name": "certifyAdapter"
         }
       ],
@@ -812,9 +812,9 @@
               "column": 3,
               "file": "src/authority.ts",
               "hasBody": true,
-              "id": "src/authority.ts:29544:claimFence",
+              "id": "src/authority.ts:30010:claimFence",
               "kind": "MethodDeclaration",
-              "line": 763,
+              "line": 772,
               "name": "claimFence",
               "reason": "resolved-call"
             }
@@ -823,9 +823,9 @@
             "column": 3,
             "file": "src/authority.ts",
             "hasBody": true,
-            "id": "src/authority.ts:29544:claimFence",
+            "id": "src/authority.ts:30010:claimFence",
             "kind": "MethodDeclaration",
-            "line": 763,
+            "line": 772,
             "name": "claimFence"
           },
           "test": "test/authority-durable-shape.test.ts"
@@ -849,9 +849,9 @@
           "column": 3,
           "file": "src/authority.ts",
           "hasBody": true,
-          "id": "src/authority.ts:29544:claimFence",
+          "id": "src/authority.ts:30010:claimFence",
           "kind": "MethodDeclaration",
-          "line": 763,
+          "line": 772,
           "name": "claimFence"
         }
       ],
@@ -957,9 +957,9 @@
               "column": 3,
               "file": "src/authority.ts",
               "hasBody": true,
-              "id": "src/authority.ts:19276:enterDualRun",
+              "id": "src/authority.ts:19742:enterDualRun",
               "kind": "MethodDeclaration",
-              "line": 470,
+              "line": 479,
               "name": "enterDualRun",
               "reason": "resolved-call"
             }
@@ -968,9 +968,9 @@
             "column": 3,
             "file": "src/authority.ts",
             "hasBody": true,
-            "id": "src/authority.ts:19276:enterDualRun",
+            "id": "src/authority.ts:19742:enterDualRun",
             "kind": "MethodDeclaration",
-            "line": 470,
+            "line": 479,
             "name": "enterDualRun"
           },
           "test": "test/authority-durable-shape.test.ts"
@@ -994,9 +994,9 @@
           "column": 3,
           "file": "src/authority.ts",
           "hasBody": true,
-          "id": "src/authority.ts:19276:enterDualRun",
+          "id": "src/authority.ts:19742:enterDualRun",
           "kind": "MethodDeclaration",
-          "line": 470,
+          "line": 479,
           "name": "enterDualRun"
         }
       ],
@@ -1102,9 +1102,9 @@
               "column": 3,
               "file": "src/authority.ts",
               "hasBody": true,
-              "id": "src/authority.ts:17638:enterShadow",
+              "id": "src/authority.ts:18104:enterShadow",
               "kind": "MethodDeclaration",
-              "line": 424,
+              "line": 433,
               "name": "enterShadow",
               "reason": "resolved-call"
             }
@@ -1113,9 +1113,9 @@
             "column": 3,
             "file": "src/authority.ts",
             "hasBody": true,
-            "id": "src/authority.ts:17638:enterShadow",
+            "id": "src/authority.ts:18104:enterShadow",
             "kind": "MethodDeclaration",
-            "line": 424,
+            "line": 433,
             "name": "enterShadow"
           },
           "test": "test/authority-durable-shape.test.ts"
@@ -1139,9 +1139,9 @@
           "column": 3,
           "file": "src/authority.ts",
           "hasBody": true,
-          "id": "src/authority.ts:17638:enterShadow",
+          "id": "src/authority.ts:18104:enterShadow",
           "kind": "MethodDeclaration",
-          "line": 424,
+          "line": 433,
           "name": "enterShadow"
         }
       ],
@@ -1247,9 +1247,9 @@
               "column": 3,
               "file": "src/authority.ts",
               "hasBody": true,
-              "id": "src/authority.ts:42118:markCompatibilityProjectionApplied",
+              "id": "src/authority.ts:42584:markCompatibilityProjectionApplied",
               "kind": "MethodDeclaration",
-              "line": 1132,
+              "line": 1141,
               "name": "markCompatibilityProjectionApplied",
               "reason": "resolved-call"
             }
@@ -1258,9 +1258,9 @@
             "column": 3,
             "file": "src/authority.ts",
             "hasBody": true,
-            "id": "src/authority.ts:42118:markCompatibilityProjectionApplied",
+            "id": "src/authority.ts:42584:markCompatibilityProjectionApplied",
             "kind": "MethodDeclaration",
-            "line": 1132,
+            "line": 1141,
             "name": "markCompatibilityProjectionApplied"
           },
           "test": "test/authority-durable-shape.test.ts"
@@ -1284,9 +1284,9 @@
           "column": 3,
           "file": "src/authority.ts",
           "hasBody": true,
-          "id": "src/authority.ts:42118:markCompatibilityProjectionApplied",
+          "id": "src/authority.ts:42584:markCompatibilityProjectionApplied",
           "kind": "MethodDeclaration",
-          "line": 1132,
+          "line": 1141,
           "name": "markCompatibilityProjectionApplied"
         }
       ],
@@ -1388,9 +1388,9 @@
               "column": 3,
               "file": "src/authority.ts",
               "hasBody": true,
-              "id": "src/authority.ts:42703:markCompatibilityProjectionFailed",
+              "id": "src/authority.ts:43169:markCompatibilityProjectionFailed",
               "kind": "MethodDeclaration",
-              "line": 1148,
+              "line": 1157,
               "name": "markCompatibilityProjectionFailed",
               "reason": "resolved-call"
             }
@@ -1399,9 +1399,9 @@
             "column": 3,
             "file": "src/authority.ts",
             "hasBody": true,
-            "id": "src/authority.ts:42703:markCompatibilityProjectionFailed",
+            "id": "src/authority.ts:43169:markCompatibilityProjectionFailed",
             "kind": "MethodDeclaration",
-            "line": 1148,
+            "line": 1157,
             "name": "markCompatibilityProjectionFailed"
           },
           "test": "test/authority-durable-shape.test.ts"
@@ -1425,9 +1425,9 @@
           "column": 3,
           "file": "src/authority.ts",
           "hasBody": true,
-          "id": "src/authority.ts:42703:markCompatibilityProjectionFailed",
+          "id": "src/authority.ts:43169:markCompatibilityProjectionFailed",
           "kind": "MethodDeclaration",
-          "line": 1148,
+          "line": 1157,
           "name": "markCompatibilityProjectionFailed"
         }
       ],
@@ -1529,9 +1529,9 @@
               "column": 3,
               "file": "src/authority.ts",
               "hasBody": true,
-              "id": "src/authority.ts:15511:read",
+              "id": "src/authority.ts:15628:read",
               "kind": "MethodDeclaration",
-              "line": 365,
+              "line": 367,
               "name": "read",
               "reason": "resolved-call"
             }
@@ -1540,9 +1540,9 @@
             "column": 3,
             "file": "src/authority.ts",
             "hasBody": true,
-            "id": "src/authority.ts:15511:read",
+            "id": "src/authority.ts:15628:read",
             "kind": "MethodDeclaration",
-            "line": 365,
+            "line": 367,
             "name": "read"
           },
           "test": "test/authority-arbitrary-port.test.ts"
@@ -1566,9 +1566,9 @@
           "column": 3,
           "file": "src/authority.ts",
           "hasBody": true,
-          "id": "src/authority.ts:15511:read",
+          "id": "src/authority.ts:15628:read",
           "kind": "MethodDeclaration",
-          "line": 365,
+          "line": 367,
           "name": "read"
         }
       ],
@@ -1579,7 +1579,7 @@
           "path": "src/authority-cutover.ts"
         },
         {
-          "occurrences": 34,
+          "occurrences": 35,
           "path": "src/authority.ts"
         },
         {
@@ -1906,9 +1906,9 @@
               "column": 3,
               "file": "src/authority.ts",
               "hasBody": true,
-              "id": "src/authority.ts:21509:recordDualRunMismatch",
+              "id": "src/authority.ts:21975:recordDualRunMismatch",
               "kind": "MethodDeclaration",
-              "line": 535,
+              "line": 544,
               "name": "recordDualRunMismatch",
               "reason": "resolved-call"
             }
@@ -1917,9 +1917,9 @@
             "column": 3,
             "file": "src/authority.ts",
             "hasBody": true,
-            "id": "src/authority.ts:21509:recordDualRunMismatch",
+            "id": "src/authority.ts:21975:recordDualRunMismatch",
             "kind": "MethodDeclaration",
-            "line": 535,
+            "line": 544,
             "name": "recordDualRunMismatch"
           },
           "test": "test/authority-durable-shape.test.ts"
@@ -1943,9 +1943,9 @@
           "column": 3,
           "file": "src/authority.ts",
           "hasBody": true,
-          "id": "src/authority.ts:21509:recordDualRunMismatch",
+          "id": "src/authority.ts:21975:recordDualRunMismatch",
           "kind": "MethodDeclaration",
-          "line": 535,
+          "line": 544,
           "name": "recordDualRunMismatch"
         }
       ],
@@ -2047,9 +2047,9 @@
               "column": 3,
               "file": "src/authority.ts",
               "hasBody": true,
-              "id": "src/authority.ts:40843:releaseFence",
+              "id": "src/authority.ts:41309:releaseFence",
               "kind": "MethodDeclaration",
-              "line": 1096,
+              "line": 1105,
               "name": "releaseFence",
               "reason": "resolved-call"
             }
@@ -2058,9 +2058,9 @@
             "column": 3,
             "file": "src/authority.ts",
             "hasBody": true,
-            "id": "src/authority.ts:40843:releaseFence",
+            "id": "src/authority.ts:41309:releaseFence",
             "kind": "MethodDeclaration",
-            "line": 1096,
+            "line": 1105,
             "name": "releaseFence"
           },
           "test": "test/authority-durable-shape.test.ts"
@@ -2084,9 +2084,9 @@
           "column": 3,
           "file": "src/authority.ts",
           "hasBody": true,
-          "id": "src/authority.ts:40843:releaseFence",
+          "id": "src/authority.ts:41309:releaseFence",
           "kind": "MethodDeclaration",
-          "line": 1096,
+          "line": 1105,
           "name": "releaseFence"
         }
       ],
@@ -2188,9 +2188,9 @@
               "column": 3,
               "file": "src/authority.ts",
               "hasBody": true,
-              "id": "src/authority.ts:27575:releaseLegacyWriter",
+              "id": "src/authority.ts:28041:releaseLegacyWriter",
               "kind": "MethodDeclaration",
-              "line": 712,
+              "line": 721,
               "name": "releaseLegacyWriter",
               "reason": "resolved-call"
             }
@@ -2199,9 +2199,9 @@
             "column": 3,
             "file": "src/authority.ts",
             "hasBody": true,
-            "id": "src/authority.ts:27575:releaseLegacyWriter",
+            "id": "src/authority.ts:28041:releaseLegacyWriter",
             "kind": "MethodDeclaration",
-            "line": 712,
+            "line": 721,
             "name": "releaseLegacyWriter"
           },
           "test": "test/authority-durable-shape.test.ts"
@@ -2225,9 +2225,9 @@
           "column": 3,
           "file": "src/authority.ts",
           "hasBody": true,
-          "id": "src/authority.ts:27575:releaseLegacyWriter",
+          "id": "src/authority.ts:28041:releaseLegacyWriter",
           "kind": "MethodDeclaration",
-          "line": 712,
+          "line": 721,
           "name": "releaseLegacyWriter"
         }
       ],
@@ -5657,9 +5657,9 @@
               "column": 3,
               "file": "src/authority.ts",
               "hasBody": true,
-              "id": "src/authority.ts:33254:activate",
+              "id": "src/authority.ts:33720:activate",
               "kind": "MethodDeclaration",
-              "line": 869,
+              "line": 878,
               "name": "activate",
               "reason": "resolved-call"
             }
@@ -5668,9 +5668,9 @@
             "column": 3,
             "file": "src/authority.ts",
             "hasBody": true,
-            "id": "src/authority.ts:33254:activate",
+            "id": "src/authority.ts:33720:activate",
             "kind": "MethodDeclaration",
-            "line": 869,
+            "line": 878,
             "name": "activate"
           },
           "test": "test/authority-durable-shape.test.ts"
@@ -5694,9 +5694,9 @@
           "column": 3,
           "file": "src/authority.ts",
           "hasBody": true,
-          "id": "src/authority.ts:33254:activate",
+          "id": "src/authority.ts:33720:activate",
           "kind": "MethodDeclaration",
-          "line": 869,
+          "line": 878,
           "name": "activate"
         }
       ],
@@ -5827,9 +5827,9 @@
               "column": 3,
               "file": "src/authority.ts",
               "hasBody": true,
-              "id": "src/authority.ts:36953:activateGreenfield",
+              "id": "src/authority.ts:37419:activateGreenfield",
               "kind": "MethodDeclaration",
-              "line": 983,
+              "line": 992,
               "name": "activateGreenfield",
               "reason": "resolved-call"
             }
@@ -5838,9 +5838,9 @@
             "column": 3,
             "file": "src/authority.ts",
             "hasBody": true,
-            "id": "src/authority.ts:36953:activateGreenfield",
+            "id": "src/authority.ts:37419:activateGreenfield",
             "kind": "MethodDeclaration",
-            "line": 983,
+            "line": 992,
             "name": "activateGreenfield"
           },
           "test": "test/authority-durable-shape.test.ts"
@@ -5864,9 +5864,9 @@
           "column": 3,
           "file": "src/authority.ts",
           "hasBody": true,
-          "id": "src/authority.ts:36953:activateGreenfield",
+          "id": "src/authority.ts:37419:activateGreenfield",
           "kind": "MethodDeclaration",
-          "line": 983,
+          "line": 992,
           "name": "activateGreenfield"
         }
       ],
@@ -5973,9 +5973,9 @@
               "column": 3,
               "file": "src/authority.ts",
               "hasBody": true,
-              "id": "src/authority.ts:25285:admitLegacyWriter",
+              "id": "src/authority.ts:25751:admitLegacyWriter",
               "kind": "MethodDeclaration",
-              "line": 645,
+              "line": 654,
               "name": "admitLegacyWriter",
               "reason": "resolved-call"
             }
@@ -5984,9 +5984,9 @@
             "column": 3,
             "file": "src/authority.ts",
             "hasBody": true,
-            "id": "src/authority.ts:25285:admitLegacyWriter",
+            "id": "src/authority.ts:25751:admitLegacyWriter",
             "kind": "MethodDeclaration",
-            "line": 645,
+            "line": 654,
             "name": "admitLegacyWriter"
           },
           "test": "test/authority-durable-shape.test.ts"
@@ -6010,9 +6010,9 @@
           "column": 3,
           "file": "src/authority.ts",
           "hasBody": true,
-          "id": "src/authority.ts:25285:admitLegacyWriter",
+          "id": "src/authority.ts:25751:admitLegacyWriter",
           "kind": "MethodDeclaration",
-          "line": 645,
+          "line": 654,
           "name": "admitLegacyWriter"
         }
       ],
@@ -6115,9 +6115,9 @@
               "column": 3,
               "file": "src/authority.ts",
               "hasBody": true,
-              "id": "src/authority.ts:23565:authorizeCutover",
+              "id": "src/authority.ts:24031:authorizeCutover",
               "kind": "MethodDeclaration",
-              "line": 596,
+              "line": 605,
               "name": "authorizeCutover",
               "reason": "resolved-call"
             }
@@ -6126,9 +6126,9 @@
             "column": 3,
             "file": "src/authority.ts",
             "hasBody": true,
-            "id": "src/authority.ts:23565:authorizeCutover",
+            "id": "src/authority.ts:24031:authorizeCutover",
             "kind": "MethodDeclaration",
-            "line": 596,
+            "line": 605,
             "name": "authorizeCutover"
           },
           "test": "test/authority-durable-shape.test.ts"
@@ -6152,9 +6152,9 @@
           "column": 3,
           "file": "src/authority.ts",
           "hasBody": true,
-          "id": "src/authority.ts:23565:authorizeCutover",
+          "id": "src/authority.ts:24031:authorizeCutover",
           "kind": "MethodDeclaration",
-          "line": 596,
+          "line": 605,
           "name": "authorizeCutover"
         }
       ],
@@ -6261,9 +6261,9 @@
               "column": 3,
               "file": "src/authority.ts",
               "hasBody": true,
-              "id": "src/authority.ts:15861:certifyAdapter",
+              "id": "src/authority.ts:16327:certifyAdapter",
               "kind": "MethodDeclaration",
-              "line": 374,
+              "line": 383,
               "name": "certifyAdapter",
               "reason": "resolved-call"
             }
@@ -6272,9 +6272,9 @@
             "column": 3,
             "file": "src/authority.ts",
             "hasBody": true,
-            "id": "src/authority.ts:15861:certifyAdapter",
+            "id": "src/authority.ts:16327:certifyAdapter",
             "kind": "MethodDeclaration",
-            "line": 374,
+            "line": 383,
             "name": "certifyAdapter"
           },
           "test": "test/authority-durable-shape.test.ts"
@@ -6298,9 +6298,9 @@
           "column": 3,
           "file": "src/authority.ts",
           "hasBody": true,
-          "id": "src/authority.ts:15861:certifyAdapter",
+          "id": "src/authority.ts:16327:certifyAdapter",
           "kind": "MethodDeclaration",
-          "line": 374,
+          "line": 383,
           "name": "certifyAdapter"
         }
       ],
@@ -6407,9 +6407,9 @@
               "column": 3,
               "file": "src/authority.ts",
               "hasBody": true,
-              "id": "src/authority.ts:29544:claimFence",
+              "id": "src/authority.ts:30010:claimFence",
               "kind": "MethodDeclaration",
-              "line": 763,
+              "line": 772,
               "name": "claimFence",
               "reason": "resolved-call"
             }
@@ -6418,9 +6418,9 @@
             "column": 3,
             "file": "src/authority.ts",
             "hasBody": true,
-            "id": "src/authority.ts:29544:claimFence",
+            "id": "src/authority.ts:30010:claimFence",
             "kind": "MethodDeclaration",
-            "line": 763,
+            "line": 772,
             "name": "claimFence"
           },
           "test": "test/authority-durable-shape.test.ts"
@@ -6444,9 +6444,9 @@
           "column": 3,
           "file": "src/authority.ts",
           "hasBody": true,
-          "id": "src/authority.ts:29544:claimFence",
+          "id": "src/authority.ts:30010:claimFence",
           "kind": "MethodDeclaration",
-          "line": 763,
+          "line": 772,
           "name": "claimFence"
         }
       ],
@@ -6553,9 +6553,9 @@
               "column": 3,
               "file": "src/authority.ts",
               "hasBody": true,
-              "id": "src/authority.ts:19276:enterDualRun",
+              "id": "src/authority.ts:19742:enterDualRun",
               "kind": "MethodDeclaration",
-              "line": 470,
+              "line": 479,
               "name": "enterDualRun",
               "reason": "resolved-call"
             }
@@ -6564,9 +6564,9 @@
             "column": 3,
             "file": "src/authority.ts",
             "hasBody": true,
-            "id": "src/authority.ts:19276:enterDualRun",
+            "id": "src/authority.ts:19742:enterDualRun",
             "kind": "MethodDeclaration",
-            "line": 470,
+            "line": 479,
             "name": "enterDualRun"
           },
           "test": "test/authority-durable-shape.test.ts"
@@ -6590,9 +6590,9 @@
           "column": 3,
           "file": "src/authority.ts",
           "hasBody": true,
-          "id": "src/authority.ts:19276:enterDualRun",
+          "id": "src/authority.ts:19742:enterDualRun",
           "kind": "MethodDeclaration",
-          "line": 470,
+          "line": 479,
           "name": "enterDualRun"
         }
       ],
@@ -6699,9 +6699,9 @@
               "column": 3,
               "file": "src/authority.ts",
               "hasBody": true,
-              "id": "src/authority.ts:17638:enterShadow",
+              "id": "src/authority.ts:18104:enterShadow",
               "kind": "MethodDeclaration",
-              "line": 424,
+              "line": 433,
               "name": "enterShadow",
               "reason": "resolved-call"
             }
@@ -6710,9 +6710,9 @@
             "column": 3,
             "file": "src/authority.ts",
             "hasBody": true,
-            "id": "src/authority.ts:17638:enterShadow",
+            "id": "src/authority.ts:18104:enterShadow",
             "kind": "MethodDeclaration",
-            "line": 424,
+            "line": 433,
             "name": "enterShadow"
           },
           "test": "test/authority-durable-shape.test.ts"
@@ -6736,9 +6736,9 @@
           "column": 3,
           "file": "src/authority.ts",
           "hasBody": true,
-          "id": "src/authority.ts:17638:enterShadow",
+          "id": "src/authority.ts:18104:enterShadow",
           "kind": "MethodDeclaration",
-          "line": 424,
+          "line": 433,
           "name": "enterShadow"
         }
       ],
@@ -6845,9 +6845,9 @@
               "column": 3,
               "file": "src/authority.ts",
               "hasBody": true,
-              "id": "src/authority.ts:42118:markCompatibilityProjectionApplied",
+              "id": "src/authority.ts:42584:markCompatibilityProjectionApplied",
               "kind": "MethodDeclaration",
-              "line": 1132,
+              "line": 1141,
               "name": "markCompatibilityProjectionApplied",
               "reason": "resolved-call"
             }
@@ -6856,9 +6856,9 @@
             "column": 3,
             "file": "src/authority.ts",
             "hasBody": true,
-            "id": "src/authority.ts:42118:markCompatibilityProjectionApplied",
+            "id": "src/authority.ts:42584:markCompatibilityProjectionApplied",
             "kind": "MethodDeclaration",
-            "line": 1132,
+            "line": 1141,
             "name": "markCompatibilityProjectionApplied"
           },
           "test": "test/authority-durable-shape.test.ts"
@@ -6882,9 +6882,9 @@
           "column": 3,
           "file": "src/authority.ts",
           "hasBody": true,
-          "id": "src/authority.ts:42118:markCompatibilityProjectionApplied",
+          "id": "src/authority.ts:42584:markCompatibilityProjectionApplied",
           "kind": "MethodDeclaration",
-          "line": 1132,
+          "line": 1141,
           "name": "markCompatibilityProjectionApplied"
         }
       ],
@@ -6987,9 +6987,9 @@
               "column": 3,
               "file": "src/authority.ts",
               "hasBody": true,
-              "id": "src/authority.ts:42703:markCompatibilityProjectionFailed",
+              "id": "src/authority.ts:43169:markCompatibilityProjectionFailed",
               "kind": "MethodDeclaration",
-              "line": 1148,
+              "line": 1157,
               "name": "markCompatibilityProjectionFailed",
               "reason": "resolved-call"
             }
@@ -6998,9 +6998,9 @@
             "column": 3,
             "file": "src/authority.ts",
             "hasBody": true,
-            "id": "src/authority.ts:42703:markCompatibilityProjectionFailed",
+            "id": "src/authority.ts:43169:markCompatibilityProjectionFailed",
             "kind": "MethodDeclaration",
-            "line": 1148,
+            "line": 1157,
             "name": "markCompatibilityProjectionFailed"
           },
           "test": "test/authority-durable-shape.test.ts"
@@ -7024,9 +7024,9 @@
           "column": 3,
           "file": "src/authority.ts",
           "hasBody": true,
-          "id": "src/authority.ts:42703:markCompatibilityProjectionFailed",
+          "id": "src/authority.ts:43169:markCompatibilityProjectionFailed",
           "kind": "MethodDeclaration",
-          "line": 1148,
+          "line": 1157,
           "name": "markCompatibilityProjectionFailed"
         }
       ],
@@ -7129,9 +7129,9 @@
               "column": 3,
               "file": "src/authority.ts",
               "hasBody": true,
-              "id": "src/authority.ts:15511:read",
+              "id": "src/authority.ts:15628:read",
               "kind": "MethodDeclaration",
-              "line": 365,
+              "line": 367,
               "name": "read",
               "reason": "resolved-call"
             }
@@ -7140,9 +7140,9 @@
             "column": 3,
             "file": "src/authority.ts",
             "hasBody": true,
-            "id": "src/authority.ts:15511:read",
+            "id": "src/authority.ts:15628:read",
             "kind": "MethodDeclaration",
-            "line": 365,
+            "line": 367,
             "name": "read"
           },
           "test": "test/authority-arbitrary-port.test.ts"
@@ -7166,9 +7166,9 @@
           "column": 3,
           "file": "src/authority.ts",
           "hasBody": true,
-          "id": "src/authority.ts:15511:read",
+          "id": "src/authority.ts:15628:read",
           "kind": "MethodDeclaration",
-          "line": 365,
+          "line": 367,
           "name": "read"
         }
       ],
@@ -7179,7 +7179,7 @@
           "path": "src/authority-cutover.ts"
         },
         {
-          "occurrences": 34,
+          "occurrences": 35,
           "path": "src/authority.ts"
         },
         {
@@ -7507,9 +7507,9 @@
               "column": 3,
               "file": "src/authority.ts",
               "hasBody": true,
-              "id": "src/authority.ts:21509:recordDualRunMismatch",
+              "id": "src/authority.ts:21975:recordDualRunMismatch",
               "kind": "MethodDeclaration",
-              "line": 535,
+              "line": 544,
               "name": "recordDualRunMismatch",
               "reason": "resolved-call"
             }
@@ -7518,9 +7518,9 @@
             "column": 3,
             "file": "src/authority.ts",
             "hasBody": true,
-            "id": "src/authority.ts:21509:recordDualRunMismatch",
+            "id": "src/authority.ts:21975:recordDualRunMismatch",
             "kind": "MethodDeclaration",
-            "line": 535,
+            "line": 544,
             "name": "recordDualRunMismatch"
           },
           "test": "test/authority-durable-shape.test.ts"
@@ -7544,9 +7544,9 @@
           "column": 3,
           "file": "src/authority.ts",
           "hasBody": true,
-          "id": "src/authority.ts:21509:recordDualRunMismatch",
+          "id": "src/authority.ts:21975:recordDualRunMismatch",
           "kind": "MethodDeclaration",
-          "line": 535,
+          "line": 544,
           "name": "recordDualRunMismatch"
         }
       ],
@@ -7649,9 +7649,9 @@
               "column": 3,
               "file": "src/authority.ts",
               "hasBody": true,
-              "id": "src/authority.ts:40843:releaseFence",
+              "id": "src/authority.ts:41309:releaseFence",
               "kind": "MethodDeclaration",
-              "line": 1096,
+              "line": 1105,
               "name": "releaseFence",
               "reason": "resolved-call"
             }
@@ -7660,9 +7660,9 @@
             "column": 3,
             "file": "src/authority.ts",
             "hasBody": true,
-            "id": "src/authority.ts:40843:releaseFence",
+            "id": "src/authority.ts:41309:releaseFence",
             "kind": "MethodDeclaration",
-            "line": 1096,
+            "line": 1105,
             "name": "releaseFence"
           },
           "test": "test/authority-durable-shape.test.ts"
@@ -7686,9 +7686,9 @@
           "column": 3,
           "file": "src/authority.ts",
           "hasBody": true,
-          "id": "src/authority.ts:40843:releaseFence",
+          "id": "src/authority.ts:41309:releaseFence",
           "kind": "MethodDeclaration",
-          "line": 1096,
+          "line": 1105,
           "name": "releaseFence"
         }
       ],
@@ -7791,9 +7791,9 @@
               "column": 3,
               "file": "src/authority.ts",
               "hasBody": true,
-              "id": "src/authority.ts:27575:releaseLegacyWriter",
+              "id": "src/authority.ts:28041:releaseLegacyWriter",
               "kind": "MethodDeclaration",
-              "line": 712,
+              "line": 721,
               "name": "releaseLegacyWriter",
               "reason": "resolved-call"
             }
@@ -7802,9 +7802,9 @@
             "column": 3,
             "file": "src/authority.ts",
             "hasBody": true,
-            "id": "src/authority.ts:27575:releaseLegacyWriter",
+            "id": "src/authority.ts:28041:releaseLegacyWriter",
             "kind": "MethodDeclaration",
-            "line": 712,
+            "line": 721,
             "name": "releaseLegacyWriter"
           },
           "test": "test/authority-durable-shape.test.ts"
@@ -7828,9 +7828,9 @@
           "column": 3,
           "file": "src/authority.ts",
           "hasBody": true,
-          "id": "src/authority.ts:27575:releaseLegacyWriter",
+          "id": "src/authority.ts:28041:releaseLegacyWriter",
           "kind": "MethodDeclaration",
-          "line": 712,
+          "line": 721,
           "name": "releaseLegacyWriter"
         }
       ],
@@ -15648,7 +15648,7 @@
               "column": 57,
               "file": "test/authority.test.ts",
               "hasBody": true,
-              "id": "test/authority.test.ts:6443:<anonymous@191>",
+              "id": "test/authority.test.ts:6447:<anonymous@191>",
               "kind": "ArrowFunction",
               "line": 191,
               "name": "<anonymous@191>",
@@ -15658,10 +15658,10 @@
               "column": 93,
               "file": "test/authority.test.ts",
               "hasBody": true,
-              "id": "test/authority.test.ts:21516:<anonymous@577>",
+              "id": "test/authority.test.ts:23496:<anonymous@614>",
               "kind": "ArrowFunction",
-              "line": 577,
-              "name": "<anonymous@577>",
+              "line": 614,
+              "name": "<anonymous@614>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -64748,9 +64748,9 @@
               "column": 3,
               "file": "src/authority.ts",
               "hasBody": true,
-              "id": "src/authority.ts:15020:InventoryAuthorityControl",
+              "id": "src/authority.ts:15135:InventoryAuthorityControl",
               "kind": "Constructor",
-              "line": 353,
+              "line": 355,
               "name": "InventoryAuthorityControl",
               "reason": "resolved-call"
             }
@@ -64759,9 +64759,9 @@
             "column": 3,
             "file": "src/authority.ts",
             "hasBody": true,
-            "id": "src/authority.ts:15020:InventoryAuthorityControl",
+            "id": "src/authority.ts:15135:InventoryAuthorityControl",
             "kind": "Constructor",
-            "line": 353,
+            "line": 355,
             "name": "InventoryAuthorityControl"
           },
           "test": "test/authority-arbitrary-port.test.ts"
@@ -64781,9 +64781,9 @@
           "column": 3,
           "file": "src/authority.ts",
           "hasBody": true,
-          "id": "src/authority.ts:15020:InventoryAuthorityControl",
+          "id": "src/authority.ts:15135:InventoryAuthorityControl",
           "kind": "Constructor",
-          "line": 353,
+          "line": 355,
           "name": "InventoryAuthorityControl"
         }
       ],
@@ -65144,7 +65144,7 @@
           "path": "src/authority-cutover.ts"
         },
         {
-          "occurrences": 118,
+          "occurrences": 117,
           "path": "src/authority.ts"
         },
         {
@@ -79617,7 +79617,7 @@
               "column": 57,
               "file": "test/authority.test.ts",
               "hasBody": true,
-              "id": "test/authority.test.ts:6443:<anonymous@191>",
+              "id": "test/authority.test.ts:6447:<anonymous@191>",
               "kind": "ArrowFunction",
               "line": 191,
               "name": "<anonymous@191>",
@@ -79627,19 +79627,19 @@
               "column": 66,
               "file": "test/authority.test.ts",
               "hasBody": true,
-              "id": "test/authority.test.ts:36199:<anonymous@960>",
+              "id": "test/authority.test.ts:38179:<anonymous@997>",
               "kind": "ArrowFunction",
-              "line": 960,
-              "name": "<anonymous@960>",
+              "line": 997,
+              "name": "<anonymous@997>",
               "reason": "external-callback-dispatch"
             },
             {
               "column": 1,
               "file": "src/authority.ts",
               "hasBody": true,
-              "id": "src/authority.ts:74852:requireInventoryAuthorityMode",
+              "id": "src/authority.ts:75340:requireInventoryAuthorityMode",
               "kind": "FunctionDeclaration",
-              "line": 2039,
+              "line": 2046,
               "name": "requireInventoryAuthorityMode",
               "reason": "resolved-call"
             }
@@ -79648,9 +79648,9 @@
             "column": 1,
             "file": "src/authority.ts",
             "hasBody": true,
-            "id": "src/authority.ts:74852:requireInventoryAuthorityMode",
+            "id": "src/authority.ts:75340:requireInventoryAuthorityMode",
             "kind": "FunctionDeclaration",
-            "line": 2039,
+            "line": 2046,
             "name": "requireInventoryAuthorityMode"
           },
           "test": "test/authority.test.ts"
@@ -79674,9 +79674,9 @@
           "column": 1,
           "file": "src/authority.ts",
           "hasBody": true,
-          "id": "src/authority.ts:74852:requireInventoryAuthorityMode",
+          "id": "src/authority.ts:75340:requireInventoryAuthorityMode",
           "kind": "FunctionDeclaration",
-          "line": 2039,
+          "line": 2046,
           "name": "requireInventoryAuthorityMode"
         }
       ],
@@ -96648,6 +96648,10 @@
       ],
       "inputMapping": "Opening ID, source package revision/count, placements, and composition revision map to one atomic consume/produce transition.",
       "internalReferences": [
+        {
+          "occurrences": 1,
+          "path": "src/authority.ts"
+        },
         {
           "occurrences": 1,
           "path": "src/commands.ts"
@@ -126858,7 +126862,7 @@
               "column": 57,
               "file": "test/authority.test.ts",
               "hasBody": true,
-              "id": "test/authority.test.ts:6443:<anonymous@191>",
+              "id": "test/authority.test.ts:6447:<anonymous@191>",
               "kind": "ArrowFunction",
               "line": 191,
               "name": "<anonymous@191>",
@@ -126868,10 +126872,10 @@
               "column": 93,
               "file": "test/authority.test.ts",
               "hasBody": true,
-              "id": "test/authority.test.ts:21516:<anonymous@577>",
+              "id": "test/authority.test.ts:23496:<anonymous@614>",
               "kind": "ArrowFunction",
-              "line": 577,
-              "name": "<anonymous@577>",
+              "line": 614,
+              "name": "<anonymous@614>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -131066,5 +131070,5 @@
     ],
     "truncatedTypes": []
   },
-  "surfaceSha256": "9c4af0d845a2efbd6f19bc069e90a7f41442ac8f84a651af3dd2a09898b66031"
+  "surfaceSha256": "260af5e59f8ee4e7647d1994857c38b3ad4e3599310c9f7c1016ad72685ddd1b"
 }
