@@ -99,7 +99,7 @@ These numbers are diagnostic, not universal production promises. Structural no-s
 
 ## Broad work remains explicit
 
-A full unfiltered warehouse audit, export, or canonical rebuild is allowed to be proportional to requested history. `read.world()` and `read.snapshot()` deliberately materialize a complete published world; complete catalogue publication and unfiltered master/history reports likewise retain their requested global scope. Native `read.reservationFeasibility()` and the feasibility component of `read.availability()` read all active claims and their actual dependencies, even when the physical availability selector names one item. These are broader result contracts than `read.scoped()`. Broad materialization must remain explicit.
+A full unfiltered warehouse audit, export, or canonical rebuild is allowed to be proportional to requested history. `read.world()` and `read.snapshot()` deliberately materialize a complete published world; complete catalogue publication and unfiltered master/history reports likewise retain their requested global scope. `read.reservationFeasibility()` checks every active claim and its dependencies. For an item, `read.availability()` and `read.summaryAndAvailability()` use the item posting on the reservation interval index. A physical filter limits the displayed stock. Feasibility still includes all active claims on that item, including unbacked ones on older revisions. Use `read.scoped()` for physical positions and exact holds alone.
 
 ## Stable retained-event pagination
 
@@ -111,7 +111,9 @@ The document journal stores the minimum occurrence, maximum occurrence, minimum 
 
 A replacement is indexed at the original and superseded occurrence days as well as its own. An omission inherits its earlier assertion's days. `read.effectiveStockMovements(from, through)` returns surviving physical assertions inside that inclusive time interval using the authored dates, with the original event identity for a corrected root. It excludes the compensating envelope. Opening balances and historical valuation require separate calculations.
 
-`read.eventsById` uses exact immutable event identities. `read.lots(itemId, lotIds)` uses exact item-qualified master keys. An allowed lot selection on positions is also sent to the adapter as qualified lot identities. The underlying adapter must index that column. `read.scoped` can discover populated revisions and their exact holds in the same physical pass. `read.summaryAndAvailability` derives selected totals from the signed rows captured for availability. A full feasibility result still requires all active claims and the stock backing them.
+`read.placementParents(nodeIds)` accepts a list of displayed places and returns only their direct parent edges. The document adapter reads the selected keys in bounded batches. Roots are absent from the map.
+
+`read.eventsById` uses exact immutable event identities. `read.lots(itemId, lotIds)` uses exact item-qualified master keys. An allowed lot selection on positions is also sent to the adapter as qualified lot identities. The underlying adapter must index that column. `read.scoped` can discover populated revisions and their exact holds in the same physical pass. `read.summaryAndAvailability` derives selected totals from the signed rows captured for availability. Only the explicit warehouse feasibility report needs every active claim and its stock.
 
 ## Same-time historical assertions
 

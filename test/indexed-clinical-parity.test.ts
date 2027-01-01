@@ -464,7 +464,7 @@ describe("public retry and read capability parity", () => {
       /** Supply predates the reservation. */
       occurredAtEpochMs: time0,
       /** Exact selected physical pool. */
-      to: loosePosition("store"),
+      to: loosePosition("store", { lotId: "selected" }),
       /** Availability must report all five real pieces. */
       amount: stockAmount("5", "piece"),
     });
@@ -601,6 +601,11 @@ describe("public retry and read capability parity", () => {
     expect(await reader.summaryAndAvailability(selector, time2)).toEqual({
       summary: await reader.summary(selector), availability: expected,
     });
+    const lot = { selector: { ...selector, lotIds: ["selected"] }, atEpochMs: time2 };
+    const fromPools = await createTestInventory(partial).read.scoped(lot);
+    const pools = vi.spyOn(storage, "readSegmentedStockPool");
+    expect(await inventory.read.scoped(lot)).toEqual(fromPools);
+    expect(pools.mock.calls.map(([input]) => input.itemRevisionId)).toEqual(["item-a-v2"]);
     expect(world).not.toHaveBeenCalled();
   });
 

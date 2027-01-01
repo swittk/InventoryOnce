@@ -295,6 +295,19 @@ export class InventoryOnceIndexedReaders {
         /** Resolve just the parent's key from the indexed edge. */
         async () => (await this.relation(id))?.parentNodeId
       ),
+      /** Fetch direct edges in key batches without walking ancestors or enumerating the tree. */
+      parentNodeIds: (ids) => this.readCaptured(
+        /** Unplaced nodes and roots have no live relation. */
+        async () => {
+          const parents = new Map<string, string>();
+          for (const row of await this.state.factsByKeys(Kind.Placement, ids)) {
+            if (!row) continue;
+            const relation: InventoryPlacementRelation = JSON.parse(row.payloadJson);
+            parents.set(row.recordKey, relation.parentNodeId);
+          }
+          return parents;
+        }
+      ),
       /** Read the captured direct children for this node. */
       childNodeIds: (id) => this.readCaptured(
         /** Read one parent-index range. */

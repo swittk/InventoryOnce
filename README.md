@@ -468,12 +468,12 @@ it does not rewind physical stock.
 
 The `/storage` helper `readInventoryScopedStockAvailability` remains the one-revision adapter-facing
 reader over the same pool and reducer. Existing scoped scale measurements cover that helper.
-`inventory.read.availability(selector, at)` reports broad and unbacked claims plus global reservation
-feasibility. On native storage, it captures the selected physical pools and every active claim's actual
-dependencies. Its global result can therefore require work beyond the selected item, even without a
-complete-world read. `read.reservationFeasibility(at)` has the same global claim scope. Use these reports
-when those claim semantics are needed; scoped physical availability does not claim that all reservations
-can be fulfilled.
+`inventory.read.availability(selector, at)` and `read.summaryAndAvailability(selector, at)` report
+the selected physical positions and feasibility for all reservations on that item. The item index
+includes claims on retired revisions that have run out of stock. A location filter narrows the
+positions while preserving shortages elsewhere on the same item.
+Use `read.reservationFeasibility(at)` to check every item in the warehouse. Use `read.scoped`
+for physical stock and exact holds without solving broad reservations.
 
 
 Correctness does not require hot reads to replay or scan the complete journal. The projection rebuilds

@@ -57,6 +57,8 @@ export interface InventorySegmentedPlacementReader {
   contentRoot(): InventorySegmentedPlacementResult<string>;
   /** Read one exact direct parent. */
   parentNodeId(nodeId: string): InventorySegmentedPlacementResult<string | undefined>;
+  /** Direct edges for the requested children, omitting roots. */
+  parentNodeIds(nodeIds: readonly string[]): InventorySegmentedPlacementResult<ReadonlyMap<string, string>>;
   /** Read direct children in deterministic identity order. */
   childNodeIds(nodeId: string): InventorySegmentedPlacementResult<readonly string[]>;
   /** Read one node followed by every direct ancestor. */
@@ -199,6 +201,16 @@ export class InMemoryInventorySegmentedPlacementStore
   /** Read one direct parent. */
   parentNodeId(nodeId: string): string | undefined {
     return this.relationByNodeId.get(nodeId)?.parentNodeId;
+  }
+
+  /** Read only the requested edges from the in-memory forest. */
+  parentNodeIds(nodeIds: readonly string[]): ReadonlyMap<string, string> {
+    const parents = new Map<string, string>();
+    for (const id of nodeIds) {
+      const parent = this.parentNodeId(id);
+      if (parent !== undefined) parents.set(id, parent);
+    }
+    return parents;
   }
 
   /** Read direct children in stable identity order. */

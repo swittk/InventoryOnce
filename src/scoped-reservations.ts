@@ -2,6 +2,7 @@ import type { InventoryOperationRead } from "./storage.js";
 import type { InventoryCommittedEvent } from "./events.js";
 import { inventoryPlacementAncestry } from "./placement.js";
 import { inventoryAvailabilityReservationsByRevision, inventoryAvailabilityRevisionIds, summarizeInventoryAvailabilityRevisionFromPool, summarizeInventoryAvailability, type InventoryAvailabilitySummary } from "./availability.js";
+import { inventoryNarrowAvailabilityRevisions } from "./scoped-availability.js";
 import { inventoryScopedStockMatches, inventoryStockRowsByRevision } from "./stock-scope.js";
 import type { InventoryCatalog } from "./catalog.js";
 import type { InventoryCatalogLookup } from "./catalog-lookup.js";
@@ -670,14 +671,14 @@ export async function readInventoryScopedReservationFeasibility(input: ReadInven
   return inspectInventoryReservationFeasibility({ catalog, projection: world.projection, book: world.reservations, atEpochMs: input.atEpochMs ?? input.clock.nowEpochMs() });
 }
 
-/** Rich availability retains its explicitly global feasibility report. */
-export interface ReadInventoryScopedGlobalAvailabilityInput extends ReadInventoryScopedReservationFeasibilityInput {
+/** Item availability includes every active claim on the item, even when its stock has disappeared. */
+export interface ReadInventoryItemAvailabilityInput extends ReadInventoryScopedReservationFeasibilityInput {
   /** Selected physical item/scope whose detailed availability is requested. */
   readonly selector: InventoryStockSelector;
 }
 
-/** Read selected physical availability and every active claim's dependency closure at one fence. */
-export async function readInventoryScopedGlobalAvailability(input: ReadInventoryScopedGlobalAvailabilityInput): Promise<{
+/** Use the item posting to cover its retained claims and selected stock at one fence. */
+export async function readInventoryItemAvailability(input: ReadInventoryItemAvailabilityInput): Promise<{
   /** Exact definitions from the same publication as the rows. */
   readonly catalog: InventoryCatalogLookup;
   /** Physical and claim facts for the requested selector. */
@@ -692,16 +693,10 @@ export async function readInventoryScopedGlobalAvailability(input: ReadInventory
       try {
         // Determine populated revisions and, unless the selector is narrower, capture their complete signed pools in one pass.
         const discoveredPools = new Map<string, InventoryScopedStockPosition[]>();
-        const selectedRevisions = new Set<string>();
         const poolSelector = inventoryRecordedDeficitPoolSelector(selector);
-        // A lot, serial, package or owner selects few revisions. Load only their pools for sibling debt.
-        const narrowed = selector.itemRevisionIds !== undefined ||
-          inventoryStockSelectorIdentity(poolSelector) === inventoryStockSelectorIdentity(selector)
-          ? undefined : await (await storage.readPositionSegment()).queryPositions(selector);
-        if (narrowed !== undefined) {
-          for (const { key } of narrowed) selectedRevisions.add(key.itemRevisionId);
-          selectedRevisions.add(context.catalog.activeItem(selector.itemId).revisionId);
-        } else if (selector.itemRevisionIds === undefined) {
+        const narrowed = await inventoryNarrowAvailabilityRevisions(storage, selector, poolSelector);
+        const selectedRevisions = narrowed ?? new Set<string>();
+        if (narrowed === undefined) {
           const physical = await storage.readSegmentedStockPool({
             selector: poolSelector, reservationAtEpochMs: atEpochMs, physicalOnly: true,
           });
@@ -715,7 +710,7 @@ export async function readInventoryScopedGlobalAvailability(input: ReadInventory
             discoveredPools.set(inventoryStockSelectorIdentity(inventoryRecordedDeficitPoolSelector(selector, id)), byRevision.get(id) ?? []);
         }
         const revisionIds = inventoryAvailabilityRevisionIds(context.catalog, selector, selectedRevisions);
-        const active = await storage.querySegmentedReservations({ atEpochMs });
+        const active = await storage.querySegmentedReservations({ atEpochMs, itemId: selector.itemId });
         const dependencies = await readInventoryReservationDependencies({ storage, context, state: {}, atEpochMs, recordedAtEpochMs: atEpochMs,
           needsStock: true, activeOperations: active.operations,
           discoveredPools,

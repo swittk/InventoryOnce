@@ -1,3 +1,4 @@
+import { setInventorySparseRecordValue } from "./sparse-record.js";
 import { inventoryReservationStockContext, type InventoryReservationStockContext } from "./reservation-stock.js";
 import type { InventoryScopedStockPosition } from "./stock-scope.js";
 import type { InventoryCatalogLookup } from "./catalog-lookup.js";
@@ -47,6 +48,7 @@ import {
   type Quantity,
 } from "./quantity.js";
 import {
+  emptyInventoryReservationBook,
   inspectInventoryReservationFeasibility,
   inventoryReservationIsActiveAt,
   inventoryReservationsAt,
@@ -130,7 +132,7 @@ export interface InventoryAvailabilitySummary {
   readonly atEpochMs: number;
   /** Revision-safe physical/claim summaries. */
   readonly revisions: readonly InventoryAvailabilityRevisionSummary[];
-  /** Global claim-feasibility report; shortages are not hidden behind a single scalar. */
+  /** All claims for the selected item, including shortages outside the physical selection. */
   readonly reservationFeasibility: InventoryReservationFeasibilityReport;
 }
 
@@ -160,9 +162,12 @@ export function summarizeInventoryAvailability({
   const positionsByRevision = selectedPositionsByRevision(projection, selector);
   /** Active claim rows reconstructed at the requested authority time. */
   const activeReservations: InventoryReservation[] = [];
+  // Keep the resolved lifecycle cut, including claims on revisions with no selected positions.
+  const itemBook = emptyInventoryReservationBook();
   for (const reservation of inventoryReservationsAt(reservations, atEpochMs)) {
-    if (inventoryReservationIsActiveAt(reservation, atEpochMs)) {
+    if (reservation.selector.itemId === selector.itemId && inventoryReservationIsActiveAt(reservation, atEpochMs)) {
       activeReservations.push(reservation);
+      setInventorySparseRecordValue(itemBook.reservations, reservation.reservationId, reservation);
     }
   }
   const claimsByRevision = inventoryAvailabilityReservationsByRevision(activeReservations);
@@ -192,13 +197,13 @@ export function summarizeInventoryAvailability({
     reservationFeasibility: inspectInventoryReservationFeasibility({
       catalog,
       projection,
-      book: reservations,
+      book: itemBook,
       atEpochMs,
     }),
   };
 }
 
-/** Group active authority rows once for all revision summaries without changing global feasibility inputs. */
+/** Group active authority rows once for all revision summaries without changing item-wide feasibility inputs. */
 export function inventoryAvailabilityReservationsByRevision(
   reservations: readonly InventoryReservation[]
 ): ReadonlyMap<ItemRevisionId, readonly InventoryReservation[]> {
@@ -289,7 +294,7 @@ function summarizeAvailabilityRevision({
   });
 }
 
-/** Complete explicit dependencies for one revision of the global availability report. */
+/** Complete explicit dependencies for one revision of the item availability report. */
 export interface SummarizeInventoryAvailabilityRevisionFromPoolInput {
   /** Frozen definitions for this revision and its exact packages. */
   readonly catalog: InventoryCatalogLookup;
@@ -812,7 +817,7 @@ interface IndexAvailabilityReservationsInput {
 }
 
 /**
- * Build broad and unbacked claim facts for the explicit global availability report.
+ * Build broad and unbacked claim facts for the item availability report.
  * This keeps availability O(positions + reservations + allocations), apart from one cached
  * selected-position scan per distinct broad selector.
  */

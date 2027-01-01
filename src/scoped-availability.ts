@@ -6,7 +6,8 @@ import type { InventoryPhysicalAvailabilityRevisionSummary, InventoryPositionAva
 import { inventoryCatalogFromSnapshot, type InventoryCatalog, type InventoryItemDefinitionRevision, type InventoryPackagingDefinitionRevision } from "./catalog.js";
 import { inventoryRecordedDeficitPoolSelector } from "./deficits.js";
 import { assertInventoryEpochMilliseconds } from "./events.js";
-import { normalizeInventoryStockSelector, type InventoryStockSelector } from "./selectors.js";
+import { inventoryStorageSupportsSegmentedPositions } from "./segmented-state.js";
+import { inventoryStockSelectorIdentity, normalizeInventoryStockSelector, type InventoryStockSelector } from "./selectors.js";
 import { inventoryStorageSupportsSegmentedStockPlanning, type InventoryDurableStorage, type InventorySegmentedStockPlanningCapability } from "./storage.js";
 import type { InventoryClock } from "./coordinator.js";
 import { inventoryStockPositionIdentity } from "./model.js";
@@ -128,6 +129,21 @@ interface ReadInventoryScopedAvailabilityInput extends InventoryOnceScopedReadIn
   readonly clock: InventoryClock;
 }
 
+/** Discover revisions before widening a lot, serial, package or owner filter for sibling debt. */
+export async function inventoryNarrowAvailabilityRevisions(
+  storage: InventoryDurableStorage, selector: InventoryStockSelector, poolSelector: InventoryStockSelector,
+): Promise<Set<string> | undefined> {
+  // Explicit revisions need no discovery. An undefined result requests one combined pool read.
+  if (selector.itemRevisionIds !== undefined) return new Set(selector.itemRevisionIds);
+  if (!inventoryStorageSupportsSegmentedPositions(storage) ||
+      inventoryStockSelectorIdentity(poolSelector) === inventoryStockSelectorIdentity(selector)) return undefined;
+  const positions = await (await storage.readPositionSegment()).queryPositions(selector);
+  if (positions === undefined) return undefined;
+  const revisions = new Set<string>();
+  for (const { key } of positions) revisions.add(key.itemRevisionId);
+  return revisions;
+}
+
 /** Read all selected revision pools and their context under one publication fence. */
 export async function readInventoryScopedAvailability(
   input: ReadInventoryScopedAvailabilityInput,
@@ -161,9 +177,11 @@ export async function readInventoryScopedAvailability(
             (item) => ({ index: InventoryCatalogQueryIndex.PackagingByItemRevision, id: item.revisionId })));
         }
         const pools = new Map<string, InventoryScopedStockPool>();
-        if (selector.itemRevisionIds === undefined) {
+        const poolSelector = inventoryRecordedDeficitPoolSelector(selector);
+        const narrowed = await inventoryNarrowAvailabilityRevisions(storage, selector, poolSelector);
+        if (narrowed === undefined) {
           const captured = await storage.readSegmentedStockPool({
-            selector: inventoryRecordedDeficitPoolSelector(selector), reservationAtEpochMs: atEpochMs, exactHoldsOnly: true,
+            selector: poolSelector, reservationAtEpochMs: atEpochMs, exactHoldsOnly: true,
           });
           const rows = inventoryStockRowsByRevision(captured.positions);
           const selected = new Set<string>();
@@ -178,11 +196,14 @@ export async function readInventoryScopedAvailability(
           for (const id of inventoryAvailabilityRevisionIds(catalog, selector, selected))
             pools.set(id, { positions: rows.get(id) ?? [], reservations: holds.get(id) ?? [] });
         } else {
-          for (const revisionId of inventoryAvailabilityRevisionIds(catalog, selector, []))
-            pools.set(revisionId, await storage.readSegmentedStockPool({
-              selector: inventoryRecordedDeficitPoolSelector(selector, revisionId), itemRevisionId: revisionId,
-              reservationAtEpochMs: atEpochMs, exactHoldsOnly: true,
-            }));
+          for (const revisionId of inventoryAvailabilityRevisionIds(catalog, selector, narrowed)) {
+            // The active revision remains in the result even when no selected position exists.
+            pools.set(revisionId, !narrowed.has(revisionId) ? { positions: [], reservations: [] }
+              : await storage.readSegmentedStockPool({
+                selector: inventoryRecordedDeficitPoolSelector(selector, revisionId), itemRevisionId: revisionId,
+                reservationAtEpochMs: atEpochMs, exactHoldsOnly: true,
+              }));
+          }
         }
         if ((await storage.readSegmentedStockHead()).worldRevision !== head.worldRevision) continue;
         return summarizeScopedAvailability({ catalog, selector, atEpochMs, worldRevision: head.worldRevision, pools });

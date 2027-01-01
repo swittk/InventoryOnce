@@ -796,6 +796,8 @@ function inventoryReadonlyPlacementReader(
     contentRoot: () => segment.contentRoot(),
     /** Read one exact direct-parent edge. */
     parentNodeId: (nodeId: string) => segment.parentNodeId(nodeId),
+    /** Keep the requested direct edges on this same generation. */
+    parentNodeIds: (nodeIds: readonly string[]) => segment.parentNodeIds(nodeIds),
     /** Read children without exposing the mutable inverse-parent index. */
     childNodeIds: (nodeId: string) => segment.childNodeIds(nodeId),
     /** Walk exact direct ancestors inside this segment generation. */

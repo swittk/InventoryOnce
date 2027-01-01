@@ -8,7 +8,7 @@ import { readInventoryScopedCollectionSummary, readInventoryScopedFungibilitySum
 import { commitInventoryScopedTransferOperation, type InventoryScopedTransferCommand } from "./scoped-transfers.js";
 import { inventoryStorageSupportsScopedFungibility, readInventoryScopedFungibilityContext, readInventoryScopedFungibilityPlan } from "./scoped-fungibility.js";
 import { planInventoryFungibilityRecordingAllocationInContext } from "./fungibility.js";
-import { commitInventoryReservationOperation, readInventoryScopedReservationFeasibility, readInventoryScopedGlobalAvailability } from "./scoped-reservations.js";
+import { commitInventoryReservationOperation, readInventoryScopedReservationFeasibility, readInventoryItemAvailability } from "./scoped-reservations.js";
 import type { InventoryReservationStockContext } from "./reservation-stock.js";
 import { inventoryStorageSupportsSegmentedMetadata } from "./segmented-metadata.js";
 import { inventoryStorageSupportsPositionHistory } from "./position-history.js";
@@ -2095,12 +2095,12 @@ export interface InventoryOnceReadApi extends Pick<InventoryOnceReports, "stockO
   summaryAndAvailability(selector: InventoryStockSelector, atEpochMs?: number): Promise<{
     /** Signed physical totals and dimension buckets. */
     readonly summary: InventoryStockSummary;
-    /** Physical and reservation evidence at the same revision. */
+    /** Physical and item-wide reservation evidence at the same publication. */
     readonly availability: InventoryAvailabilitySummary;
   }>;
   /** Read scoped physical availability, retained definitions and ancestry at one published revision and authority time. */
   scoped(input: InventoryOnceScopedReadInput): Promise<InventoryOnceScopedReadResult>;
-  /** Read selected physical stock and all active claim dependencies to report global feasibility at one publication. */
+  /** Read selected stock and check all claims on that item across its retained revisions at one publication. */
   availability(
     selector: InventoryStockSelector,
     atEpochMs?: number
@@ -2121,6 +2121,8 @@ export interface InventoryOnceReadApi extends Pick<InventoryOnceReports, "stockO
   placementNodes(): Promise<readonly InventoryProjectedPlacementNodeDefinition[]>;
   /** Read one node's direct parent, or undefined when it is unplaced/root. */
   placementParent(nodeId: string): Promise<string | undefined>;
+  /** Read direct edges for selected children at one revision. Roots have no entry. */
+  placementParents(nodeIds: readonly string[]): Promise<ReadonlyMap<string, string>>;
   /** Read direct children in deterministic identity order. */
   placementChildren(nodeId: string): Promise<readonly string[]>;
   /** Read a node followed by every current direct ancestor. */
@@ -11838,7 +11840,7 @@ class InventoryOnceReadImplementation implements InventoryOnceReadApi {
   /** Keep the captured catalogue private while both views consume the same publication. */
   private availabilityContext(selector: InventoryStockSelector, atEpochMs?: number) {
     const internals = requireInventoryOnceInternals(this.owner);
-    return readInventoryScopedGlobalAvailability({ storage: internals.storage, clock: internals.clock, selector,
+    return readInventoryItemAvailability({ storage: internals.storage, clock: internals.clock, selector,
       ...(internals.configuredCatalog === undefined ? {} : { catalog: internals.configuredCatalog }),
       ...(atEpochMs === undefined ? {} : { atEpochMs }),
     });
@@ -11951,6 +11953,25 @@ class InventoryOnceReadImplementation implements InventoryOnceReadApi {
       (await this.world()).projection.placement,
       nodeId
     );
+  }
+
+  /** Resolve a batch of displayed places without exporting the entire placement tree. */
+  async placementParents(nodeIds: readonly string[]): Promise<ReadonlyMap<string, string>> {
+    if (nodeIds.length === 0) return new Map();
+    for (const id of nodeIds) inventoryPlacementNodeIdentity(id);
+    const { storage } = requireInventoryOnceInternals(this.owner);
+    if (inventoryStorageSupportsSegmentedPlacement(storage)) {
+      return readInventorySegmentedPlacementSnapshot(storage,
+        /** Read only direct links on this publication. */
+        (segment) => segment.parentNodeIds(nodeIds));
+    }
+    const { placement } = (await this.world()).projection;
+    const parents = new Map<string, string>();
+    for (const id of nodeIds) {
+      const parent = inventoryPlacementParentNodeId(placement, id);
+      if (parent !== undefined) parents.set(id, parent);
+    }
+    return parents;
   }
 
   /** Read one node's current direct children in stable identity order. */

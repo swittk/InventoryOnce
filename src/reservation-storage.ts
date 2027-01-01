@@ -59,6 +59,8 @@ export type QueryInventorySegmentedReservationsInput = InventoryReservationQuery
   | {
     /** Complete matching query; this is the default when selection is omitted. */
     readonly selection?: InventoryReservationQuerySelection.Matching;
+    /** One stable item across all retained revisions, including claims without stock. */
+    readonly itemId?: string;
     /** Union of selected dependencies; an empty array selects no claims, omission selects all active claims. */
     readonly positions?: readonly InventoryReservationPositionQuery[];
   }

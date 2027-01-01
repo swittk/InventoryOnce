@@ -41,7 +41,9 @@ export type InventoryReservationQualifiedDimensionsForRevision = (itemRevisionId
 /** Build core-owned physical posting keys for one retained active lifecycle row. */
 export function inventoryReservationIndexKeys(reservation: InventoryReservation, qualifiedDimensionIds: readonly string[]): readonly string[] {
   if (reservation.status !== InventoryReservationStatus.Active) return [];
-  const keys = [reservationIndexKey("active"), reservationIndexKey("revision", reservation.itemRevisionId)];
+  // An item can have unbacked claims on retired revisions with no remaining positions.
+  const keys = [reservationIndexKey("active"), reservationIndexKey("item", reservation.selector.itemId),
+    reservationIndexKey("revision", reservation.itemRevisionId)];
   if (reservation.allocations.length > 0) {
     for (const allocation of reservation.allocations) {
       keys.push(reservationIndexKey("exact", inventoryStockPositionIdentity(allocation.position)));
@@ -132,9 +134,11 @@ function buildInventoryReservationIndexClauses(
     }
     return clauses;
   }
-  if (input.positions === undefined) return [{
-    groups: [{ keys: [input.itemRevisionId === undefined ? reservationIndexKey("active") : reservationIndexKey("revision", input.itemRevisionId)] }],
-  }];
+  if (input.positions === undefined) {
+    const key = input.itemRevisionId !== undefined ? reservationIndexKey("revision", input.itemRevisionId)
+      : input.itemId !== undefined ? reservationIndexKey("item", input.itemId) : reservationIndexKey("active");
+    return [{ groups: [{ keys: [key] }] }];
+  }
   /** Exact and broad alternatives retain the originating position for residual matching. */
   const clauses: InventoryReservationIndexClause[] = [];
   /** Immutable definitions are read once per revision, even when many frontier rows share it. */
@@ -225,6 +229,7 @@ export function inventoryReservationMatchesQuery(
 ): boolean {
   const reservation = operation.reservationAfter;
   if (reservation.lastChangedAtEpochMs > input.atEpochMs || !inventoryReservationIsActiveAt(reservation, input.atEpochMs)) return false;
+  if ("itemId" in input && reservation.selector.itemId !== input.itemId) return false;
   if (input.itemRevisionId !== undefined && reservation.itemRevisionId !== input.itemRevisionId) return false;
   if (input.selection === InventoryReservationQuerySelection.BroadRepresentatives) return reservation.allocations.length === 0;
   if (input.selection === InventoryReservationQuerySelection.ExactAllocations && reservation.allocations.length === 0) return false;

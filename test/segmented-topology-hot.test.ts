@@ -254,6 +254,7 @@ describe("adapter-native standalone topology events", () => {
       expect(first.replayed).toBe(false);
       expect(storage.readPositionSegment().revision()).toBe(beforeRevision + 1);
       expect(await inventory.read.placementParent("TRAY")).toBe("ROOM");
+      expect(await inventory.read.placementParents(["TRAY", "ROOM"])).toEqual(new Map([["TRAY", "ROOM"]]));
       expect(await inventory.read.placementChildren("ROOM")).toEqual(["TRAY"]);
       expect(await inventory.read.placementAncestry("TRAY")).toEqual([
         "TRAY", "ROOM",
@@ -559,6 +560,7 @@ describe("adapter-native standalone topology events", () => {
       revision: () => capturedReader.revision(),
       contentRoot: () => capturedReader.contentRoot(),
       parentNodeId: (nodeId) => capturedReader.parentNodeId(nodeId),
+      parentNodeIds: (nodeIds) => capturedReader.parentNodeIds(nodeIds),
       childNodeIds: (nodeId) => capturedReader.childNodeIds(nodeId),
       subtreeNodeIds: (nodeId) => capturedReader.subtreeNodeIds(nodeId),
       materialize: () => capturedReader.materialize(),

@@ -2005,23 +2005,27 @@ it("does not revisit returned claims across distinct live lot intersections", as
   expect(peerVisits).toBeLessThanOrEqual(peerIds.length * 2);
 });
 
-/** Revision summaries consume only their own claims while the report retains complete global feasibility. */
+/** Include the whole item in feasibility, even its empty revisions, without visiting other items. */
 it("groups active availability claims once across retained item revisions", async () => {
   const items = Array.from({ length: 12 }, (_, index) => defineScalarInventoryItem({
     itemId: "availability-item", revisionId: "availability-revision-" + index, axisId: "pieces", unit: "piece",
   }));
+  const all = [...items, defineScalarInventoryItem({
+    itemId: "other-item", revisionId: "other-revision", axisId: "pieces", unit: "piece",
+  })];
   const storage = createInMemoryInventoryDurableStorage();
   const inventory = createInventoryOnce({ storage, clock: { nowEpochMs: () => time1 }, catalog: defineInventoryCatalog({
-    itemRevisions: items, activeItemRevisionIds: Object.fromEntries(items.map(({ itemId, revisionId }) => [itemId, revisionId])),
+    itemRevisions: all, activeItemRevisionIds: Object.fromEntries(all.map(({ itemId, revisionId }) => [itemId, revisionId])),
   }) });
   await inventory.stock.receiveMany({ operationId: "availability-groups-stock", occurredAtEpochMs: time0,
-    lines: items.map(({ itemId, revisionId }) => ({ to: { itemId, placementNodeId: "A" }, itemRevisionId: revisionId, amount: stockAmount("5", "piece") })),
+    lines: all.map(({ itemId, revisionId }) => ({ to: { itemId, placementNodeId: "A" }, itemRevisionId: revisionId, amount: stockAmount("5", "piece") })),
   });
-  for (const { itemId, revisionId } of items) await inventory.reservations.reserve({
+  for (const { itemId, revisionId } of all) await inventory.reservations.reserve({
     operationId: "reserve-" + revisionId, reservationId: "claim-" + revisionId, itemRevisionId: revisionId,
     selector: { itemId, itemRevisionIds: [revisionId], placementNodeIds: ["A"] }, requested: parseQuantity("1", "piece"), createdAtEpochMs: time1,
   });
   const canonical = createInventoryOnce({ storage: canonicalForwardingStorage(storage), clock: { nowEpochMs: () => time1 } });
+  expect((await inventory.read.reservationFeasibility()).groups).toHaveLength(all.length);
   const expected = await canonical.read.availability({ itemId: "availability-item" });
   expect(expected.reservationFeasibility.groups).toHaveLength(items.length);
   expect(expected.reservationFeasibility.status).toBe(InventoryReservationFeasibilityStatus.Feasible);
@@ -2033,6 +2037,14 @@ it("groups active availability claims once across retained item revisions", asyn
     expect(claimVisits).toBe(items.length);
     for (const [input] of summary.mock.calls) expect(input.activeReservations.map(({ itemRevisionId }) => itemRevisionId)).toEqual([input.revisionId]);
   } finally { summary.mockRestore(); }
+  await inventory.stock.issue({ operationId: "lose-retired-stock", occurredAtEpochMs: time1,
+    itemRevisionId: "availability-revision-0", from: { itemId: "availability-item", placementNodeId: "A" },
+    amount: stockAmount("5", "piece") });
+  const after = await inventory.read.summaryAndAvailability({ itemId: "availability-item" });
+  expect(after.availability).toEqual(await canonical.read.availability({ itemId: "availability-item" }));
+  expect(after.availability.revisions).toHaveLength(items.length - 1);
+  expect(after.availability.reservationFeasibility.groups).toHaveLength(items.length);
+  expect(after.availability.reservationFeasibility.status).toBe(InventoryReservationFeasibilityStatus.Shortage);
 });
 
 /** Distinct lots share one rejected placement/owner intersection without consuming its base posting. */
