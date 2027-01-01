@@ -2,16 +2,16 @@
   "counts": {
     "callableFieldSignatures": 25,
     "callableFields": 25,
-    "callbackArgumentFields": 541,
-    "callbackResultFields": 496,
-    "fields": 3415,
-    "inputFields": 2716,
+    "callbackArgumentFields": 545,
+    "callbackResultFields": 499,
+    "fields": 3419,
+    "inputFields": 2717,
     "nullableFields": 9,
-    "optionalFields": 1307,
-    "outputFields": 1411,
+    "optionalFields": 1309,
+    "outputFields": 1414,
     "recursiveTypeReferences": 6,
     "truncatedTypes": 0,
-    "types": 613,
+    "types": 614,
     "undefinedFields": 23
   },
   "entries": {
@@ -5207,6 +5207,30 @@
       "gaps": [],
       "optional": false,
       "rationale": "Exact identity, revision, token, sequence, digest, or replay field selects/fences a modeled fact and prevents changed-intent aliasing."
+    },
+    "CommitInventorySegmentedStockEventInput.metadataOnlyCorrection": {
+      "allowsNull": false,
+      "allowsUndefined": false,
+      "callSignatures": [],
+      "callable": false,
+      "classification": "abstract-semantic",
+      "declaration": "src/segmented-state.ts",
+      "directions": [
+        "input"
+      ],
+      "discoveredType": "true",
+      "executableEvidence": [
+        "test/formal-implementation-refinement.test.ts",
+        "test/formal-implementation-conformance.test.ts"
+      ],
+      "formalModels": [
+        "InventoryOperation",
+        "PublishedHeadCAS",
+        "ResourceDimensions"
+      ],
+      "gaps": [],
+      "optional": true,
+      "rationale": "This field changes or observes the abstract catalogue, resource, reservation, count, traceability, migration, authority, or publication state."
     },
     "CommitInventorySegmentedStockEventInput.operationId": {
       "allowsNull": false,
@@ -18285,30 +18309,6 @@
       "optional": false,
       "rationale": "This field changes or observes the abstract catalogue, resource, reservation, count, traceability, migration, authority, or publication state."
     },
-    "InMemoryInventoryDurableStorage.openCountCountsByItemId": {
-      "allowsNull": false,
-      "allowsUndefined": false,
-      "callSignatures": [],
-      "callable": false,
-      "classification": "identity/retry-semantic",
-      "declaration": "src/storage.ts",
-      "directions": [
-        "output"
-      ],
-      "discoveredType": "Map<string, number>",
-      "executableEvidence": [
-        "test/formal-storage-refinement.test.ts",
-        "test/storage-conformance.test.ts"
-      ],
-      "formalModels": [
-        "InventoryOperation",
-        "PublishedHeadCAS",
-        "RepairLiveness"
-      ],
-      "gaps": [],
-      "optional": false,
-      "rationale": "Exact identity, revision, token, sequence, digest, or replay field selects/fences a modeled fact and prevents changed-intent aliasing."
-    },
     "InMemoryInventoryDurableStorage.operations": {
       "allowsNull": false,
       "allowsUndefined": false,
@@ -18391,7 +18391,7 @@
       "directions": [
         "output"
       ],
-      "discoveredType": "Map<string, InventoryProjectedLotDefinition>",
+      "discoveredType": "Map<string, InventoryLotChange>",
       "executableEvidence": [
         "test/formal-storage-refinement.test.ts",
         "test/storage-conformance.test.ts"
@@ -36332,6 +36332,102 @@
       ],
       "formalModels": [
         "AuthorityWriterFence"
+      ],
+      "gaps": [],
+      "optional": false,
+      "rationale": "Exact identity, revision, token, sequence, digest, or replay field selects/fences a modeled fact and prevents changed-intent aliasing."
+    },
+    "InventoryLotChange.identity": {
+      "allowsNull": false,
+      "allowsUndefined": false,
+      "callSignatures": [],
+      "callable": false,
+      "classification": "abstract-semantic",
+      "declaration": "src/projection.ts",
+      "directions": [
+        "callback-argument",
+        "output"
+      ],
+      "discoveredType": "string",
+      "executableEvidence": [
+        "test/formal-implementation-refinement.test.ts",
+        "test/formal-implementation-conformance.test.ts"
+      ],
+      "formalModels": [
+        "ResourceDimensions",
+        "InventoryOperation"
+      ],
+      "gaps": [],
+      "optional": false,
+      "rationale": "This field changes or observes the abstract catalogue, resource, reservation, count, traceability, migration, authority, or publication state."
+    },
+    "InventoryLotChange.itemId": {
+      "allowsNull": false,
+      "allowsUndefined": false,
+      "callSignatures": [],
+      "callable": false,
+      "classification": "identity/retry-semantic",
+      "declaration": "src/projection.ts",
+      "directions": [
+        "callback-argument",
+        "output"
+      ],
+      "discoveredType": "string",
+      "executableEvidence": [
+        "test/formal-implementation-refinement.test.ts",
+        "test/formal-implementation-conformance.test.ts"
+      ],
+      "formalModels": [
+        "ResourceDimensions",
+        "InventoryOperation"
+      ],
+      "gaps": [],
+      "optional": false,
+      "rationale": "Exact identity, revision, token, sequence, digest, or replay field selects/fences a modeled fact and prevents changed-intent aliasing."
+    },
+    "InventoryLotChange.lot": {
+      "allowsNull": false,
+      "allowsUndefined": false,
+      "callSignatures": [],
+      "callable": false,
+      "classification": "abstract-semantic",
+      "declaration": "src/projection.ts",
+      "directions": [
+        "callback-argument",
+        "output"
+      ],
+      "discoveredType": "InventoryProjectedLotDefinition",
+      "executableEvidence": [
+        "test/formal-implementation-refinement.test.ts",
+        "test/formal-implementation-conformance.test.ts"
+      ],
+      "formalModels": [
+        "ResourceDimensions",
+        "InventoryOperation"
+      ],
+      "gaps": [],
+      "optional": true,
+      "rationale": "This field changes or observes the abstract catalogue, resource, reservation, count, traceability, migration, authority, or publication state."
+    },
+    "InventoryLotChange.rootEventId": {
+      "allowsNull": false,
+      "allowsUndefined": false,
+      "callSignatures": [],
+      "callable": false,
+      "classification": "identity/retry-semantic",
+      "declaration": "src/projection.ts",
+      "directions": [
+        "callback-argument",
+        "output"
+      ],
+      "discoveredType": "string",
+      "executableEvidence": [
+        "test/formal-implementation-refinement.test.ts",
+        "test/formal-implementation-conformance.test.ts"
+      ],
+      "formalModels": [
+        "ResourceDimensions",
+        "InventoryOperation"
       ],
       "gaps": [],
       "optional": false,
@@ -61128,6 +61224,7 @@
       "declaration": "src/projection.ts",
       "directions": [
         "callback-argument",
+        "callback-result",
         "input",
         "output"
       ],
@@ -61153,6 +61250,7 @@
       "declaration": "src/projection.ts",
       "directions": [
         "callback-argument",
+        "callback-result",
         "input",
         "output"
       ],
@@ -61178,6 +61276,7 @@
       "declaration": "src/projection.ts",
       "directions": [
         "callback-argument",
+        "callback-result",
         "input",
         "output"
       ],
@@ -68218,7 +68317,7 @@
         "callback-argument",
         "output"
       ],
-      "discoveredType": "readonly InventoryProjectedLotDefinition[]",
+      "discoveredType": "readonly InventoryLotChange[]",
       "executableEvidence": [
         "test/formal-implementation-refinement.test.ts",
         "test/formal-implementation-conformance.test.ts"
@@ -80375,7 +80474,7 @@
       "optional": false,
       "rationale": "Exact identity, revision, token, sequence, digest, or replay field selects/fences a modeled fact and prevents changed-intent aliasing."
     },
-    "anonymous@src/facade.ts:2093:89.availability": {
+    "anonymous@src/facade.ts:2095:89.availability": {
       "allowsNull": false,
       "allowsUndefined": false,
       "callSignatures": [],
@@ -80398,7 +80497,7 @@
       "optional": false,
       "rationale": "This field changes or observes the abstract catalogue, resource, reservation, count, traceability, migration, authority, or publication state."
     },
-    "anonymous@src/facade.ts:2093:89.summary": {
+    "anonymous@src/facade.ts:2095:89.summary": {
       "allowsNull": false,
       "allowsUndefined": false,
       "callSignatures": [],
@@ -80421,7 +80520,7 @@
       "optional": false,
       "rationale": "This field changes or observes the abstract catalogue, resource, reservation, count, traceability, migration, authority, or publication state."
     },
-    "anonymous@src/facade.ts:805:5.deficitPosition": {
+    "anonymous@src/facade.ts:807:5.deficitPosition": {
       "allowsNull": false,
       "allowsUndefined": false,
       "callSignatures": [],
@@ -80446,7 +80545,7 @@
       "optional": true,
       "rationale": "This field changes or observes the abstract catalogue, resource, reservation, count, traceability, migration, authority, or publication state."
     },
-    "anonymous@src/facade.ts:805:5.groupId": {
+    "anonymous@src/facade.ts:807:5.groupId": {
       "allowsNull": false,
       "allowsUndefined": false,
       "callSignatures": [],
@@ -80470,7 +80569,7 @@
       "optional": true,
       "rationale": "Exact identity, revision, token, sequence, digest, or replay field selects/fences a modeled fact and prevents changed-intent aliasing."
     },
-    "anonymous@src/facade.ts:805:5.requestId": {
+    "anonymous@src/facade.ts:807:5.requestId": {
       "allowsNull": false,
       "allowsUndefined": false,
       "callSignatures": [],
@@ -82019,7 +82118,7 @@
       "optional": false,
       "rationale": "This field changes or observes the abstract catalogue, resource, reservation, count, traceability, migration, authority, or publication state."
     },
-    "anonymous@src/storage.ts:681:52.exactHoldsOnly": {
+    "anonymous@src/storage.ts:678:52.exactHoldsOnly": {
       "allowsNull": false,
       "allowsUndefined": false,
       "callSignatures": [],
@@ -82043,7 +82142,7 @@
       "optional": true,
       "rationale": "This field changes or observes the abstract catalogue, resource, reservation, count, traceability, migration, authority, or publication state."
     },
-    "anonymous@src/storage.ts:681:52.reservationAtEpochMs": {
+    "anonymous@src/storage.ts:678:52.reservationAtEpochMs": {
       "allowsNull": false,
       "allowsUndefined": false,
       "callSignatures": [],
@@ -82067,7 +82166,7 @@
       "optional": false,
       "rationale": "This field changes or observes the abstract catalogue, resource, reservation, count, traceability, migration, authority, or publication state."
     },
-    "anonymous@src/storage.ts:681:52.selector": {
+    "anonymous@src/storage.ts:678:52.selector": {
       "allowsNull": false,
       "allowsUndefined": false,
       "callSignatures": [],
@@ -82091,7 +82190,7 @@
       "optional": false,
       "rationale": "This field changes or observes the abstract catalogue, resource, reservation, count, traceability, migration, authority, or publication state."
     },
-    "anonymous@src/storage.ts:688:6.itemRevisionId": {
+    "anonymous@src/storage.ts:685:6.itemRevisionId": {
       "allowsNull": false,
       "allowsUndefined": false,
       "callSignatures": [],
@@ -82115,7 +82214,7 @@
       "optional": true,
       "rationale": "Exact identity, revision, token, sequence, digest, or replay field selects/fences a modeled fact and prevents changed-intent aliasing."
     },
-    "anonymous@src/storage.ts:688:6.physicalOnly": {
+    "anonymous@src/storage.ts:685:6.physicalOnly": {
       "allowsNull": false,
       "allowsUndefined": false,
       "callSignatures": [],
@@ -82139,7 +82238,7 @@
       "optional": false,
       "rationale": "This field changes or observes the abstract catalogue, resource, reservation, count, traceability, migration, authority, or publication state."
     },
-    "anonymous@src/storage.ts:693:5.exactHoldsOnly": {
+    "anonymous@src/storage.ts:690:5.exactHoldsOnly": {
       "allowsNull": false,
       "allowsUndefined": false,
       "callSignatures": [],
@@ -82163,7 +82262,7 @@
       "optional": false,
       "rationale": "This field changes or observes the abstract catalogue, resource, reservation, count, traceability, migration, authority, or publication state."
     },
-    "anonymous@src/storage.ts:693:5.itemRevisionId": {
+    "anonymous@src/storage.ts:690:5.itemRevisionId": {
       "allowsNull": false,
       "allowsUndefined": false,
       "callSignatures": [],
@@ -82187,7 +82286,7 @@
       "optional": true,
       "rationale": "Exact identity, revision, token, sequence, digest, or replay field selects/fences a modeled fact and prevents changed-intent aliasing."
     },
-    "anonymous@src/storage.ts:693:5.physicalOnly": {
+    "anonymous@src/storage.ts:690:5.physicalOnly": {
       "allowsNull": false,
       "allowsUndefined": false,
       "callSignatures": [],
@@ -82211,7 +82310,7 @@
       "optional": true,
       "rationale": "This field changes or observes the abstract catalogue, resource, reservation, count, traceability, migration, authority, or publication state."
     },
-    "anonymous@src/storage.ts:700:5.itemRevisionId": {
+    "anonymous@src/storage.ts:697:5.itemRevisionId": {
       "allowsNull": false,
       "allowsUndefined": false,
       "callSignatures": [],
@@ -82235,7 +82334,7 @@
       "optional": false,
       "rationale": "Exact identity, revision, token, sequence, digest, or replay field selects/fences a modeled fact and prevents changed-intent aliasing."
     },
-    "anonymous@src/storage.ts:700:5.physicalOnly": {
+    "anonymous@src/storage.ts:697:5.physicalOnly": {
       "allowsNull": false,
       "allowsUndefined": false,
       "callSignatures": [],
@@ -82273,5 +82372,5 @@
     ],
     "truncatedTypes": []
   },
-  "surfaceSha256": "40818a664f04a040e53fc1ec6c94c561195301af6adb7a22566a67810f5218d8"
+  "surfaceSha256": "06286468359eb88e5fd8eed596a416bfca694396644c6b9d8a1677e4996b9555"
 }
