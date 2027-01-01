@@ -170,7 +170,14 @@ describe("historical edits compared through their own balances", () => {
           return replacements.transfer({ occurredAtEpochMs, from, toPlacementNodeId: to.placementNodeId === from.placementNodeId ? "bin-3" : to.placementNodeId, amount: moved });
         };
       };
-      const roots: { readonly eventId: string; readonly occurredAtEpochMs: number }[] = [];
+      /** Every ordinary movement recorded so far, as a candidate for a later correction. */
+      const roots: {
+        /** Retained event which a correction names. */
+        readonly eventId: string;
+        /** Original physical time, from which a correction picks the same or an earlier one. */
+        readonly occurredAtEpochMs: number;
+      }[] = [];
+      /** Late assertions still in effect, which a later repair may omit. */
       let assertionIds: string[] = [];
       /** Compare one edit with complete replay, commit it, then compare the published rows too. */
       const edit = async <Plan extends object, Committed extends object>(

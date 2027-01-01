@@ -872,6 +872,8 @@ export function runInventoryFormalStorageRefinementSuite(
           "piece"
         )
       ).toBe(String(3));
+      // The adjustment and its completed count become visible together.
+      expect(countVisibleAfterCrash.counts.counts[countOperationId]).toEqual(countControl.count);
       await repairInventoryDurableOperations({ storage: countStorage });
       const countAfter = await countInventory.read.world();
       assertWorld(countAfter);
