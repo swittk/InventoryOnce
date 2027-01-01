@@ -7410,10 +7410,8 @@ async function resolveInventoryReplacement(
       return plan;
     } catch (error) {
       // A catalogue being published can expose its active pointer before the definition it names.
-      const source = await captureInventoryHistoricalContext(internals).catch(
-        /** A failed recheck must not replace the original error. */
-        () => { throw error; },
-      );
+      const source = await readAfterInventoryFailure(error, /** Capture the catalogue published since. */
+        () => captureInventoryHistoricalContext(internals));
       if (source.head.catalogRoot === selected.source.head.catalogRoot) throw error;
       replacementPlanRevisionSelections.set(plan, { ...selected, source });
     }

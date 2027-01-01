@@ -317,6 +317,7 @@ describe("adapter-native standalone topology events", () => {
     expect(segment.parentNodeId("unknown-node")).toBeUndefined();
   });
 
+  /** Removing a placement definition publishes through the indexed route, without a canonical begin. */
   it("publishes a metadata-root correction through indexed storage", async () => {
     const storage = createInMemoryInventoryDurableStorage();
     const inventory = createTestInventory(storage);
@@ -353,7 +354,8 @@ describe("adapter-native standalone topology events", () => {
     expect(world.projection.lastRecordSequence).toBe(correction.event.recordSequence);
   });
 
-  it("removes a lot metadata root without reading unrelated stock", async () => {
+  /** Removing a lot definition uses the same indexed route, without a canonical begin. */
+  it("removes a lot metadata root through indexed storage", async () => {
     const storage = createInMemoryInventoryDurableStorage();
     const inventory = createTestInventory(storage);
     const defined = await inventory.lots.define({

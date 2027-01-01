@@ -756,7 +756,8 @@ it.each([8, 128])('bounds journal hydration with %i receipts on one balance', as
     expect(batches.mock.calls.filter(([family]) => family === 'journal-event').map(([, ids]) => ids.length)).toEqual(itemIds ? [] : [4]);
   }
   // A precision-only edit must reach both an open reader and a cold reopen without disabling direct reads.
-  const root = (await reader.read.events({ itemIds: ['item'], limit: 1 })).events[0]!;
+  const [root] = (await reader.read.events({ itemIds: ['item'], limit: 1 })).events;
+  if (!root) throw new Error('The opening receipt was not found.');
   const exportCatalog = vi.spyOn(storage, 'readInventoryCatalogSnapshot');
   await writer.stock.correct({ operationId: 'restated', occurredAtEpochMs: 5, correctsEventId: root.eventId,
     reason: 'Supplier precision', replaceWith: plans => plans.receive({ occurredAtEpochMs: 4,
@@ -1856,7 +1857,7 @@ it('uses sparse genealogy indexes and catalogue key ranges across initial indexi
   // Even a capped adapter should receive one serial union, with one cursor for its next page.
   const firstPages = queries.mock.calls.filter(([q]) => q.recordKind === 'position' && !q.afterKey);
   expect(firstPages).toHaveLength(1);
-  expect(firstPages[0]![0].serialIds).toEqual(['initial-output', 'native-output']);
+  expect(firstPages[0]?.[0].serialIds).toEqual(['initial-output', 'native-output']);
   queries.mockRestore();
 
   /** Check the physical columns using the same exact-index adapter code as native planners. */
@@ -2456,6 +2457,64 @@ it.each(['correct', 'plan correction', 'record history', 'plan history', 'unknow
   }
   expect(raced).toBe(true);
   expect(callbacks).toBe(1);
+});
+
+it.each([false, true])('keeps a failed definition lookup when rereading the head also fails (%s)', async headFails => {
+  const { port } = shortPagePort();
+  const namespaceId = 'lookup-failure-' + headFails;
+  await compactInventoryFixture(namespaceId, port);
+  const lookup = new Error('definition read failed');
+  let failed = false;
+  /** Fail only definition rows; the published head stays readable until then. */
+  const readMany: typeof port.readMany = async (family, ids) => {
+    const rows = await port.readMany(family, ids);
+    if (rows.some(row => row?.recordKind === InventoryOnceStateRecordKind.CatalogRecord)) { failed = true; throw lookup; }
+    return rows;
+  };
+  const storage = createAtomicDocumentInventoryOnceDurableStorage({ namespaceId, documents: {
+    ...port, readMany,
+    /** A later head failure must not hide the definition failure. */
+    async read(family, id) {
+      if (failed && headFails && family === INVENTORY_ONCE_HEAD_CLASS) throw new Error('head read failed');
+      const [row] = await readMany(family, [id]);
+      return row;
+    },
+  } });
+  await expect(createInventoryOnce({ storage, clock: clockAt(30) }).catalog.activeItem('item')).rejects.toBe(lookup);
+  expect(failed).toBe(true);
+});
+
+it('removes a lot definition without reading unrelated stock', async () => {
+  const { port } = shortPagePort();
+  const namespaceId = 'unrelated-lot-stock';
+  const { storage } = await compactInventoryFixture(namespaceId, port);
+  const clock = clockAt(30);
+  const writer = createInventoryOnce({ storage, clock });
+  await writer.stock.receive({ operationId: 'unrelated', occurredAtEpochMs: 3,
+    to: { itemId: 'item', placementNodeId: 'source' }, amount: stockAmount('1', 'piece') });
+  const defined = await writer.lots.define({ operationId: 'lot', occurredAtEpochMs: 4, itemId: 'item', lotId: 'wrong',
+    lot: { manufacturedAtEpochMs: 1 } });
+  /** Position rows returned by every kind of document read. */
+  let positions = 0;
+  const note = (rows: readonly (InventoryOnceAtomicDocument | undefined)[]): void => {
+    for (const row of rows) if (row?.recordKind === InventoryOnceStateRecordKind.Position) positions++;
+  };
+  const inventory = createInventoryOnce({ clock, storage: createAtomicDocumentInventoryOnceDurableStorage({ namespaceId, documents: {
+    ...port,
+    /** Observe exact reads. */
+    async read(family, id) { const row = await port.read(family, id); note([row]); return row; },
+    /** Observe batched reads. */
+    async readMany(family, ids) { const rows = await port.readMany(family, ids); note(rows); return rows; },
+    /** Observe indexed pages. */
+    async readStateRecords(query) { const rows = await port.readStateRecords(query); note(rows); return rows; },
+  } }) });
+  const correction = await inventory.stock.correct({ operationId: 'remove-lot', occurredAtEpochMs: 5, correctsEventId: defined.event.eventId,
+    reason: 'Entered against the wrong item.', replaceWith: plans => plans.omit() });
+  expect(correction.event.lotDefinitions).toEqual([]);
+  expect(positions).toBe(0);
+  // The same observer does see stock when a caller asks for it.
+  expect(await inventory.read.positions({ itemId: 'item' })).toHaveLength(1);
+  expect(positions).toBeGreaterThan(0);
 });
 
 it('replays a command retained only by an event in the configured initial world', async () => {

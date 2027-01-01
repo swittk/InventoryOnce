@@ -1,3 +1,4 @@
+import { readAfterInventoryFailure } from "./read-after-failure.js";
 import type { InventoryOperationRead } from "./storage.js";
 import { extendInventoryCatalog, inventoryCatalogFromSnapshot, inventoryCatalogSnapshot, type InventoryCatalog, type InventoryCatalogSnapshot, type InventoryCompositionDefinitionRevision } from "./catalog.js";
 import { prepareInventoryExtensibleCatalogLookup, type InventoryCatalogLookup } from "./catalog-lookup.js";
@@ -148,7 +149,11 @@ export async function captureInventoryScopedCatalog(input: CaptureInventoryScope
     } catch (error) {
       if (input.snapshot) throw error;
       if (error instanceof InventoryCatalogRevisionConflictError) continue;
-      if (reader !== storage && (await storage.readSegmentedStockHead()).worldRevision !== head.worldRevision) continue;
+      if (reader !== storage) {
+        const current = await readAfterInventoryFailure(error, /** Recheck the publication that supplied this lookup. */
+          async () => storage.readSegmentedStockHead());
+        if (current.worldRevision !== head.worldRevision) continue;
+      }
       throw error;
     }
   }
