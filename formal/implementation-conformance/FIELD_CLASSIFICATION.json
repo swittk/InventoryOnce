@@ -4,14 +4,14 @@
     "callableFields": 25,
     "callbackArgumentFields": 545,
     "callbackResultFields": 499,
-    "fields": 3423,
-    "inputFields": 2720,
+    "fields": 3428,
+    "inputFields": 2725,
     "nullableFields": 9,
-    "optionalFields": 1311,
+    "optionalFields": 1312,
     "outputFields": 1416,
     "recursiveTypeReferences": 6,
     "truncatedTypes": 0,
-    "types": 614,
+    "types": 616,
     "undefinedFields": 24
   },
   "entries": {
@@ -30228,6 +30228,78 @@
       "optional": false,
       "rationale": "Exact identity, revision, token, sequence, digest, or replay field selects/fences a modeled fact and prevents changed-intent aliasing."
     },
+    "InventoryDisplacedEventKeysInput.event": {
+      "allowsNull": false,
+      "allowsUndefined": false,
+      "callSignatures": [],
+      "callable": false,
+      "classification": "abstract-semantic",
+      "declaration": "src/event-query.ts",
+      "directions": [
+        "input"
+      ],
+      "discoveredType": "InventoryCommittedEvent",
+      "executableEvidence": [
+        "test/formal-implementation-refinement.test.ts",
+        "test/formal-implementation-conformance.test.ts"
+      ],
+      "formalModels": [
+        "HistoricalRepair",
+        "CorrectionHistory",
+        "PublishedHeadCAS"
+      ],
+      "gaps": [],
+      "optional": false,
+      "rationale": "This field changes or observes the abstract catalogue, resource, reservation, count, traceability, migration, authority, or publication state."
+    },
+    "InventoryDisplacedEventKeysInput.occurrenceBound": {
+      "allowsNull": false,
+      "allowsUndefined": false,
+      "callSignatures": [],
+      "callable": false,
+      "classification": "abstract-semantic",
+      "declaration": "src/event-query.ts",
+      "directions": [
+        "input"
+      ],
+      "discoveredType": "number",
+      "executableEvidence": [
+        "test/formal-implementation-refinement.test.ts",
+        "test/formal-implementation-conformance.test.ts"
+      ],
+      "formalModels": [
+        "HistoricalRepair",
+        "CorrectionHistory",
+        "PublishedHeadCAS"
+      ],
+      "gaps": [],
+      "optional": false,
+      "rationale": "This field changes or observes the abstract catalogue, resource, reservation, count, traceability, migration, authority, or publication state."
+    },
+    "InventoryDisplacedEventKeysInput.root": {
+      "allowsNull": false,
+      "allowsUndefined": false,
+      "callSignatures": [],
+      "callable": false,
+      "classification": "abstract-semantic",
+      "declaration": "src/event-query.ts",
+      "directions": [
+        "input"
+      ],
+      "discoveredType": "InventoryEventAfterPrefix",
+      "executableEvidence": [
+        "test/formal-implementation-refinement.test.ts",
+        "test/formal-implementation-conformance.test.ts"
+      ],
+      "formalModels": [
+        "HistoricalRepair",
+        "CorrectionHistory",
+        "PublishedHeadCAS"
+      ],
+      "gaps": [],
+      "optional": true,
+      "rationale": "This field changes or observes the abstract catalogue, resource, reservation, count, traceability, migration, authority, or publication state."
+    },
     "InventoryDualRunMismatchEvidence.authoritativeIntentDigest": {
       "allowsNull": false,
       "allowsUndefined": false,
@@ -31276,6 +31348,54 @@
         "InventoryOperation",
         "PublishedHeadCAS",
         "RepairLiveness"
+      ],
+      "gaps": [],
+      "optional": false,
+      "rationale": "This field changes or observes the abstract catalogue, resource, reservation, count, traceability, migration, authority, or publication state."
+    },
+    "InventoryEventAfterPrefix.event": {
+      "allowsNull": false,
+      "allowsUndefined": false,
+      "callSignatures": [],
+      "callable": false,
+      "classification": "abstract-semantic",
+      "declaration": "src/event-query.ts",
+      "directions": [
+        "input"
+      ],
+      "discoveredType": "InventoryCommittedEvent",
+      "executableEvidence": [
+        "test/formal-implementation-refinement.test.ts",
+        "test/formal-implementation-conformance.test.ts"
+      ],
+      "formalModels": [
+        "HistoricalRepair",
+        "CorrectionHistory",
+        "PublishedHeadCAS"
+      ],
+      "gaps": [],
+      "optional": false,
+      "rationale": "This field changes or observes the abstract catalogue, resource, reservation, count, traceability, migration, authority, or publication state."
+    },
+    "InventoryEventAfterPrefix.occurrenceBound": {
+      "allowsNull": false,
+      "allowsUndefined": false,
+      "callSignatures": [],
+      "callable": false,
+      "classification": "abstract-semantic",
+      "declaration": "src/event-query.ts",
+      "directions": [
+        "input"
+      ],
+      "discoveredType": "number",
+      "executableEvidence": [
+        "test/formal-implementation-refinement.test.ts",
+        "test/formal-implementation-conformance.test.ts"
+      ],
+      "formalModels": [
+        "HistoricalRepair",
+        "CorrectionHistory",
+        "PublishedHeadCAS"
       ],
       "gaps": [],
       "optional": false,
@@ -82469,5 +82589,5 @@
     ],
     "truncatedTypes": []
   },
-  "surfaceSha256": "87639374b3e7703a14d91b68ae45edb16b7a0e58e743cd67e61f33553fe80917"
+  "surfaceSha256": "eb42d12250250a1dc3be18caba7d233f43d38b977432a7cf4f0b866e3fd5bde4"
 }

@@ -1,25 +1,25 @@
 {
   "counts": {
     "authorityMethods": 14,
-    "callAndConstructSignatures": 766,
+    "callAndConstructSignatures": 769,
     "classMethods": 143,
-    "compilerCallGraphCallables": 9469,
-    "compilerCallGraphEdges": 28267,
+    "compilerCallGraphCallables": 9482,
+    "compilerCallGraphEdges": 28296,
     "compilerCallGraphTestRoots": 88,
     "compilerCallGraphUnresolvedApis": 0,
-    "compilerCallGraphWitnessedApis": 766,
+    "compilerCallGraphWitnessedApis": 769,
     "directExecutableApis": 377,
     "explicitGapApis": 4,
     "facadeMethods": 154,
-    "indirectCallChainApis": 385,
-    "kernelCallables": 227,
+    "indirectCallChainApis": 388,
+    "kernelCallables": 229,
     "maximumTypeDepth": 14,
     "migrationCallables": 15,
-    "reachableFields": 3423,
-    "reachableTypes": 614,
+    "reachableFields": 3428,
+    "reachableTypes": 616,
     "recursiveTypeReferences": 6,
     "rootCallables": 114,
-    "storageCallables": 80,
+    "storageCallables": 81,
     "storageMethods": 19,
     "truncatedTypes": 0,
     "unreferencedPublicApis": 0
@@ -1667,11 +1667,15 @@
           "path": "src/document-storage-api.ts"
         },
         {
+          "occurrences": 1,
+          "path": "src/event-query.ts"
+        },
+        {
           "occurrences": 40,
           "path": "src/facade.ts"
         },
         {
-          "occurrences": 13,
+          "occurrences": 10,
           "path": "src/historical-balance.ts"
         },
         {
@@ -7263,11 +7267,15 @@
           "path": "src/document-storage-api.ts"
         },
         {
+          "occurrences": 1,
+          "path": "src/event-query.ts"
+        },
+        {
           "occurrences": 40,
           "path": "src/facade.ts"
         },
         {
-          "occurrences": 13,
+          "occurrences": 10,
           "path": "src/historical-balance.ts"
         },
         {
@@ -14669,7 +14677,7 @@
               "column": 1,
               "file": "src/historical-balance.ts",
               "hasBody": true,
-              "id": "src/historical-balance.ts:3797:replayInventoryHistoricalBalances",
+              "id": "src/historical-balance.ts:3799:replayInventoryHistoricalBalances",
               "kind": "FunctionDeclaration",
               "line": 84,
               "name": "replayInventoryHistoricalBalances",
@@ -14679,7 +14687,7 @@
               "column": 1,
               "file": "src/historical-balance.ts",
               "hasBody": true,
-              "id": "src/historical-balance.ts:14394:readPositionEntries",
+              "id": "src/historical-balance.ts:14396:readPositionEntries",
               "kind": "FunctionDeclaration",
               "line": 278,
               "name": "readPositionEntries",
@@ -14689,9 +14697,9 @@
               "column": 3,
               "file": "src/position-history.ts",
               "hasBody": false,
-              "id": "src/position-history.ts:3019:queryInventoryPositionHistory",
+              "id": "src/position-history.ts:3144:queryInventoryPositionHistory",
               "kind": "MethodSignature",
-              "line": 66,
+              "line": 69,
               "name": "queryInventoryPositionHistory",
               "reason": "resolved-call"
             },
@@ -15436,7 +15444,7 @@
           "path": "src/facade.ts"
         },
         {
-          "occurrences": 1,
+          "occurrences": 2,
           "path": "src/historical-balance.ts"
         },
         {
@@ -19721,9 +19729,9 @@
               "column": 3,
               "file": "src/segmented-journal.ts",
               "hasBody": true,
-              "id": "src/segmented-journal.ts:24240:append",
+              "id": "src/segmented-journal.ts:24271:append",
               "kind": "MethodDeclaration",
-              "line": 532,
+              "line": 533,
               "name": "append",
               "reason": "resolved-call"
             }
@@ -19732,9 +19740,9 @@
             "column": 3,
             "file": "src/segmented-journal.ts",
             "hasBody": true,
-            "id": "src/segmented-journal.ts:24240:append",
+            "id": "src/segmented-journal.ts:24271:append",
             "kind": "MethodDeclaration",
-            "line": 532,
+            "line": 533,
             "name": "append"
           },
           "test": "test/segmented-journal.test.ts"
@@ -19769,9 +19777,9 @@
           "column": 3,
           "file": "src/segmented-journal.ts",
           "hasBody": true,
-          "id": "src/segmented-journal.ts:24240:append",
+          "id": "src/segmented-journal.ts:24271:append",
           "kind": "MethodDeclaration",
-          "line": 532,
+          "line": 533,
           "name": "append"
         }
       ],
@@ -19985,9 +19993,9 @@
               "column": 3,
               "file": "src/segmented-journal.ts",
               "hasBody": true,
-              "id": "src/segmented-journal.ts:10948:contentRoot",
+              "id": "src/segmented-journal.ts:10979:contentRoot",
               "kind": "MethodDeclaration",
-              "line": 235,
+              "line": 236,
               "name": "contentRoot",
               "reason": "resolved-call"
             }
@@ -19996,9 +20004,9 @@
             "column": 3,
             "file": "src/segmented-journal.ts",
             "hasBody": true,
-            "id": "src/segmented-journal.ts:10948:contentRoot",
+            "id": "src/segmented-journal.ts:10979:contentRoot",
             "kind": "MethodDeclaration",
-            "line": 235,
+            "line": 236,
             "name": "contentRoot"
           },
           "test": "test/segmented-journal.test.ts"
@@ -20033,9 +20041,9 @@
           "column": 3,
           "file": "src/segmented-journal.ts",
           "hasBody": true,
-          "id": "src/segmented-journal.ts:10948:contentRoot",
+          "id": "src/segmented-journal.ts:10979:contentRoot",
           "kind": "MethodDeclaration",
-          "line": 235,
+          "line": 236,
           "name": "contentRoot"
         }
       ],
@@ -20149,9 +20157,9 @@
               "column": 3,
               "file": "src/segmented-journal.ts",
               "hasBody": true,
-              "id": "src/segmented-journal.ts:12286:currentCorrectionFor",
+              "id": "src/segmented-journal.ts:12317:currentCorrectionFor",
               "kind": "MethodDeclaration",
-              "line": 270,
+              "line": 271,
               "name": "currentCorrectionFor",
               "reason": "resolved-call"
             }
@@ -20160,9 +20168,9 @@
             "column": 3,
             "file": "src/segmented-journal.ts",
             "hasBody": true,
-            "id": "src/segmented-journal.ts:12286:currentCorrectionFor",
+            "id": "src/segmented-journal.ts:12317:currentCorrectionFor",
             "kind": "MethodDeclaration",
-            "line": 270,
+            "line": 271,
             "name": "currentCorrectionFor"
           },
           "test": "test/segmented-journal.test.ts"
@@ -20197,9 +20205,9 @@
           "column": 3,
           "file": "src/segmented-journal.ts",
           "hasBody": true,
-          "id": "src/segmented-journal.ts:12286:currentCorrectionFor",
+          "id": "src/segmented-journal.ts:12317:currentCorrectionFor",
           "kind": "MethodDeclaration",
-          "line": 270,
+          "line": 271,
           "name": "currentCorrectionFor"
         }
       ],
@@ -20309,9 +20317,9 @@
               "column": 3,
               "file": "src/segmented-journal.ts",
               "hasBody": true,
-              "id": "src/segmented-journal.ts:11308:event",
+              "id": "src/segmented-journal.ts:11339:event",
               "kind": "MethodDeclaration",
-              "line": 248,
+              "line": 249,
               "name": "event",
               "reason": "resolved-call"
             }
@@ -20320,9 +20328,9 @@
             "column": 3,
             "file": "src/segmented-journal.ts",
             "hasBody": true,
-            "id": "src/segmented-journal.ts:11308:event",
+            "id": "src/segmented-journal.ts:11339:event",
             "kind": "MethodDeclaration",
-            "line": 248,
+            "line": 249,
             "name": "event"
           },
           "test": "test/segmented-journal.test.ts"
@@ -20357,9 +20365,9 @@
           "column": 3,
           "file": "src/segmented-journal.ts",
           "hasBody": true,
-          "id": "src/segmented-journal.ts:11308:event",
+          "id": "src/segmented-journal.ts:11339:event",
           "kind": "MethodDeclaration",
-          "line": 248,
+          "line": 249,
           "name": "event"
         }
       ],
@@ -20406,7 +20414,7 @@
           "path": "src/document-storage/immutable-blob-store.ts"
         },
         {
-          "occurrences": 77,
+          "occurrences": 79,
           "path": "src/document-storage/indexed-journal.ts"
         },
         {
@@ -20430,7 +20438,7 @@
           "path": "src/document-storage/world-delta-documents.ts"
         },
         {
-          "occurrences": 100,
+          "occurrences": 114,
           "path": "src/event-query.ts"
         },
         {
@@ -20446,7 +20454,7 @@
           "path": "src/fungibility.ts"
         },
         {
-          "occurrences": 96,
+          "occurrences": 95,
           "path": "src/historical-balance.ts"
         },
         {
@@ -20498,7 +20506,7 @@
           "path": "src/placement.ts"
         },
         {
-          "occurrences": 19,
+          "occurrences": 20,
           "path": "src/position-history.ts"
         },
         {
@@ -20570,7 +20578,7 @@
           "path": "src/segmented-embodiment.ts"
         },
         {
-          "occurrences": 93,
+          "occurrences": 95,
           "path": "src/segmented-journal.ts"
         },
         {
@@ -20729,9 +20737,9 @@
               "column": 3,
               "file": "src/segmented-journal.ts",
               "hasBody": true,
-              "id": "src/segmented-journal.ts:11489:eventByOperation",
+              "id": "src/segmented-journal.ts:11520:eventByOperation",
               "kind": "MethodDeclaration",
-              "line": 253,
+              "line": 254,
               "name": "eventByOperation",
               "reason": "resolved-call"
             }
@@ -20740,9 +20748,9 @@
             "column": 3,
             "file": "src/segmented-journal.ts",
             "hasBody": true,
-            "id": "src/segmented-journal.ts:11489:eventByOperation",
+            "id": "src/segmented-journal.ts:11520:eventByOperation",
             "kind": "MethodDeclaration",
-            "line": 253,
+            "line": 254,
             "name": "eventByOperation"
           },
           "test": "test/catalog-lifecycle.test.ts"
@@ -20773,9 +20781,9 @@
           "column": 3,
           "file": "src/segmented-journal.ts",
           "hasBody": true,
-          "id": "src/segmented-journal.ts:11489:eventByOperation",
+          "id": "src/segmented-journal.ts:11520:eventByOperation",
           "kind": "MethodDeclaration",
-          "line": 253,
+          "line": 254,
           "name": "eventByOperation"
         }
       ],
@@ -20889,9 +20897,9 @@
               "column": 3,
               "file": "src/segmented-journal.ts",
               "hasBody": true,
-              "id": "src/segmented-journal.ts:11762:eventBySequence",
+              "id": "src/segmented-journal.ts:11793:eventBySequence",
               "kind": "MethodDeclaration",
-              "line": 259,
+              "line": 260,
               "name": "eventBySequence",
               "reason": "resolved-call"
             }
@@ -20900,9 +20908,9 @@
             "column": 3,
             "file": "src/segmented-journal.ts",
             "hasBody": true,
-            "id": "src/segmented-journal.ts:11762:eventBySequence",
+            "id": "src/segmented-journal.ts:11793:eventBySequence",
             "kind": "MethodDeclaration",
-            "line": 259,
+            "line": 260,
             "name": "eventBySequence"
           },
           "test": "test/segmented-journal.test.ts"
@@ -20937,9 +20945,9 @@
           "column": 3,
           "file": "src/segmented-journal.ts",
           "hasBody": true,
-          "id": "src/segmented-journal.ts:11762:eventBySequence",
+          "id": "src/segmented-journal.ts:11793:eventBySequence",
           "kind": "MethodDeclaration",
-          "line": 259,
+          "line": 260,
           "name": "eventBySequence"
         }
       ],
@@ -21053,9 +21061,9 @@
               "column": 3,
               "file": "src/segmented-journal.ts",
               "hasBody": true,
-              "id": "src/segmented-journal.ts:10593:lastRecordSequence",
+              "id": "src/segmented-journal.ts:10624:lastRecordSequence",
               "kind": "MethodDeclaration",
-              "line": 225,
+              "line": 226,
               "name": "lastRecordSequence",
               "reason": "resolved-call"
             }
@@ -21064,9 +21072,9 @@
             "column": 3,
             "file": "src/segmented-journal.ts",
             "hasBody": true,
-            "id": "src/segmented-journal.ts:10593:lastRecordSequence",
+            "id": "src/segmented-journal.ts:10624:lastRecordSequence",
             "kind": "MethodDeclaration",
-            "line": 225,
+            "line": 226,
             "name": "lastRecordSequence"
           },
           "test": "test/catalog-extension.test.ts"
@@ -21097,9 +21105,9 @@
           "column": 3,
           "file": "src/segmented-journal.ts",
           "hasBody": true,
-          "id": "src/segmented-journal.ts:10593:lastRecordSequence",
+          "id": "src/segmented-journal.ts:10624:lastRecordSequence",
           "kind": "MethodDeclaration",
-          "line": 225,
+          "line": 226,
           "name": "lastRecordSequence"
         }
       ],
@@ -21269,9 +21277,9 @@
               "column": 3,
               "file": "src/segmented-journal.ts",
               "hasBody": true,
-              "id": "src/segmented-journal.ts:32362:materialize",
+              "id": "src/segmented-journal.ts:32732:materialize",
               "kind": "MethodDeclaration",
-              "line": 742,
+              "line": 750,
               "name": "materialize",
               "reason": "resolved-call"
             }
@@ -21280,9 +21288,9 @@
             "column": 3,
             "file": "src/segmented-journal.ts",
             "hasBody": true,
-            "id": "src/segmented-journal.ts:32362:materialize",
+            "id": "src/segmented-journal.ts:32732:materialize",
             "kind": "MethodDeclaration",
-            "line": 742,
+            "line": 750,
             "name": "materialize"
           },
           "test": "test/segmented-journal.test.ts"
@@ -21317,9 +21325,9 @@
           "column": 3,
           "file": "src/segmented-journal.ts",
           "hasBody": true,
-          "id": "src/segmented-journal.ts:32362:materialize",
+          "id": "src/segmented-journal.ts:32732:materialize",
           "kind": "MethodDeclaration",
-          "line": 742,
+          "line": 750,
           "name": "materialize"
         }
       ],
@@ -21453,9 +21461,9 @@
               "column": 3,
               "file": "src/segmented-journal.ts",
               "hasBody": true,
-              "id": "src/segmented-journal.ts:10753:occurrenceBoundThrough",
+              "id": "src/segmented-journal.ts:10784:occurrenceBoundThrough",
               "kind": "MethodDeclaration",
-              "line": 230,
+              "line": 231,
               "name": "occurrenceBoundThrough",
               "reason": "resolved-call"
             }
@@ -21464,9 +21472,9 @@
             "column": 3,
             "file": "src/segmented-journal.ts",
             "hasBody": true,
-            "id": "src/segmented-journal.ts:10753:occurrenceBoundThrough",
+            "id": "src/segmented-journal.ts:10784:occurrenceBoundThrough",
             "kind": "MethodDeclaration",
-            "line": 230,
+            "line": 231,
             "name": "occurrenceBoundThrough"
           },
           "test": "test/segmented-journal.test.ts"
@@ -21501,9 +21509,9 @@
           "column": 3,
           "file": "src/segmented-journal.ts",
           "hasBody": true,
-          "id": "src/segmented-journal.ts:10753:occurrenceBoundThrough",
+          "id": "src/segmented-journal.ts:10784:occurrenceBoundThrough",
           "kind": "MethodDeclaration",
-          "line": 230,
+          "line": 231,
           "name": "occurrenceBoundThrough"
         }
       ],
@@ -21514,7 +21522,7 @@
           "path": "src/document-storage/atomic-document-storage.ts"
         },
         {
-          "occurrences": 1,
+          "occurrences": 2,
           "path": "src/document-storage/indexed-journal.ts"
         },
         {
@@ -21621,9 +21629,9 @@
               "column": 3,
               "file": "src/segmented-journal.ts",
               "hasBody": true,
-              "id": "src/segmented-journal.ts:12609:queryEvents",
+              "id": "src/segmented-journal.ts:12640:queryEvents",
               "kind": "MethodDeclaration",
-              "line": 278,
+              "line": 279,
               "name": "queryEvents",
               "reason": "resolved-call"
             }
@@ -21632,9 +21640,9 @@
             "column": 3,
             "file": "src/segmented-journal.ts",
             "hasBody": true,
-            "id": "src/segmented-journal.ts:12609:queryEvents",
+            "id": "src/segmented-journal.ts:12640:queryEvents",
             "kind": "MethodDeclaration",
-            "line": 278,
+            "line": 279,
             "name": "queryEvents"
           },
           "test": "test/segmented-journal.test.ts"
@@ -21669,9 +21677,9 @@
           "column": 3,
           "file": "src/segmented-journal.ts",
           "hasBody": true,
-          "id": "src/segmented-journal.ts:12609:queryEvents",
+          "id": "src/segmented-journal.ts:12640:queryEvents",
           "kind": "MethodDeclaration",
-          "line": 278,
+          "line": 279,
           "name": "queryEvents"
         }
       ],
@@ -21785,9 +21793,9 @@
               "column": 3,
               "file": "src/segmented-journal.ts",
               "hasBody": true,
-              "id": "src/segmented-journal.ts:19883:queryEventsByResourceKeys",
+              "id": "src/segmented-journal.ts:19914:queryEventsByResourceKeys",
               "kind": "MethodDeclaration",
-              "line": 432,
+              "line": 433,
               "name": "queryEventsByResourceKeys",
               "reason": "resolved-call"
             }
@@ -21796,9 +21804,9 @@
             "column": 3,
             "file": "src/segmented-journal.ts",
             "hasBody": true,
-            "id": "src/segmented-journal.ts:19883:queryEventsByResourceKeys",
+            "id": "src/segmented-journal.ts:19914:queryEventsByResourceKeys",
             "kind": "MethodDeclaration",
-            "line": 432,
+            "line": 433,
             "name": "queryEventsByResourceKeys"
           },
           "test": "test/segmented-journal.test.ts"
@@ -21833,9 +21841,9 @@
           "column": 3,
           "file": "src/segmented-journal.ts",
           "hasBody": true,
-          "id": "src/segmented-journal.ts:19883:queryEventsByResourceKeys",
+          "id": "src/segmented-journal.ts:19914:queryEventsByResourceKeys",
           "kind": "MethodDeclaration",
-          "line": 432,
+          "line": 433,
           "name": "queryEventsByResourceKeys"
         }
       ],
@@ -21969,7 +21977,7 @@
               "column": 1,
               "file": "src/historical-balance.ts",
               "hasBody": true,
-              "id": "src/historical-balance.ts:3797:replayInventoryHistoricalBalances",
+              "id": "src/historical-balance.ts:3799:replayInventoryHistoricalBalances",
               "kind": "FunctionDeclaration",
               "line": 84,
               "name": "replayInventoryHistoricalBalances",
@@ -21979,7 +21987,7 @@
               "column": 1,
               "file": "src/historical-balance.ts",
               "hasBody": true,
-              "id": "src/historical-balance.ts:14394:readPositionEntries",
+              "id": "src/historical-balance.ts:14396:readPositionEntries",
               "kind": "FunctionDeclaration",
               "line": 278,
               "name": "readPositionEntries",
@@ -21989,9 +21997,9 @@
               "column": 3,
               "file": "src/position-history.ts",
               "hasBody": false,
-              "id": "src/position-history.ts:3019:queryInventoryPositionHistory",
+              "id": "src/position-history.ts:3144:queryInventoryPositionHistory",
               "kind": "MethodSignature",
-              "line": 66,
+              "line": 69,
               "name": "queryInventoryPositionHistory",
               "reason": "resolved-call"
             },
@@ -22009,9 +22017,9 @@
               "column": 3,
               "file": "src/segmented-journal.ts",
               "hasBody": true,
-              "id": "src/segmented-journal.ts:22868:queryPositionHistory",
+              "id": "src/segmented-journal.ts:22899:queryPositionHistory",
               "kind": "MethodDeclaration",
-              "line": 505,
+              "line": 506,
               "name": "queryPositionHistory",
               "reason": "resolved-call"
             }
@@ -22020,9 +22028,9 @@
             "column": 3,
             "file": "src/segmented-journal.ts",
             "hasBody": true,
-            "id": "src/segmented-journal.ts:22868:queryPositionHistory",
+            "id": "src/segmented-journal.ts:22899:queryPositionHistory",
             "kind": "MethodDeclaration",
-            "line": 505,
+            "line": 506,
             "name": "queryPositionHistory"
           },
           "test": "test/catalog-publication.test.ts"
@@ -22053,9 +22061,9 @@
           "column": 3,
           "file": "src/segmented-journal.ts",
           "hasBody": true,
-          "id": "src/segmented-journal.ts:22868:queryPositionHistory",
+          "id": "src/segmented-journal.ts:22899:queryPositionHistory",
           "kind": "MethodDeclaration",
-          "line": 505,
+          "line": 506,
           "name": "queryPositionHistory"
         }
       ],
@@ -22173,9 +22181,9 @@
               "column": 3,
               "file": "src/segmented-journal.ts",
               "hasBody": true,
-              "id": "src/segmented-journal.ts:12060:sequencesForWhereabouts",
+              "id": "src/segmented-journal.ts:12091:sequencesForWhereabouts",
               "kind": "MethodDeclaration",
-              "line": 265,
+              "line": 266,
               "name": "sequencesForWhereabouts",
               "reason": "resolved-call"
             }
@@ -22184,9 +22192,9 @@
             "column": 3,
             "file": "src/segmented-journal.ts",
             "hasBody": true,
-            "id": "src/segmented-journal.ts:12060:sequencesForWhereabouts",
+            "id": "src/segmented-journal.ts:12091:sequencesForWhereabouts",
             "kind": "MethodDeclaration",
-            "line": 265,
+            "line": 266,
             "name": "sequencesForWhereabouts"
           },
           "test": "test/segmented-journal.test.ts"
@@ -22221,9 +22229,9 @@
           "column": 3,
           "file": "src/segmented-journal.ts",
           "hasBody": true,
-          "id": "src/segmented-journal.ts:12060:sequencesForWhereabouts",
+          "id": "src/segmented-journal.ts:12091:sequencesForWhereabouts",
           "kind": "MethodDeclaration",
-          "line": 265,
+          "line": 266,
           "name": "sequencesForWhereabouts"
         }
       ],
@@ -22363,9 +22371,9 @@
               "column": 3,
               "file": "src/segmented-journal.ts",
               "hasBody": true,
-              "id": "src/segmented-journal.ts:24056:validateAppend",
+              "id": "src/segmented-journal.ts:24087:validateAppend",
               "kind": "MethodDeclaration",
-              "line": 527,
+              "line": 528,
               "name": "validateAppend",
               "reason": "resolved-call"
             }
@@ -22374,9 +22382,9 @@
             "column": 3,
             "file": "src/segmented-journal.ts",
             "hasBody": true,
-            "id": "src/segmented-journal.ts:24056:validateAppend",
+            "id": "src/segmented-journal.ts:24087:validateAppend",
             "kind": "MethodDeclaration",
-            "line": 527,
+            "line": 528,
             "name": "validateAppend"
           },
           "test": "test/catalog-lifecycle.test.ts"
@@ -22407,9 +22415,9 @@
           "column": 3,
           "file": "src/segmented-journal.ts",
           "hasBody": true,
-          "id": "src/segmented-journal.ts:24056:validateAppend",
+          "id": "src/segmented-journal.ts:24087:validateAppend",
           "kind": "MethodDeclaration",
-          "line": 527,
+          "line": 528,
           "name": "validateAppend"
         }
       ],
@@ -25924,7 +25932,7 @@
           "path": "src/fungibility.ts"
         },
         {
-          "occurrences": 35,
+          "occurrences": 32,
           "path": "src/historical-balance.ts"
         },
         {
@@ -34319,9 +34327,9 @@
               "column": 3,
               "file": "src/segmented-journal.ts",
               "hasBody": true,
-              "id": "src/segmented-journal.ts:12609:queryEvents",
+              "id": "src/segmented-journal.ts:12640:queryEvents",
               "kind": "MethodDeclaration",
-              "line": 278,
+              "line": 279,
               "name": "queryEvents",
               "reason": "resolved-call"
             },
@@ -42516,9 +42524,9 @@
               "column": 43,
               "file": "src/event-query.ts",
               "hasBody": true,
-              "id": "src/event-query.ts:37276:inventoryAssertionEventKey",
+              "id": "src/event-query.ts:39371:inventoryAssertionEventKey",
               "kind": "ArrowFunction",
-              "line": 903,
+              "line": 947,
               "name": "inventoryAssertionEventKey",
               "reason": "resolved-call"
             }
@@ -42527,9 +42535,9 @@
             "column": 43,
             "file": "src/event-query.ts",
             "hasBody": true,
-            "id": "src/event-query.ts:37276:inventoryAssertionEventKey",
+            "id": "src/event-query.ts:39371:inventoryAssertionEventKey",
             "kind": "ArrowFunction",
-            "line": 903,
+            "line": 947,
             "name": "inventoryAssertionEventKey"
           },
           "test": "test/event-query.test.ts"
@@ -42550,9 +42558,9 @@
           "column": 43,
           "file": "src/event-query.ts",
           "hasBody": true,
-          "id": "src/event-query.ts:37276:inventoryAssertionEventKey",
+          "id": "src/event-query.ts:39371:inventoryAssertionEventKey",
           "kind": "ArrowFunction",
-          "line": 903,
+          "line": 947,
           "name": "inventoryAssertionEventKey"
         }
       ],
@@ -43821,6 +43829,332 @@
       ],
       "status": "covered"
     },
+    "entrypoint.kernel.inventoryDisplacedDependencyKey": {
+      "adapterCoverage": [
+        "memory",
+        "segmented-memory"
+      ],
+      "callChainWitnesses": [
+        {
+          "chain": [
+            {
+              "column": 1,
+              "file": "test/segmented-journal.test.ts",
+              "hasBody": true,
+              "id": "test-root:test/segmented-journal.test.ts",
+              "kind": "TestRoot",
+              "line": 1,
+              "name": "test/segmented-journal.test.ts"
+            },
+            {
+              "column": 47,
+              "file": "test/segmented-journal.test.ts",
+              "hasBody": true,
+              "id": "test/segmented-journal.test.ts:3097:<anonymous@104>",
+              "kind": "ArrowFunction",
+              "line": 104,
+              "name": "<anonymous@104>",
+              "reason": "external-callback-dispatch"
+            },
+            {
+              "column": 80,
+              "file": "test/segmented-journal.test.ts",
+              "hasBody": true,
+              "id": "test/segmented-journal.test.ts:3184:<anonymous@105>",
+              "kind": "ArrowFunction",
+              "line": 105,
+              "name": "<anonymous@105>",
+              "reason": "external-callback-dispatch"
+            },
+            {
+              "column": 3,
+              "file": "src/segmented-journal.ts",
+              "hasBody": true,
+              "id": "src/segmented-journal.ts:24271:append",
+              "kind": "MethodDeclaration",
+              "line": 533,
+              "name": "append",
+              "reason": "resolved-call"
+            },
+            {
+              "column": 3,
+              "file": "src/segmented-journal.ts",
+              "hasBody": true,
+              "id": "src/segmented-journal.ts:27105:prepareAppend",
+              "kind": "MethodDeclaration",
+              "line": 602,
+              "name": "prepareAppend",
+              "reason": "resolved-call"
+            },
+            {
+              "column": 1,
+              "file": "src/event-query.ts",
+              "hasBody": true,
+              "id": "src/event-query.ts:30483:inventoryDisplacedEventKeys",
+              "kind": "FunctionDeclaration",
+              "line": 728,
+              "name": "inventoryDisplacedEventKeys",
+              "reason": "resolved-call"
+            },
+            {
+              "column": 15,
+              "file": "src/event-query.ts",
+              "hasBody": true,
+              "id": "src/event-query.ts:30744:add",
+              "kind": "ArrowFunction",
+              "line": 731,
+              "name": "add",
+              "reason": "resolved-call"
+            },
+            {
+              "column": 48,
+              "file": "src/event-query.ts",
+              "hasBody": true,
+              "id": "src/event-query.ts:30228:inventoryDisplacedDependencyKey",
+              "kind": "ArrowFunction",
+              "line": 722,
+              "name": "inventoryDisplacedDependencyKey",
+              "reason": "resolved-call"
+            }
+          ],
+          "target": {
+            "column": 48,
+            "file": "src/event-query.ts",
+            "hasBody": true,
+            "id": "src/event-query.ts:30228:inventoryDisplacedDependencyKey",
+            "kind": "ArrowFunction",
+            "line": 722,
+            "name": "inventoryDisplacedDependencyKey"
+          },
+          "test": "test/segmented-journal.test.ts"
+        }
+      ],
+      "directExecutableEntrypoints": [],
+      "directExecutableEvidence": [],
+      "evidenceMode": "indirect-call-chain",
+      "executableEvidence": [
+        "test/formal-implementation-refinement.test.ts",
+        "test/event-query.test.ts",
+        "test/historical-repair-scale.test.ts"
+      ],
+      "family": "read-history",
+      "gaps": [],
+      "implementationTargets": [
+        {
+          "column": 48,
+          "file": "src/event-query.ts",
+          "hasBody": true,
+          "id": "src/event-query.ts:30228:inventoryDisplacedDependencyKey",
+          "kind": "ArrowFunction",
+          "line": 722,
+          "name": "inventoryDisplacedDependencyKey"
+        }
+      ],
+      "inputMapping": "Resource/time/kind/correction-lineage filters and a durable-sequence cursor map to one stable retained-event index query.",
+      "internalReferences": [
+        {
+          "occurrences": 2,
+          "path": "src/event-query.ts"
+        },
+        {
+          "occurrences": 2,
+          "path": "src/historical-balance.ts"
+        }
+      ],
+      "invariants": [
+        "OriginalHistoryIsNeverErased",
+        "HistoricalRepairIsAtomic",
+        "HeadReferencesCompleteWorld"
+      ],
+      "models": [
+        "HistoricalRepair",
+        "CorrectionHistory",
+        "PublishedHeadCAS"
+      ],
+      "rejectionRelation": "Empty/invalid filters, reversed ranges, malformed cursor/limit, corrupt index, or incoherent adapter head rejects/falls back without state change.",
+      "resultMapping": "Result is one ascending durable event page from one published head, including matching embedded historical assertions without rewriting event envelopes.",
+      "retryRelation": "Read-only query; repeated calls against one head and cursor are equal.",
+      "signature": {
+        "callSignatures": [
+          {
+            "parameters": [
+              {
+                "name": "dependencyKey",
+                "optional": false,
+                "type": "string"
+              }
+            ],
+            "result": "string"
+          }
+        ],
+        "callable": true,
+        "constructSignatures": [],
+        "constructable": false,
+        "declaration": "src/event-query.ts",
+        "name": "inventoryDisplacedDependencyKey"
+      },
+      "stateProjection": [
+        "abstractInventoryState"
+      ],
+      "status": "covered"
+    },
+    "entrypoint.kernel.inventoryDisplacedEventKeys": {
+      "adapterCoverage": [
+        "memory",
+        "segmented-memory"
+      ],
+      "callChainWitnesses": [
+        {
+          "chain": [
+            {
+              "column": 1,
+              "file": "test/segmented-journal.test.ts",
+              "hasBody": true,
+              "id": "test-root:test/segmented-journal.test.ts",
+              "kind": "TestRoot",
+              "line": 1,
+              "name": "test/segmented-journal.test.ts"
+            },
+            {
+              "column": 47,
+              "file": "test/segmented-journal.test.ts",
+              "hasBody": true,
+              "id": "test/segmented-journal.test.ts:3097:<anonymous@104>",
+              "kind": "ArrowFunction",
+              "line": 104,
+              "name": "<anonymous@104>",
+              "reason": "external-callback-dispatch"
+            },
+            {
+              "column": 80,
+              "file": "test/segmented-journal.test.ts",
+              "hasBody": true,
+              "id": "test/segmented-journal.test.ts:3184:<anonymous@105>",
+              "kind": "ArrowFunction",
+              "line": 105,
+              "name": "<anonymous@105>",
+              "reason": "external-callback-dispatch"
+            },
+            {
+              "column": 3,
+              "file": "src/segmented-journal.ts",
+              "hasBody": true,
+              "id": "src/segmented-journal.ts:24271:append",
+              "kind": "MethodDeclaration",
+              "line": 533,
+              "name": "append",
+              "reason": "resolved-call"
+            },
+            {
+              "column": 3,
+              "file": "src/segmented-journal.ts",
+              "hasBody": true,
+              "id": "src/segmented-journal.ts:27105:prepareAppend",
+              "kind": "MethodDeclaration",
+              "line": 602,
+              "name": "prepareAppend",
+              "reason": "resolved-call"
+            },
+            {
+              "column": 1,
+              "file": "src/event-query.ts",
+              "hasBody": true,
+              "id": "src/event-query.ts:30483:inventoryDisplacedEventKeys",
+              "kind": "FunctionDeclaration",
+              "line": 728,
+              "name": "inventoryDisplacedEventKeys",
+              "reason": "resolved-call"
+            }
+          ],
+          "target": {
+            "column": 1,
+            "file": "src/event-query.ts",
+            "hasBody": true,
+            "id": "src/event-query.ts:30483:inventoryDisplacedEventKeys",
+            "kind": "FunctionDeclaration",
+            "line": 728,
+            "name": "inventoryDisplacedEventKeys"
+          },
+          "test": "test/segmented-journal.test.ts"
+        }
+      ],
+      "directExecutableEntrypoints": [],
+      "directExecutableEvidence": [],
+      "evidenceMode": "indirect-call-chain",
+      "executableEvidence": [
+        "test/formal-implementation-refinement.test.ts",
+        "test/event-query.test.ts",
+        "test/historical-repair-scale.test.ts"
+      ],
+      "family": "read-history",
+      "gaps": [],
+      "implementationTargets": [
+        {
+          "column": 1,
+          "file": "src/event-query.ts",
+          "hasBody": true,
+          "id": "src/event-query.ts:30483:inventoryDisplacedEventKeys",
+          "kind": "FunctionDeclaration",
+          "line": 728,
+          "name": "inventoryDisplacedEventKeys"
+        }
+      ],
+      "inputMapping": "Resource/time/kind/correction-lineage filters and a durable-sequence cursor map to one stable retained-event index query.",
+      "internalReferences": [
+        {
+          "occurrences": 2,
+          "path": "src/document-storage/indexed-journal.ts"
+        },
+        {
+          "occurrences": 1,
+          "path": "src/position-history.ts"
+        },
+        {
+          "occurrences": 2,
+          "path": "src/segmented-journal.ts"
+        },
+        {
+          "occurrences": 1,
+          "path": "src/storage-api.ts"
+        }
+      ],
+      "invariants": [
+        "OriginalHistoryIsNeverErased",
+        "HistoricalRepairIsAtomic",
+        "HeadReferencesCompleteWorld"
+      ],
+      "models": [
+        "HistoricalRepair",
+        "CorrectionHistory",
+        "PublishedHeadCAS"
+      ],
+      "rejectionRelation": "Empty/invalid filters, reversed ranges, malformed cursor/limit, corrupt index, or incoherent adapter head rejects/falls back without state change.",
+      "resultMapping": "Result is one ascending durable event page from one published head, including matching embedded historical assertions without rewriting event envelopes.",
+      "retryRelation": "Read-only query; repeated calls against one head and cursor are equal.",
+      "signature": {
+        "callSignatures": [
+          {
+            "parameters": [
+              {
+                "name": "__0",
+                "optional": false,
+                "type": "InventoryDisplacedEventKeysInput"
+              }
+            ],
+            "result": "ReadonlySet<string>"
+          }
+        ],
+        "callable": true,
+        "constructSignatures": [],
+        "constructable": false,
+        "declaration": "src/event-query.ts",
+        "name": "inventoryDisplacedEventKeys"
+      },
+      "stateProjection": [
+        "abstractInventoryState"
+      ],
+      "status": "covered"
+    },
     "entrypoint.kernel.inventoryEffectiveUseByFromAncestry": {
       "adapterCoverage": [
         "memory"
@@ -44375,6 +44709,10 @@
       "internalReferences": [
         {
           "occurrences": 2,
+          "path": "src/event-query.ts"
+        },
+        {
+          "occurrences": 3,
           "path": "src/historical-balance.ts"
         },
         {
@@ -45043,9 +45381,9 @@
               "column": 3,
               "file": "src/segmented-journal.ts",
               "hasBody": true,
-              "id": "src/segmented-journal.ts:12609:queryEvents",
+              "id": "src/segmented-journal.ts:12640:queryEvents",
               "kind": "MethodDeclaration",
-              "line": 278,
+              "line": 279,
               "name": "queryEvents",
               "reason": "resolved-call"
             },
@@ -45182,9 +45520,9 @@
               "column": 3,
               "file": "src/segmented-journal.ts",
               "hasBody": true,
-              "id": "src/segmented-journal.ts:12609:queryEvents",
+              "id": "src/segmented-journal.ts:12640:queryEvents",
               "kind": "MethodDeclaration",
-              "line": 278,
+              "line": 279,
               "name": "queryEvents",
               "reason": "resolved-call"
             },
@@ -46442,9 +46780,9 @@
               "column": 38,
               "file": "src/event-query.ts",
               "hasBody": true,
-              "id": "src/event-query.ts:36026:inventoryItemEventKey",
+              "id": "src/event-query.ts:38121:inventoryItemEventKey",
               "kind": "ArrowFunction",
-              "line": 885,
+              "line": 929,
               "name": "inventoryItemEventKey",
               "reason": "resolved-call"
             }
@@ -46453,9 +46791,9 @@
             "column": 38,
             "file": "src/event-query.ts",
             "hasBody": true,
-            "id": "src/event-query.ts:36026:inventoryItemEventKey",
+            "id": "src/event-query.ts:38121:inventoryItemEventKey",
             "kind": "ArrowFunction",
-            "line": 885,
+            "line": 929,
             "name": "inventoryItemEventKey"
           },
           "test": "test/event-query.test.ts"
@@ -46476,9 +46814,9 @@
           "column": 38,
           "file": "src/event-query.ts",
           "hasBody": true,
-          "id": "src/event-query.ts:36026:inventoryItemEventKey",
+          "id": "src/event-query.ts:38121:inventoryItemEventKey",
           "kind": "ArrowFunction",
-          "line": 885,
+          "line": 929,
           "name": "inventoryItemEventKey"
         }
       ],
@@ -46918,9 +47256,9 @@
               "column": 37,
               "file": "src/event-query.ts",
               "hasBody": true,
-              "id": "src/event-query.ts:36440:inventoryLotEventKey",
+              "id": "src/event-query.ts:38535:inventoryLotEventKey",
               "kind": "ArrowFunction",
-              "line": 891,
+              "line": 935,
               "name": "inventoryLotEventKey",
               "reason": "resolved-call"
             }
@@ -46929,9 +47267,9 @@
             "column": 37,
             "file": "src/event-query.ts",
             "hasBody": true,
-            "id": "src/event-query.ts:36440:inventoryLotEventKey",
+            "id": "src/event-query.ts:38535:inventoryLotEventKey",
             "kind": "ArrowFunction",
-            "line": 891,
+            "line": 935,
             "name": "inventoryLotEventKey"
           },
           "test": "test/event-query.test.ts"
@@ -46952,9 +47290,9 @@
           "column": 37,
           "file": "src/event-query.ts",
           "hasBody": true,
-          "id": "src/event-query.ts:36440:inventoryLotEventKey",
+          "id": "src/event-query.ts:38535:inventoryLotEventKey",
           "kind": "ArrowFunction",
-          "line": 891,
+          "line": 935,
           "name": "inventoryLotEventKey"
         }
       ],
@@ -49412,9 +49750,9 @@
               "column": 1,
               "file": "src/event-query.ts",
               "hasBody": true,
-              "id": "src/event-query.ts:29687:inventoryEventDependencyKeysForMode",
+              "id": "src/event-query.ts:31782:inventoryEventDependencyKeysForMode",
               "kind": "FunctionDeclaration",
-              "line": 708,
+              "line": 752,
               "name": "inventoryEventDependencyKeysForMode",
               "reason": "resolved-call"
             },
@@ -49422,9 +49760,9 @@
               "column": 46,
               "file": "src/event-query.ts",
               "hasBody": true,
-              "id": "src/event-query.ts:36619:inventoryPlacementContentsKey",
+              "id": "src/event-query.ts:38714:inventoryPlacementContentsKey",
               "kind": "ArrowFunction",
-              "line": 893,
+              "line": 937,
               "name": "inventoryPlacementContentsKey",
               "reason": "resolved-call"
             }
@@ -49433,9 +49771,9 @@
             "column": 46,
             "file": "src/event-query.ts",
             "hasBody": true,
-            "id": "src/event-query.ts:36619:inventoryPlacementContentsKey",
+            "id": "src/event-query.ts:38714:inventoryPlacementContentsKey",
             "kind": "ArrowFunction",
-            "line": 893,
+            "line": 937,
             "name": "inventoryPlacementContentsKey"
           },
           "test": "test/event-query.test.ts"
@@ -49456,9 +49794,9 @@
           "column": 46,
           "file": "src/event-query.ts",
           "hasBody": true,
-          "id": "src/event-query.ts:36619:inventoryPlacementContentsKey",
+          "id": "src/event-query.ts:38714:inventoryPlacementContentsKey",
           "kind": "ArrowFunction",
-          "line": 893,
+          "line": 937,
           "name": "inventoryPlacementContentsKey"
         }
       ],
@@ -49467,10 +49805,6 @@
         {
           "occurrences": 5,
           "path": "src/event-query.ts"
-        },
-        {
-          "occurrences": 2,
-          "path": "src/historical-balance.ts"
         },
         {
           "occurrences": 2,
@@ -49575,9 +49909,9 @@
               "column": 43,
               "file": "src/event-query.ts",
               "hasBody": true,
-              "id": "src/event-query.ts:36777:inventoryPlacementEventKey",
+              "id": "src/event-query.ts:38872:inventoryPlacementEventKey",
               "kind": "ArrowFunction",
-              "line": 895,
+              "line": 939,
               "name": "inventoryPlacementEventKey",
               "reason": "resolved-call"
             }
@@ -49586,9 +49920,9 @@
             "column": 43,
             "file": "src/event-query.ts",
             "hasBody": true,
-            "id": "src/event-query.ts:36777:inventoryPlacementEventKey",
+            "id": "src/event-query.ts:38872:inventoryPlacementEventKey",
             "kind": "ArrowFunction",
-            "line": 895,
+            "line": 939,
             "name": "inventoryPlacementEventKey"
           },
           "test": "test/event-query.test.ts"
@@ -49609,9 +49943,9 @@
           "column": 43,
           "file": "src/event-query.ts",
           "hasBody": true,
-          "id": "src/event-query.ts:36777:inventoryPlacementEventKey",
+          "id": "src/event-query.ts:38872:inventoryPlacementEventKey",
           "kind": "ArrowFunction",
-          "line": 895,
+          "line": 939,
           "name": "inventoryPlacementEventKey"
         }
       ],
@@ -51398,9 +51732,9 @@
               "column": 1,
               "file": "src/event-query.ts",
               "hasBody": true,
-              "id": "src/event-query.ts:44928:matchesResourceGroup",
+              "id": "src/event-query.ts:47023:matchesResourceGroup",
               "kind": "FunctionDeclaration",
-              "line": 1089,
+              "line": 1133,
               "name": "matchesResourceGroup",
               "reason": "resolved-call"
             },
@@ -51408,9 +51742,9 @@
               "column": 42,
               "file": "src/event-query.ts",
               "hasBody": true,
-              "id": "src/event-query.ts:36162:inventoryRevisionEventKey",
+              "id": "src/event-query.ts:38257:inventoryRevisionEventKey",
               "kind": "ArrowFunction",
-              "line": 887,
+              "line": 931,
               "name": "inventoryRevisionEventKey",
               "reason": "callback-dispatch"
             }
@@ -51419,9 +51753,9 @@
             "column": 42,
             "file": "src/event-query.ts",
             "hasBody": true,
-            "id": "src/event-query.ts:36162:inventoryRevisionEventKey",
+            "id": "src/event-query.ts:38257:inventoryRevisionEventKey",
             "kind": "ArrowFunction",
-            "line": 887,
+            "line": 931,
             "name": "inventoryRevisionEventKey"
           },
           "test": "test/event-query.test.ts"
@@ -51442,9 +51776,9 @@
           "column": 42,
           "file": "src/event-query.ts",
           "hasBody": true,
-          "id": "src/event-query.ts:36162:inventoryRevisionEventKey",
+          "id": "src/event-query.ts:38257:inventoryRevisionEventKey",
           "kind": "ArrowFunction",
-          "line": 887,
+          "line": 931,
           "name": "inventoryRevisionEventKey"
         }
       ],
@@ -51689,9 +52023,9 @@
               "column": 1,
               "file": "src/event-query.ts",
               "hasBody": true,
-              "id": "src/event-query.ts:29687:inventoryEventDependencyKeysForMode",
+              "id": "src/event-query.ts:31782:inventoryEventDependencyKeysForMode",
               "kind": "FunctionDeclaration",
-              "line": 708,
+              "line": 752,
               "name": "inventoryEventDependencyKeysForMode",
               "reason": "resolved-call"
             },
@@ -51848,9 +52182,9 @@
               "column": 40,
               "file": "src/event-query.ts",
               "hasBody": true,
-              "id": "src/event-query.ts:36305:inventorySerialEventKey",
+              "id": "src/event-query.ts:38400:inventorySerialEventKey",
               "kind": "ArrowFunction",
-              "line": 889,
+              "line": 933,
               "name": "inventorySerialEventKey",
               "reason": "resolved-call"
             }
@@ -51859,9 +52193,9 @@
             "column": 40,
             "file": "src/event-query.ts",
             "hasBody": true,
-            "id": "src/event-query.ts:36305:inventorySerialEventKey",
+            "id": "src/event-query.ts:38400:inventorySerialEventKey",
             "kind": "ArrowFunction",
-            "line": 889,
+            "line": 933,
             "name": "inventorySerialEventKey"
           },
           "test": "test/event-query.test.ts"
@@ -51882,9 +52216,9 @@
           "column": 40,
           "file": "src/event-query.ts",
           "hasBody": true,
-          "id": "src/event-query.ts:36305:inventorySerialEventKey",
+          "id": "src/event-query.ts:38400:inventorySerialEventKey",
           "kind": "ArrowFunction",
-          "line": 889,
+          "line": 933,
           "name": "inventorySerialEventKey"
         }
       ],
@@ -53874,9 +54208,9 @@
               "column": 45,
               "file": "src/event-query.ts",
               "hasBody": true,
-              "id": "src/event-query.ts:37116:inventoryWhereaboutsEventKey",
+              "id": "src/event-query.ts:39211:inventoryWhereaboutsEventKey",
               "kind": "ArrowFunction",
-              "line": 901,
+              "line": 945,
               "name": "inventoryWhereaboutsEventKey",
               "reason": "resolved-call"
             }
@@ -53885,9 +54219,9 @@
             "column": 45,
             "file": "src/event-query.ts",
             "hasBody": true,
-            "id": "src/event-query.ts:37116:inventoryWhereaboutsEventKey",
+            "id": "src/event-query.ts:39211:inventoryWhereaboutsEventKey",
             "kind": "ArrowFunction",
-            "line": 901,
+            "line": 945,
             "name": "inventoryWhereaboutsEventKey"
           },
           "test": "test/event-query.test.ts"
@@ -53908,9 +54242,9 @@
           "column": 45,
           "file": "src/event-query.ts",
           "hasBody": true,
-          "id": "src/event-query.ts:37116:inventoryWhereaboutsEventKey",
+          "id": "src/event-query.ts:39211:inventoryWhereaboutsEventKey",
           "kind": "ArrowFunction",
-          "line": 901,
+          "line": 945,
           "name": "inventoryWhereaboutsEventKey"
         }
       ],
@@ -80953,9 +81287,9 @@
               "column": 1,
               "file": "src/segmented-journal.ts",
               "hasBody": true,
-              "id": "src/segmented-journal.ts:34880:createInMemoryInventorySegmentedEventJournal",
+              "id": "src/segmented-journal.ts:35250:createInMemoryInventorySegmentedEventJournal",
               "kind": "FunctionDeclaration",
-              "line": 821,
+              "line": 829,
               "name": "createInMemoryInventorySegmentedEventJournal",
               "reason": "resolved-call"
             },
@@ -80963,9 +81297,9 @@
               "column": 3,
               "file": "src/segmented-journal.ts",
               "hasBody": true,
-              "id": "src/segmented-journal.ts:10208:InMemoryInventorySegmentedEventJournal",
+              "id": "src/segmented-journal.ts:10239:InMemoryInventorySegmentedEventJournal",
               "kind": "Constructor",
-              "line": 215,
+              "line": 216,
               "name": "InMemoryInventorySegmentedEventJournal",
               "reason": "resolved-call"
             }
@@ -80974,9 +81308,9 @@
             "column": 3,
             "file": "src/segmented-journal.ts",
             "hasBody": true,
-            "id": "src/segmented-journal.ts:10208:InMemoryInventorySegmentedEventJournal",
+            "id": "src/segmented-journal.ts:10239:InMemoryInventorySegmentedEventJournal",
             "kind": "Constructor",
-            "line": 215,
+            "line": 216,
             "name": "InMemoryInventorySegmentedEventJournal"
           },
           "test": "test/segmented-journal.test.ts"
@@ -81007,9 +81341,9 @@
           "column": 3,
           "file": "src/segmented-journal.ts",
           "hasBody": true,
-          "id": "src/segmented-journal.ts:10208:InMemoryInventorySegmentedEventJournal",
+          "id": "src/segmented-journal.ts:10239:InMemoryInventorySegmentedEventJournal",
           "kind": "Constructor",
-          "line": 215,
+          "line": 216,
           "name": "InMemoryInventorySegmentedEventJournal"
         }
       ],
@@ -83739,9 +84073,9 @@
               "column": 1,
               "file": "src/segmented-journal.ts",
               "hasBody": true,
-              "id": "src/segmented-journal.ts:34880:createInMemoryInventorySegmentedEventJournal",
+              "id": "src/segmented-journal.ts:35250:createInMemoryInventorySegmentedEventJournal",
               "kind": "FunctionDeclaration",
-              "line": 821,
+              "line": 829,
               "name": "createInMemoryInventorySegmentedEventJournal",
               "reason": "resolved-call"
             }
@@ -83750,9 +84084,9 @@
             "column": 1,
             "file": "src/segmented-journal.ts",
             "hasBody": true,
-            "id": "src/segmented-journal.ts:34880:createInMemoryInventorySegmentedEventJournal",
+            "id": "src/segmented-journal.ts:35250:createInMemoryInventorySegmentedEventJournal",
             "kind": "FunctionDeclaration",
-            "line": 821,
+            "line": 829,
             "name": "createInMemoryInventorySegmentedEventJournal"
           },
           "test": "test/segmented-journal.test.ts"
@@ -83787,9 +84121,9 @@
           "column": 1,
           "file": "src/segmented-journal.ts",
           "hasBody": true,
-          "id": "src/segmented-journal.ts:34880:createInMemoryInventorySegmentedEventJournal",
+          "id": "src/segmented-journal.ts:35250:createInMemoryInventorySegmentedEventJournal",
           "kind": "FunctionDeclaration",
-          "line": 821,
+          "line": 829,
           "name": "createInMemoryInventorySegmentedEventJournal"
         }
       ],
@@ -86340,6 +86674,160 @@
       ],
       "status": "covered"
     },
+    "entrypoint.storage.inventoryDisplacedEventKeys": {
+      "adapterCoverage": [
+        "memory"
+      ],
+      "callChainWitnesses": [
+        {
+          "chain": [
+            {
+              "column": 1,
+              "file": "test/segmented-journal.test.ts",
+              "hasBody": true,
+              "id": "test-root:test/segmented-journal.test.ts",
+              "kind": "TestRoot",
+              "line": 1,
+              "name": "test/segmented-journal.test.ts"
+            },
+            {
+              "column": 47,
+              "file": "test/segmented-journal.test.ts",
+              "hasBody": true,
+              "id": "test/segmented-journal.test.ts:3097:<anonymous@104>",
+              "kind": "ArrowFunction",
+              "line": 104,
+              "name": "<anonymous@104>",
+              "reason": "external-callback-dispatch"
+            },
+            {
+              "column": 80,
+              "file": "test/segmented-journal.test.ts",
+              "hasBody": true,
+              "id": "test/segmented-journal.test.ts:3184:<anonymous@105>",
+              "kind": "ArrowFunction",
+              "line": 105,
+              "name": "<anonymous@105>",
+              "reason": "external-callback-dispatch"
+            },
+            {
+              "column": 3,
+              "file": "src/segmented-journal.ts",
+              "hasBody": true,
+              "id": "src/segmented-journal.ts:24271:append",
+              "kind": "MethodDeclaration",
+              "line": 533,
+              "name": "append",
+              "reason": "resolved-call"
+            },
+            {
+              "column": 3,
+              "file": "src/segmented-journal.ts",
+              "hasBody": true,
+              "id": "src/segmented-journal.ts:27105:prepareAppend",
+              "kind": "MethodDeclaration",
+              "line": 602,
+              "name": "prepareAppend",
+              "reason": "resolved-call"
+            },
+            {
+              "column": 1,
+              "file": "src/event-query.ts",
+              "hasBody": true,
+              "id": "src/event-query.ts:30483:inventoryDisplacedEventKeys",
+              "kind": "FunctionDeclaration",
+              "line": 728,
+              "name": "inventoryDisplacedEventKeys",
+              "reason": "resolved-call"
+            }
+          ],
+          "target": {
+            "column": 1,
+            "file": "src/event-query.ts",
+            "hasBody": true,
+            "id": "src/event-query.ts:30483:inventoryDisplacedEventKeys",
+            "kind": "FunctionDeclaration",
+            "line": 728,
+            "name": "inventoryDisplacedEventKeys"
+          },
+          "test": "test/segmented-journal.test.ts"
+        }
+      ],
+      "directExecutableEntrypoints": [],
+      "directExecutableEvidence": [],
+      "evidenceMode": "indirect-call-chain",
+      "executableEvidence": [
+        "test/formal-implementation-refinement.test.ts",
+        "test/event-query.test.ts",
+        "test/segmented-journal.test.ts"
+      ],
+      "family": "journal-index-key",
+      "gaps": [],
+      "implementationTargets": [
+        {
+          "column": 1,
+          "file": "src/event-query.ts",
+          "hasBody": true,
+          "id": "src/event-query.ts:30483:inventoryDisplacedEventKeys",
+          "kind": "FunctionDeclaration",
+          "line": 728,
+          "name": "inventoryDisplacedEventKeys"
+        }
+      ],
+      "inputMapping": "Item, traceability node, or retained event facts map to the journal keys that select matching history.",
+      "internalReferences": [
+        {
+          "occurrences": 2,
+          "path": "src/document-storage/indexed-journal.ts"
+        },
+        {
+          "occurrences": 1,
+          "path": "src/event-query.ts"
+        },
+        {
+          "occurrences": 1,
+          "path": "src/position-history.ts"
+        },
+        {
+          "occurrences": 2,
+          "path": "src/segmented-journal.ts"
+        }
+      ],
+      "invariants": [
+        "OriginalHistoryIsNeverErased",
+        "HistoricalRepairIsAtomic"
+      ],
+      "models": [
+        "HistoricalRepair",
+        "CorrectionHistory"
+      ],
+      "rejectionRelation": "Total over typed inputs; it reads and writes no state.",
+      "resultMapping": "Result is one deterministic journal index key, or the distinct keys of one event including its embedded assertions.",
+      "retryRelation": "Pure helper; equal inputs return equal keys.",
+      "signature": {
+        "callSignatures": [
+          {
+            "parameters": [
+              {
+                "name": "__0",
+                "optional": false,
+                "type": "InventoryDisplacedEventKeysInput"
+              }
+            ],
+            "result": "ReadonlySet<string>"
+          }
+        ],
+        "callable": true,
+        "constructSignatures": [],
+        "constructable": false,
+        "declaration": "src/storage-api.ts",
+        "name": "inventoryDisplacedEventKeys"
+      },
+      "stateProjection": [
+        "abstractInventoryState"
+      ],
+      "status": "covered"
+    },
     "entrypoint.storage.inventoryDurableMigrationPlanDigest": {
       "adapterCoverage": [
         "memory"
@@ -86788,7 +87276,7 @@
               "column": 1,
               "file": "src/historical-balance.ts",
               "hasBody": true,
-              "id": "src/historical-balance.ts:3797:replayInventoryHistoricalBalances",
+              "id": "src/historical-balance.ts:3799:replayInventoryHistoricalBalances",
               "kind": "FunctionDeclaration",
               "line": 84,
               "name": "replayInventoryHistoricalBalances",
@@ -86798,7 +87286,7 @@
               "column": 1,
               "file": "src/historical-balance.ts",
               "hasBody": true,
-              "id": "src/historical-balance.ts:14394:readPositionEntries",
+              "id": "src/historical-balance.ts:14396:readPositionEntries",
               "kind": "FunctionDeclaration",
               "line": 278,
               "name": "readPositionEntries",
@@ -86808,9 +87296,9 @@
               "column": 3,
               "file": "src/position-history.ts",
               "hasBody": false,
-              "id": "src/position-history.ts:3019:queryInventoryPositionHistory",
+              "id": "src/position-history.ts:3144:queryInventoryPositionHistory",
               "kind": "MethodSignature",
-              "line": 66,
+              "line": 69,
               "name": "queryInventoryPositionHistory",
               "reason": "resolved-call"
             },
@@ -86828,9 +87316,9 @@
               "column": 3,
               "file": "src/segmented-journal.ts",
               "hasBody": true,
-              "id": "src/segmented-journal.ts:22868:queryPositionHistory",
+              "id": "src/segmented-journal.ts:22899:queryPositionHistory",
               "kind": "MethodDeclaration",
-              "line": 505,
+              "line": 506,
               "name": "queryPositionHistory",
               "reason": "resolved-call"
             },
@@ -86838,9 +87326,9 @@
               "column": 1,
               "file": "src/position-history.ts",
               "hasBody": true,
-              "id": "src/position-history.ts:3859:inventoryEventPositionMovements",
+              "id": "src/position-history.ts:3984:inventoryEventPositionMovements",
               "kind": "FunctionDeclaration",
-              "line": 81,
+              "line": 84,
               "name": "inventoryEventPositionMovements",
               "reason": "resolved-call"
             }
@@ -86849,9 +87337,9 @@
             "column": 1,
             "file": "src/position-history.ts",
             "hasBody": true,
-            "id": "src/position-history.ts:3859:inventoryEventPositionMovements",
+            "id": "src/position-history.ts:3984:inventoryEventPositionMovements",
             "kind": "FunctionDeclaration",
-            "line": 81,
+            "line": 84,
             "name": "inventoryEventPositionMovements"
           },
           "test": "test/catalog-publication.test.ts"
@@ -86872,9 +87360,9 @@
           "column": 1,
           "file": "src/position-history.ts",
           "hasBody": true,
-          "id": "src/position-history.ts:3859:inventoryEventPositionMovements",
+          "id": "src/position-history.ts:3984:inventoryEventPositionMovements",
           "kind": "FunctionDeclaration",
-          "line": 81,
+          "line": 84,
           "name": "inventoryEventPositionMovements"
         }
       ],
@@ -87380,9 +87868,9 @@
               "column": 1,
               "file": "src/event-query.ts",
               "hasBody": true,
-              "id": "src/event-query.ts:29687:inventoryEventDependencyKeysForMode",
+              "id": "src/event-query.ts:31782:inventoryEventDependencyKeysForMode",
               "kind": "FunctionDeclaration",
-              "line": 708,
+              "line": 752,
               "name": "inventoryEventDependencyKeysForMode",
               "reason": "resolved-call"
             },
@@ -87390,9 +87878,9 @@
               "column": 1,
               "file": "src/event-query.ts",
               "hasBody": true,
-              "id": "src/event-query.ts:34358:addInventoryStockPositionDependencyKeys",
+              "id": "src/event-query.ts:36453:addInventoryStockPositionDependencyKeys",
               "kind": "FunctionDeclaration",
-              "line": 831,
+              "line": 875,
               "name": "addInventoryStockPositionDependencyKeys",
               "reason": "resolved-call"
             },
@@ -89233,9 +89721,9 @@
               "column": 1,
               "file": "src/position-history.ts",
               "hasBody": true,
-              "id": "src/position-history.ts:3406:inventoryStorageSupportsPositionHistory",
+              "id": "src/position-history.ts:3531:inventoryStorageSupportsPositionHistory",
               "kind": "FunctionDeclaration",
-              "line": 72,
+              "line": 75,
               "name": "inventoryStorageSupportsPositionHistory",
               "reason": "resolved-call"
             }
@@ -89244,9 +89732,9 @@
             "column": 1,
             "file": "src/position-history.ts",
             "hasBody": true,
-            "id": "src/position-history.ts:3406:inventoryStorageSupportsPositionHistory",
+            "id": "src/position-history.ts:3531:inventoryStorageSupportsPositionHistory",
             "kind": "FunctionDeclaration",
-            "line": 72,
+            "line": 75,
             "name": "inventoryStorageSupportsPositionHistory"
           },
           "test": "test/document-storage-boundaries.test.ts"
@@ -89277,9 +89765,9 @@
           "column": 1,
           "file": "src/position-history.ts",
           "hasBody": true,
-          "id": "src/position-history.ts:3406:inventoryStorageSupportsPositionHistory",
+          "id": "src/position-history.ts:3531:inventoryStorageSupportsPositionHistory",
           "kind": "FunctionDeclaration",
-          "line": 72,
+          "line": 75,
           "name": "inventoryStorageSupportsPositionHistory"
         }
       ],
@@ -99811,7 +100299,7 @@
           "path": "src/fungibility.ts"
         },
         {
-          "occurrences": 1,
+          "occurrences": 2,
           "path": "src/historical-balance.ts"
         },
         {
@@ -101366,7 +101854,7 @@
           "path": "src/document-storage/immutable-blob-store.ts"
         },
         {
-          "occurrences": 77,
+          "occurrences": 79,
           "path": "src/document-storage/indexed-journal.ts"
         },
         {
@@ -101390,7 +101878,7 @@
           "path": "src/document-storage/world-delta-documents.ts"
         },
         {
-          "occurrences": 100,
+          "occurrences": 114,
           "path": "src/event-query.ts"
         },
         {
@@ -101406,7 +101894,7 @@
           "path": "src/fungibility.ts"
         },
         {
-          "occurrences": 96,
+          "occurrences": 95,
           "path": "src/historical-balance.ts"
         },
         {
@@ -101458,7 +101946,7 @@
           "path": "src/placement.ts"
         },
         {
-          "occurrences": 19,
+          "occurrences": 20,
           "path": "src/position-history.ts"
         },
         {
@@ -101530,7 +102018,7 @@
           "path": "src/segmented-embodiment.ts"
         },
         {
-          "occurrences": 93,
+          "occurrences": 95,
           "path": "src/segmented-journal.ts"
         },
         {
@@ -101800,7 +102288,7 @@
           "path": "src/fungibility.ts"
         },
         {
-          "occurrences": 29,
+          "occurrences": 30,
           "path": "src/historical-balance.ts"
         },
         {
@@ -102500,7 +102988,7 @@
           "path": "src/fungibility.ts"
         },
         {
-          "occurrences": 6,
+          "occurrences": 7,
           "path": "src/historical-balance.ts"
         },
         {
@@ -102837,7 +103325,7 @@
           "path": "src/fungibility.ts"
         },
         {
-          "occurrences": 3,
+          "occurrences": 2,
           "path": "src/historical-balance.ts"
         },
         {
@@ -109528,7 +110016,7 @@
           "path": "src/document-storage/immutable-blob-store.ts"
         },
         {
-          "occurrences": 77,
+          "occurrences": 79,
           "path": "src/document-storage/indexed-journal.ts"
         },
         {
@@ -109552,7 +110040,7 @@
           "path": "src/document-storage/world-delta-documents.ts"
         },
         {
-          "occurrences": 100,
+          "occurrences": 114,
           "path": "src/event-query.ts"
         },
         {
@@ -109568,7 +110056,7 @@
           "path": "src/fungibility.ts"
         },
         {
-          "occurrences": 96,
+          "occurrences": 95,
           "path": "src/historical-balance.ts"
         },
         {
@@ -109620,7 +110108,7 @@
           "path": "src/placement.ts"
         },
         {
-          "occurrences": 19,
+          "occurrences": 20,
           "path": "src/position-history.ts"
         },
         {
@@ -109692,7 +110180,7 @@
           "path": "src/segmented-embodiment.ts"
         },
         {
-          "occurrences": 93,
+          "occurrences": 95,
           "path": "src/segmented-journal.ts"
         },
         {
@@ -109958,7 +110446,7 @@
           "path": "src/fungibility.ts"
         },
         {
-          "occurrences": 29,
+          "occurrences": 30,
           "path": "src/historical-balance.ts"
         },
         {
@@ -110672,7 +111160,7 @@
           "path": "src/fungibility.ts"
         },
         {
-          "occurrences": 6,
+          "occurrences": 7,
           "path": "src/historical-balance.ts"
         },
         {
@@ -110992,7 +111480,7 @@
           "path": "src/fungibility.ts"
         },
         {
-          "occurrences": 3,
+          "occurrences": 2,
           "path": "src/historical-balance.ts"
         },
         {
@@ -116846,8 +117334,16 @@
           "path": "src/counts.ts"
         },
         {
+          "occurrences": 3,
+          "path": "src/event-query.ts"
+        },
+        {
           "occurrences": 8,
           "path": "src/facade.ts"
+        },
+        {
+          "occurrences": 3,
+          "path": "src/historical-balance.ts"
         },
         {
           "occurrences": 1,
@@ -128676,5 +129172,5 @@
     ],
     "truncatedTypes": []
   },
-  "surfaceSha256": "87639374b3e7703a14d91b68ae45edb16b7a0e58e743cd67e61f33553fe80917"
+  "surfaceSha256": "eb42d12250250a1dc3be18caba7d233f43d38b977432a7cf4f0b866e3fd5bde4"
 }

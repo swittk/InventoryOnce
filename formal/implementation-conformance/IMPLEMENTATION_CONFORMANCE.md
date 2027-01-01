@@ -4,7 +4,7 @@ This file is generated from the exact TypeScript surface plus the checked API, f
 
 Use the repository `.nvmrc` when one exists; otherwise run the assurance command with a Node version permitted by `package.json#engines`. Edit only checked source/manifests, run `pnpm assurance:generate` when generated evidence must change, then run `pnpm assurance --write-report`.
 
-Surface SHA-256: `87639374b3e7703a14d91b68ae45edb16b7a0e58e743cd67e61f33553fe80917`
+Surface SHA-256: `eb42d12250250a1dc3be18caba7d233f43d38b977432a7cf4f0b866e3fd5bde4`
 
 ## Mechanically covered surface
 
@@ -13,22 +13,22 @@ Surface SHA-256: `87639374b3e7703a14d91b68ae45edb16b7a0e58e743cd67e61f33553fe809
 - Durable-storage-port methods: 19
 - Public exported class methods: 143
 - Root callable exports: 114
-- Storage callable exports: 80
+- Storage callable exports: 81
 - Migration callable exports: 15
-- Kernel callable exports: 227
-- Reachable public data types: 614
-- Classified public fields: 3423
-- Input-reachable fields: 2720
+- Kernel callable exports: 229
+- Reachable public data types: 616
+- Classified public fields: 3428
+- Input-reachable fields: 2725
 - Output-reachable fields: 1416
 - Callback-argument-reachable fields: 545
 - Callback-result-reachable fields: 499
 - Callable-field overload signatures: 25
-- Optional fields: 1311
+- Optional fields: 1312
 - Explicit undefined-union fields: 24
 - Explicit nullable fields: 9
-- Public call/construct overload signatures: 766
+- Public call/construct overload signatures: 769
 - Directly executed public APIs: 377
-- Public APIs exercised through tested internal call chains: 385
+- Public APIs exercised through tested internal call chains: 388
 - Explicit-gap public APIs: 4
 - Unreferenced public APIs: 0
 - Explicit recursive type edges: 6
@@ -59,7 +59,7 @@ Any added/removed method, callable export, class method, type field, field type,
 | fungibility-read | 12 | FungibilityPool, UseByReservation | covered | GAP-FUNGIBILITY-EXACT-SEARCH-BOUND |
 | historical-repair | 6 | HistoricalRepair, CorrectionHistory, RecordedDeficit, InventoryOperation, PublishedHeadCAS | covered | — |
 | identity-normalization | 23 | ResourceDimensions, PlacementGraph, TraceabilityGraph, SnapshotSupersededWorkflow | covered | — |
-| journal-index-key | 6 | HistoricalRepair, CorrectionHistory | covered | — |
+| journal-index-key | 7 | HistoricalRepair, CorrectionHistory | covered | — |
 | journal-position-movements | 1 | HistoricalRepair, CorrectionHistory | covered | — |
 | lot-command | 4 | UseByReservation, CorrectionHistory, InventoryOperation | covered | — |
 | migration-definition | 8 | CatalogPublication, PlacementGraph, TraceabilityGraph, ReclassificationConservation, SnapshotSupersededWorkflow, CompositionRevision | covered | GAP-LEGACY-SOURCE-INTERPRETATION, GAP-EXTERNAL-MIGRATION-CALLBACKS |
@@ -70,7 +70,7 @@ Any added/removed method, callable export, class method, type field, field type,
 | placement-command | 22 | PlacementGraph, ResourceDimensions, UseByReservation, CorrectionHistory, InventoryOperation | covered | — |
 | pure-exact-value | 92 | DualMeasure, PackagingIdentity | covered | — |
 | read-current | 57 | CatalogPublication, PublishedHeadCAS, ResourceDimensions, PlacementGraph, UseByReservation, ReservationScope, CollectionView, FungibilityPool, CorrectionHistory | covered | — |
-| read-history | 26 | HistoricalRepair, CorrectionHistory, PublishedHeadCAS | covered | — |
+| read-history | 28 | HistoricalRepair, CorrectionHistory, PublishedHeadCAS | covered | — |
 | read-snapshot | 27 | PublishedHeadCAS, PlacementGraph | covered | GAP-DB-IMPLEMENTATION-UNBOUNDED |
 | reservation | 21 | ReservationSafety, ReservationScope, UseByReservation, InventoryOperation | covered | — |
 | revision-transition | 5 | RevisionTransition, CatalogPublication, InventoryOperation, PublishedHeadCAS, ReservationScope | covered | — |
@@ -90,7 +90,7 @@ Any added/removed method, callable export, class method, type field, field type,
 
 | Classification | Fields |
 |---|---:|
-| abstract-semantic | 1752 |
+| abstract-semantic | 1757 |
 | application decoration | 14 |
 | identity/retry-semantic | 1014 |
 | observational/audit-only | 626 |
