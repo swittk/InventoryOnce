@@ -1,7 +1,7 @@
 {
   "counts": {
-    "callables": 9705,
-    "edges": 28826,
+    "callables": 9712,
+    "edges": 28846,
     "publicEntries": 779,
     "publicEntriesWithTargets": 779,
     "publicEntriesWithWitnesses": 779,
@@ -5346,10 +5346,10 @@
                 "column": 75,
                 "file": "test/document-storage-boundaries.test.ts",
                 "hasBody": true,
-                "id": "test/document-storage-boundaries.test.ts:62786:<anonymous@1044>",
+                "id": "test/document-storage-boundaries.test.ts:63174:<anonymous@1049>",
                 "kind": "ArrowFunction",
-                "line": 1044,
-                "name": "<anonymous@1044>",
+                "line": 1049,
+                "name": "<anonymous@1049>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -6136,82 +6136,32 @@
             "chain": [
               {
                 "column": 1,
-                "file": "test/catalog-publication.test.ts",
+                "file": "test/historical-balance.test.ts",
                 "hasBody": true,
-                "id": "test-root:test/catalog-publication.test.ts",
+                "id": "test-root:test/historical-balance.test.ts",
                 "kind": "TestRoot",
                 "line": 1,
-                "name": "test/catalog-publication.test.ts"
+                "name": "test/historical-balance.test.ts"
               },
               {
-                "column": 127,
-                "file": "test/catalog-publication.test.ts",
+                "column": 66,
+                "file": "test/historical-balance.test.ts",
                 "hasBody": true,
-                "id": "test/catalog-publication.test.ts:17425:<anonymous@480>",
+                "id": "test/historical-balance.test.ts:6627:<anonymous@139>",
                 "kind": "ArrowFunction",
-                "line": 480,
-                "name": "<anonymous@480>",
+                "line": 139,
+                "name": "<anonymous@139>",
                 "reason": "external-callback-dispatch"
               },
               {
-                "column": 3,
-                "file": "src/facade.ts",
-                "hasBody": false,
-                "id": "src/facade.ts:81920:planCorrection",
-                "kind": "MethodSignature",
-                "line": 1832,
-                "name": "planCorrection",
-                "reason": "resolved-call"
-              },
-              {
-                "column": 3,
-                "file": "src/facade.ts",
+                "column": 109,
+                "file": "test/historical-balance.test.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:186899:planCorrection",
-                "kind": "MethodDeclaration",
-                "line": 3905,
-                "name": "planCorrection",
-                "reason": "interface-to-implementation"
-              },
-              {
-                "column": 1,
-                "file": "src/historical-dependencies.ts",
-                "hasBody": true,
-                "id": "src/historical-dependencies.ts:4369:prepareInventoryHistoricalReplay",
-                "kind": "FunctionDeclaration",
-                "line": 89,
-                "name": "prepareInventoryHistoricalReplay",
-                "reason": "resolved-call"
-              },
-              {
-                "column": 1,
-                "file": "src/historical-balance.ts",
-                "hasBody": true,
-                "id": "src/historical-balance.ts:3856:replayInventoryHistoricalBalances",
-                "kind": "FunctionDeclaration",
-                "line": 86,
-                "name": "replayInventoryHistoricalBalances",
-                "reason": "resolved-call"
-              },
-              {
-                "column": 1,
-                "file": "src/historical-balance.ts",
-                "hasBody": true,
-                "id": "src/historical-balance.ts:14493:readPositionEntries",
-                "kind": "FunctionDeclaration",
-                "line": 280,
-                "name": "readPositionEntries",
-                "reason": "resolved-call"
-              },
-              {
-                "column": 3,
-                "file": "src/position-history.ts",
-                "hasBody": false,
-                "id": "src/position-history.ts:3140:queryInventoryPositionHistory",
-                "kind": "MethodSignature",
-                "line": 69,
-                "name": "queryInventoryPositionHistory",
-                "reason": "resolved-call"
+                "id": "test/historical-balance.test.ts:22852:<anonymous@376>",
+                "kind": "ArrowFunction",
+                "line": 376,
+                "name": "<anonymous@376>",
+                "reason": "external-callback-dispatch"
               },
               {
                 "column": 3,
@@ -6221,10 +6171,10 @@
                 "kind": "MethodDeclaration",
                 "line": 1995,
                 "name": "queryInventoryPositionHistory",
-                "reason": "interface-to-implementation"
+                "reason": "resolved-call"
               }
             ],
-            "test": "test/catalog-publication.test.ts"
+            "test": "test/historical-balance.test.ts"
           }
         }
       ]
@@ -8936,82 +8886,32 @@
             "chain": [
               {
                 "column": 1,
-                "file": "test/catalog-publication.test.ts",
+                "file": "test/historical-balance.test.ts",
                 "hasBody": true,
-                "id": "test-root:test/catalog-publication.test.ts",
+                "id": "test-root:test/historical-balance.test.ts",
                 "kind": "TestRoot",
                 "line": 1,
-                "name": "test/catalog-publication.test.ts"
+                "name": "test/historical-balance.test.ts"
               },
               {
-                "column": 127,
-                "file": "test/catalog-publication.test.ts",
+                "column": 66,
+                "file": "test/historical-balance.test.ts",
                 "hasBody": true,
-                "id": "test/catalog-publication.test.ts:17425:<anonymous@480>",
+                "id": "test/historical-balance.test.ts:6627:<anonymous@139>",
                 "kind": "ArrowFunction",
-                "line": 480,
-                "name": "<anonymous@480>",
+                "line": 139,
+                "name": "<anonymous@139>",
                 "reason": "external-callback-dispatch"
               },
               {
-                "column": 3,
-                "file": "src/facade.ts",
-                "hasBody": false,
-                "id": "src/facade.ts:81920:planCorrection",
-                "kind": "MethodSignature",
-                "line": 1832,
-                "name": "planCorrection",
-                "reason": "resolved-call"
-              },
-              {
-                "column": 3,
-                "file": "src/facade.ts",
+                "column": 109,
+                "file": "test/historical-balance.test.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:186899:planCorrection",
-                "kind": "MethodDeclaration",
-                "line": 3905,
-                "name": "planCorrection",
-                "reason": "interface-to-implementation"
-              },
-              {
-                "column": 1,
-                "file": "src/historical-dependencies.ts",
-                "hasBody": true,
-                "id": "src/historical-dependencies.ts:4369:prepareInventoryHistoricalReplay",
-                "kind": "FunctionDeclaration",
-                "line": 89,
-                "name": "prepareInventoryHistoricalReplay",
-                "reason": "resolved-call"
-              },
-              {
-                "column": 1,
-                "file": "src/historical-balance.ts",
-                "hasBody": true,
-                "id": "src/historical-balance.ts:3856:replayInventoryHistoricalBalances",
-                "kind": "FunctionDeclaration",
-                "line": 86,
-                "name": "replayInventoryHistoricalBalances",
-                "reason": "resolved-call"
-              },
-              {
-                "column": 1,
-                "file": "src/historical-balance.ts",
-                "hasBody": true,
-                "id": "src/historical-balance.ts:14493:readPositionEntries",
-                "kind": "FunctionDeclaration",
-                "line": 280,
-                "name": "readPositionEntries",
-                "reason": "resolved-call"
-              },
-              {
-                "column": 3,
-                "file": "src/position-history.ts",
-                "hasBody": false,
-                "id": "src/position-history.ts:3140:queryInventoryPositionHistory",
-                "kind": "MethodSignature",
-                "line": 69,
-                "name": "queryInventoryPositionHistory",
-                "reason": "resolved-call"
+                "id": "test/historical-balance.test.ts:22852:<anonymous@376>",
+                "kind": "ArrowFunction",
+                "line": 376,
+                "name": "<anonymous@376>",
+                "reason": "external-callback-dispatch"
               },
               {
                 "column": 3,
@@ -9021,7 +8921,7 @@
                 "kind": "MethodDeclaration",
                 "line": 1995,
                 "name": "queryInventoryPositionHistory",
-                "reason": "interface-to-implementation"
+                "reason": "resolved-call"
               },
               {
                 "column": 3,
@@ -9034,7 +8934,7 @@
                 "reason": "resolved-call"
               }
             ],
-            "test": "test/catalog-publication.test.ts"
+            "test": "test/historical-balance.test.ts"
           }
         }
       ]
@@ -10030,10 +9930,10 @@
                 "column": 95,
                 "file": "test/document-storage-boundaries.test.ts",
                 "hasBody": true,
-                "id": "test/document-storage-boundaries.test.ts:96876:<anonymous@1667>",
+                "id": "test/document-storage-boundaries.test.ts:97264:<anonymous@1672>",
                 "kind": "ArrowFunction",
-                "line": 1667,
-                "name": "<anonymous@1667>",
+                "line": 1672,
+                "name": "<anonymous@1672>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -10101,10 +10001,10 @@
                 "column": 95,
                 "file": "test/document-storage-boundaries.test.ts",
                 "hasBody": true,
-                "id": "test/document-storage-boundaries.test.ts:96876:<anonymous@1667>",
+                "id": "test/document-storage-boundaries.test.ts:97264:<anonymous@1672>",
                 "kind": "ArrowFunction",
-                "line": 1667,
-                "name": "<anonymous@1667>",
+                "line": 1672,
+                "name": "<anonymous@1672>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -10314,10 +10214,10 @@
                 "column": 83,
                 "file": "test/document-storage-boundaries.test.ts",
                 "hasBody": true,
-                "id": "test/document-storage-boundaries.test.ts:101570:<anonymous@1741>",
+                "id": "test/document-storage-boundaries.test.ts:101958:<anonymous@1746>",
                 "kind": "ArrowFunction",
-                "line": 1741,
-                "name": "<anonymous@1741>",
+                "line": 1746,
+                "name": "<anonymous@1746>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -10842,10 +10742,10 @@
                 "column": 83,
                 "file": "test/document-storage-boundaries.test.ts",
                 "hasBody": true,
-                "id": "test/document-storage-boundaries.test.ts:101570:<anonymous@1741>",
+                "id": "test/document-storage-boundaries.test.ts:101958:<anonymous@1746>",
                 "kind": "ArrowFunction",
-                "line": 1741,
-                "name": "<anonymous@1741>",
+                "line": 1746,
+                "name": "<anonymous@1746>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -17015,10 +16915,10 @@
                 "column": 102,
                 "file": "test/document-storage-boundaries.test.ts",
                 "hasBody": true,
-                "id": "test/document-storage-boundaries.test.ts:136496:<anonymous@2343>",
+                "id": "test/document-storage-boundaries.test.ts:136884:<anonymous@2348>",
                 "kind": "ArrowFunction",
-                "line": 2343,
-                "name": "<anonymous@2343>",
+                "line": 2348,
+                "name": "<anonymous@2348>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -18402,9 +18302,9 @@
           "column": 43,
           "file": "src/event-query.ts",
           "hasBody": true,
-          "id": "src/event-query.ts:40428:inventoryAssertionEventKey",
+          "id": "src/event-query.ts:40857:inventoryAssertionEventKey",
           "kind": "ArrowFunction",
-          "line": 949,
+          "line": 956,
           "name": "inventoryAssertionEventKey"
         }
       ],
@@ -18415,9 +18315,9 @@
             "column": 43,
             "file": "src/event-query.ts",
             "hasBody": true,
-            "id": "src/event-query.ts:40428:inventoryAssertionEventKey",
+            "id": "src/event-query.ts:40857:inventoryAssertionEventKey",
             "kind": "ArrowFunction",
-            "line": 949,
+            "line": 956,
             "name": "inventoryAssertionEventKey"
           },
           "witness": {
@@ -18465,9 +18365,9 @@
                 "column": 43,
                 "file": "src/event-query.ts",
                 "hasBody": true,
-                "id": "src/event-query.ts:40428:inventoryAssertionEventKey",
+                "id": "src/event-query.ts:40857:inventoryAssertionEventKey",
                 "kind": "ArrowFunction",
-                "line": 949,
+                "line": 956,
                 "name": "inventoryAssertionEventKey",
                 "reason": "resolved-call"
               }
@@ -19111,9 +19011,9 @@
           "column": 48,
           "file": "src/event-query.ts",
           "hasBody": true,
-          "id": "src/event-query.ts:30262:inventoryDisplacedDependencyKey",
+          "id": "src/event-query.ts:30501:inventoryDisplacedDependencyKey",
           "kind": "ArrowFunction",
-          "line": 723,
+          "line": 727,
           "name": "inventoryDisplacedDependencyKey"
         }
       ],
@@ -19124,9 +19024,9 @@
             "column": 48,
             "file": "src/event-query.ts",
             "hasBody": true,
-            "id": "src/event-query.ts:30262:inventoryDisplacedDependencyKey",
+            "id": "src/event-query.ts:30501:inventoryDisplacedDependencyKey",
             "kind": "ArrowFunction",
-            "line": 723,
+            "line": 727,
             "name": "inventoryDisplacedDependencyKey"
           },
           "witness": {
@@ -19184,9 +19084,9 @@
                 "column": 1,
                 "file": "src/event-query.ts",
                 "hasBody": true,
-                "id": "src/event-query.ts:30517:inventoryDisplacedEventKeys",
+                "id": "src/event-query.ts:30756:inventoryDisplacedEventKeys",
                 "kind": "FunctionDeclaration",
-                "line": 729,
+                "line": 733,
                 "name": "inventoryDisplacedEventKeys",
                 "reason": "resolved-call"
               },
@@ -19194,9 +19094,9 @@
                 "column": 15,
                 "file": "src/event-query.ts",
                 "hasBody": true,
-                "id": "src/event-query.ts:30778:add",
+                "id": "src/event-query.ts:31017:add",
                 "kind": "ArrowFunction",
-                "line": 732,
+                "line": 736,
                 "name": "add",
                 "reason": "resolved-call"
               },
@@ -19204,9 +19104,9 @@
                 "column": 48,
                 "file": "src/event-query.ts",
                 "hasBody": true,
-                "id": "src/event-query.ts:30262:inventoryDisplacedDependencyKey",
+                "id": "src/event-query.ts:30501:inventoryDisplacedDependencyKey",
                 "kind": "ArrowFunction",
-                "line": 723,
+                "line": 727,
                 "name": "inventoryDisplacedDependencyKey",
                 "reason": "resolved-call"
               }
@@ -19222,9 +19122,9 @@
           "column": 1,
           "file": "src/event-query.ts",
           "hasBody": true,
-          "id": "src/event-query.ts:30517:inventoryDisplacedEventKeys",
+          "id": "src/event-query.ts:30756:inventoryDisplacedEventKeys",
           "kind": "FunctionDeclaration",
-          "line": 729,
+          "line": 733,
           "name": "inventoryDisplacedEventKeys"
         }
       ],
@@ -19235,9 +19135,9 @@
             "column": 1,
             "file": "src/event-query.ts",
             "hasBody": true,
-            "id": "src/event-query.ts:30517:inventoryDisplacedEventKeys",
+            "id": "src/event-query.ts:30756:inventoryDisplacedEventKeys",
             "kind": "FunctionDeclaration",
-            "line": 729,
+            "line": 733,
             "name": "inventoryDisplacedEventKeys"
           },
           "witness": {
@@ -19295,9 +19195,9 @@
                 "column": 1,
                 "file": "src/event-query.ts",
                 "hasBody": true,
-                "id": "src/event-query.ts:30517:inventoryDisplacedEventKeys",
+                "id": "src/event-query.ts:30756:inventoryDisplacedEventKeys",
                 "kind": "FunctionDeclaration",
-                "line": 729,
+                "line": 733,
                 "name": "inventoryDisplacedEventKeys",
                 "reason": "resolved-call"
               }
@@ -19427,10 +19327,10 @@
                 "column": 84,
                 "file": "test/document-storage-boundaries.test.ts",
                 "hasBody": true,
-                "id": "test/document-storage-boundaries.test.ts:43955:<anonymous@772>",
+                "id": "test/document-storage-boundaries.test.ts:44343:<anonymous@777>",
                 "kind": "ArrowFunction",
-                "line": 772,
-                "name": "<anonymous@772>",
+                "line": 777,
+                "name": "<anonymous@777>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -19475,9 +19375,9 @@
           "column": 1,
           "file": "src/event-query.ts",
           "hasBody": true,
-          "id": "src/event-query.ts:29456:inventoryEventDependencyIndexKeys",
+          "id": "src/event-query.ts:29695:inventoryEventDependencyIndexKeys",
           "kind": "FunctionDeclaration",
-          "line": 702,
+          "line": 706,
           "name": "inventoryEventDependencyIndexKeys"
         }
       ],
@@ -19488,9 +19388,9 @@
             "column": 1,
             "file": "src/event-query.ts",
             "hasBody": true,
-            "id": "src/event-query.ts:29456:inventoryEventDependencyIndexKeys",
+            "id": "src/event-query.ts:29695:inventoryEventDependencyIndexKeys",
             "kind": "FunctionDeclaration",
-            "line": 702,
+            "line": 706,
             "name": "inventoryEventDependencyIndexKeys"
           },
           "witness": {
@@ -19528,9 +19428,9 @@
                 "column": 1,
                 "file": "src/event-query.ts",
                 "hasBody": true,
-                "id": "src/event-query.ts:29456:inventoryEventDependencyIndexKeys",
+                "id": "src/event-query.ts:29695:inventoryEventDependencyIndexKeys",
                 "kind": "FunctionDeclaration",
-                "line": 702,
+                "line": 706,
                 "name": "inventoryEventDependencyIndexKeys",
                 "reason": "resolved-call"
               }
@@ -19546,9 +19446,9 @@
           "column": 1,
           "file": "src/event-query.ts",
           "hasBody": true,
-          "id": "src/event-query.ts:29228:inventoryEventDependencyKeys",
+          "id": "src/event-query.ts:29467:inventoryEventDependencyKeys",
           "kind": "FunctionDeclaration",
-          "line": 695,
+          "line": 699,
           "name": "inventoryEventDependencyKeys"
         }
       ],
@@ -19559,9 +19459,9 @@
             "column": 1,
             "file": "src/event-query.ts",
             "hasBody": true,
-            "id": "src/event-query.ts:29228:inventoryEventDependencyKeys",
+            "id": "src/event-query.ts:29467:inventoryEventDependencyKeys",
             "kind": "FunctionDeclaration",
-            "line": 695,
+            "line": 699,
             "name": "inventoryEventDependencyKeys"
           },
           "witness": {
@@ -19599,9 +19499,9 @@
                 "column": 1,
                 "file": "src/event-query.ts",
                 "hasBody": true,
-                "id": "src/event-query.ts:29228:inventoryEventDependencyKeys",
+                "id": "src/event-query.ts:29467:inventoryEventDependencyKeys",
                 "kind": "FunctionDeclaration",
-                "line": 695,
+                "line": 699,
                 "name": "inventoryEventDependencyKeys",
                 "reason": "resolved-call"
               }
@@ -20630,9 +20530,9 @@
           "column": 38,
           "file": "src/event-query.ts",
           "hasBody": true,
-          "id": "src/event-query.ts:39178:inventoryItemEventKey",
+          "id": "src/event-query.ts:39607:inventoryItemEventKey",
           "kind": "ArrowFunction",
-          "line": 931,
+          "line": 938,
           "name": "inventoryItemEventKey"
         }
       ],
@@ -20643,9 +20543,9 @@
             "column": 38,
             "file": "src/event-query.ts",
             "hasBody": true,
-            "id": "src/event-query.ts:39178:inventoryItemEventKey",
+            "id": "src/event-query.ts:39607:inventoryItemEventKey",
             "kind": "ArrowFunction",
-            "line": 931,
+            "line": 938,
             "name": "inventoryItemEventKey"
           },
           "witness": {
@@ -20703,9 +20603,9 @@
                 "column": 38,
                 "file": "src/event-query.ts",
                 "hasBody": true,
-                "id": "src/event-query.ts:39178:inventoryItemEventKey",
+                "id": "src/event-query.ts:39607:inventoryItemEventKey",
                 "kind": "ArrowFunction",
-                "line": 931,
+                "line": 938,
                 "name": "inventoryItemEventKey",
                 "reason": "resolved-call"
               }
@@ -20893,9 +20793,9 @@
           "column": 37,
           "file": "src/event-query.ts",
           "hasBody": true,
-          "id": "src/event-query.ts:39592:inventoryLotEventKey",
+          "id": "src/event-query.ts:40021:inventoryLotEventKey",
           "kind": "ArrowFunction",
-          "line": 937,
+          "line": 944,
           "name": "inventoryLotEventKey"
         }
       ],
@@ -20906,9 +20806,9 @@
             "column": 37,
             "file": "src/event-query.ts",
             "hasBody": true,
-            "id": "src/event-query.ts:39592:inventoryLotEventKey",
+            "id": "src/event-query.ts:40021:inventoryLotEventKey",
             "kind": "ArrowFunction",
-            "line": 937,
+            "line": 944,
             "name": "inventoryLotEventKey"
           },
           "witness": {
@@ -20966,9 +20866,9 @@
                 "column": 37,
                 "file": "src/event-query.ts",
                 "hasBody": true,
-                "id": "src/event-query.ts:39592:inventoryLotEventKey",
+                "id": "src/event-query.ts:40021:inventoryLotEventKey",
                 "kind": "ArrowFunction",
-                "line": 937,
+                "line": 944,
                 "name": "inventoryLotEventKey",
                 "reason": "resolved-call"
               }
@@ -21876,9 +21776,9 @@
           "column": 45,
           "file": "src/event-query.ts",
           "hasBody": true,
-          "id": "src/event-query.ts:28853:inventoryOutgoingLotEventKey",
+          "id": "src/event-query.ts:29092:inventoryOutgoingLotEventKey",
           "kind": "ArrowFunction",
-          "line": 687,
+          "line": 691,
           "name": "inventoryOutgoingLotEventKey"
         }
       ],
@@ -21889,9 +21789,9 @@
             "column": 45,
             "file": "src/event-query.ts",
             "hasBody": true,
-            "id": "src/event-query.ts:28853:inventoryOutgoingLotEventKey",
+            "id": "src/event-query.ts:29092:inventoryOutgoingLotEventKey",
             "kind": "ArrowFunction",
-            "line": 687,
+            "line": 691,
             "name": "inventoryOutgoingLotEventKey"
           },
           "witness": {
@@ -21949,9 +21849,9 @@
                 "column": 45,
                 "file": "src/event-query.ts",
                 "hasBody": true,
-                "id": "src/event-query.ts:28853:inventoryOutgoingLotEventKey",
+                "id": "src/event-query.ts:29092:inventoryOutgoingLotEventKey",
                 "kind": "ArrowFunction",
-                "line": 687,
+                "line": 691,
                 "name": "inventoryOutgoingLotEventKey",
                 "reason": "resolved-call"
               }
@@ -22119,9 +22019,9 @@
           "column": 46,
           "file": "src/event-query.ts",
           "hasBody": true,
-          "id": "src/event-query.ts:39771:inventoryPlacementContentsKey",
+          "id": "src/event-query.ts:40200:inventoryPlacementContentsKey",
           "kind": "ArrowFunction",
-          "line": 939,
+          "line": 946,
           "name": "inventoryPlacementContentsKey"
         }
       ],
@@ -22132,9 +22032,9 @@
             "column": 46,
             "file": "src/event-query.ts",
             "hasBody": true,
-            "id": "src/event-query.ts:39771:inventoryPlacementContentsKey",
+            "id": "src/event-query.ts:40200:inventoryPlacementContentsKey",
             "kind": "ArrowFunction",
-            "line": 939,
+            "line": 946,
             "name": "inventoryPlacementContentsKey"
           },
           "witness": {
@@ -22172,9 +22072,9 @@
                 "column": 1,
                 "file": "src/event-query.ts",
                 "hasBody": true,
-                "id": "src/event-query.ts:29228:inventoryEventDependencyKeys",
+                "id": "src/event-query.ts:29467:inventoryEventDependencyKeys",
                 "kind": "FunctionDeclaration",
-                "line": 695,
+                "line": 699,
                 "name": "inventoryEventDependencyKeys",
                 "reason": "resolved-call"
               },
@@ -22182,9 +22082,9 @@
                 "column": 1,
                 "file": "src/event-query.ts",
                 "hasBody": true,
-                "id": "src/event-query.ts:31816:inventoryEventDependencyKeysForMode",
+                "id": "src/event-query.ts:32055:inventoryEventDependencyKeysForMode",
                 "kind": "FunctionDeclaration",
-                "line": 753,
+                "line": 757,
                 "name": "inventoryEventDependencyKeysForMode",
                 "reason": "resolved-call"
               },
@@ -22192,9 +22092,9 @@
                 "column": 46,
                 "file": "src/event-query.ts",
                 "hasBody": true,
-                "id": "src/event-query.ts:39771:inventoryPlacementContentsKey",
+                "id": "src/event-query.ts:40200:inventoryPlacementContentsKey",
                 "kind": "ArrowFunction",
-                "line": 939,
+                "line": 946,
                 "name": "inventoryPlacementContentsKey",
                 "reason": "resolved-call"
               }
@@ -22210,9 +22110,9 @@
           "column": 43,
           "file": "src/event-query.ts",
           "hasBody": true,
-          "id": "src/event-query.ts:39929:inventoryPlacementEventKey",
+          "id": "src/event-query.ts:40358:inventoryPlacementEventKey",
           "kind": "ArrowFunction",
-          "line": 941,
+          "line": 948,
           "name": "inventoryPlacementEventKey"
         }
       ],
@@ -22223,9 +22123,9 @@
             "column": 43,
             "file": "src/event-query.ts",
             "hasBody": true,
-            "id": "src/event-query.ts:39929:inventoryPlacementEventKey",
+            "id": "src/event-query.ts:40358:inventoryPlacementEventKey",
             "kind": "ArrowFunction",
-            "line": 941,
+            "line": 948,
             "name": "inventoryPlacementEventKey"
           },
           "witness": {
@@ -22283,9 +22183,9 @@
                 "column": 43,
                 "file": "src/event-query.ts",
                 "hasBody": true,
-                "id": "src/event-query.ts:39929:inventoryPlacementEventKey",
+                "id": "src/event-query.ts:40358:inventoryPlacementEventKey",
                 "kind": "ArrowFunction",
-                "line": 941,
+                "line": 948,
                 "name": "inventoryPlacementEventKey",
                 "reason": "resolved-call"
               }
@@ -23000,9 +22900,9 @@
           "column": 41,
           "file": "src/event-query.ts",
           "hasBody": true,
-          "id": "src/event-query.ts:38448:inventoryRelatedEventKey",
+          "id": "src/event-query.ts:38877:inventoryRelatedEventKey",
           "kind": "ArrowFunction",
-          "line": 921,
+          "line": 928,
           "name": "inventoryRelatedEventKey"
         }
       ],
@@ -23013,9 +22913,9 @@
             "column": 41,
             "file": "src/event-query.ts",
             "hasBody": true,
-            "id": "src/event-query.ts:38448:inventoryRelatedEventKey",
+            "id": "src/event-query.ts:38877:inventoryRelatedEventKey",
             "kind": "ArrowFunction",
-            "line": 921,
+            "line": 928,
             "name": "inventoryRelatedEventKey"
           },
           "witness": {
@@ -23063,9 +22963,9 @@
                 "column": 41,
                 "file": "src/event-query.ts",
                 "hasBody": true,
-                "id": "src/event-query.ts:38448:inventoryRelatedEventKey",
+                "id": "src/event-query.ts:38877:inventoryRelatedEventKey",
                 "kind": "ArrowFunction",
-                "line": 921,
+                "line": 928,
                 "name": "inventoryRelatedEventKey",
                 "reason": "resolved-call"
               }
@@ -23223,9 +23123,9 @@
           "column": 42,
           "file": "src/event-query.ts",
           "hasBody": true,
-          "id": "src/event-query.ts:39314:inventoryRevisionEventKey",
+          "id": "src/event-query.ts:39743:inventoryRevisionEventKey",
           "kind": "ArrowFunction",
-          "line": 933,
+          "line": 940,
           "name": "inventoryRevisionEventKey"
         }
       ],
@@ -23236,9 +23136,9 @@
             "column": 42,
             "file": "src/event-query.ts",
             "hasBody": true,
-            "id": "src/event-query.ts:39314:inventoryRevisionEventKey",
+            "id": "src/event-query.ts:39743:inventoryRevisionEventKey",
             "kind": "ArrowFunction",
-            "line": 933,
+            "line": 940,
             "name": "inventoryRevisionEventKey"
           },
           "witness": {
@@ -23286,9 +23186,9 @@
                 "column": 1,
                 "file": "src/event-query.ts",
                 "hasBody": true,
-                "id": "src/event-query.ts:48080:matchesResourceGroup",
+                "id": "src/event-query.ts:48509:matchesResourceGroup",
                 "kind": "FunctionDeclaration",
-                "line": 1135,
+                "line": 1142,
                 "name": "matchesResourceGroup",
                 "reason": "resolved-call"
               },
@@ -23296,9 +23196,9 @@
                 "column": 42,
                 "file": "src/event-query.ts",
                 "hasBody": true,
-                "id": "src/event-query.ts:39314:inventoryRevisionEventKey",
+                "id": "src/event-query.ts:39743:inventoryRevisionEventKey",
                 "kind": "ArrowFunction",
-                "line": 933,
+                "line": 940,
                 "name": "inventoryRevisionEventKey",
                 "reason": "callback-dispatch"
               }
@@ -23395,9 +23295,9 @@
           "column": 1,
           "file": "src/event-query.ts",
           "hasBody": true,
-          "id": "src/event-query.ts:29007:inventoryRewrittenRevisionEventKey",
+          "id": "src/event-query.ts:29246:inventoryRewrittenRevisionEventKey",
           "kind": "FunctionDeclaration",
-          "line": 690,
+          "line": 694,
           "name": "inventoryRewrittenRevisionEventKey"
         }
       ],
@@ -23408,9 +23308,9 @@
             "column": 1,
             "file": "src/event-query.ts",
             "hasBody": true,
-            "id": "src/event-query.ts:29007:inventoryRewrittenRevisionEventKey",
+            "id": "src/event-query.ts:29246:inventoryRewrittenRevisionEventKey",
             "kind": "FunctionDeclaration",
-            "line": 690,
+            "line": 694,
             "name": "inventoryRewrittenRevisionEventKey"
           },
           "witness": {
@@ -23448,9 +23348,9 @@
                 "column": 1,
                 "file": "src/event-query.ts",
                 "hasBody": true,
-                "id": "src/event-query.ts:29228:inventoryEventDependencyKeys",
+                "id": "src/event-query.ts:29467:inventoryEventDependencyKeys",
                 "kind": "FunctionDeclaration",
-                "line": 695,
+                "line": 699,
                 "name": "inventoryEventDependencyKeys",
                 "reason": "resolved-call"
               },
@@ -23458,9 +23358,9 @@
                 "column": 1,
                 "file": "src/event-query.ts",
                 "hasBody": true,
-                "id": "src/event-query.ts:31816:inventoryEventDependencyKeysForMode",
+                "id": "src/event-query.ts:32055:inventoryEventDependencyKeysForMode",
                 "kind": "FunctionDeclaration",
-                "line": 753,
+                "line": 757,
                 "name": "inventoryEventDependencyKeysForMode",
                 "reason": "resolved-call"
               },
@@ -23468,9 +23368,9 @@
                 "column": 1,
                 "file": "src/event-query.ts",
                 "hasBody": true,
-                "id": "src/event-query.ts:29007:inventoryRewrittenRevisionEventKey",
+                "id": "src/event-query.ts:29246:inventoryRewrittenRevisionEventKey",
                 "kind": "FunctionDeclaration",
-                "line": 690,
+                "line": 694,
                 "name": "inventoryRewrittenRevisionEventKey",
                 "reason": "resolved-call"
               }
@@ -23486,9 +23386,9 @@
           "column": 40,
           "file": "src/event-query.ts",
           "hasBody": true,
-          "id": "src/event-query.ts:39457:inventorySerialEventKey",
+          "id": "src/event-query.ts:39886:inventorySerialEventKey",
           "kind": "ArrowFunction",
-          "line": 935,
+          "line": 942,
           "name": "inventorySerialEventKey"
         }
       ],
@@ -23499,9 +23399,9 @@
             "column": 40,
             "file": "src/event-query.ts",
             "hasBody": true,
-            "id": "src/event-query.ts:39457:inventorySerialEventKey",
+            "id": "src/event-query.ts:39886:inventorySerialEventKey",
             "kind": "ArrowFunction",
-            "line": 935,
+            "line": 942,
             "name": "inventorySerialEventKey"
           },
           "witness": {
@@ -23559,9 +23459,9 @@
                 "column": 40,
                 "file": "src/event-query.ts",
                 "hasBody": true,
-                "id": "src/event-query.ts:39457:inventorySerialEventKey",
+                "id": "src/event-query.ts:39886:inventorySerialEventKey",
                 "kind": "ArrowFunction",
-                "line": 935,
+                "line": 942,
                 "name": "inventorySerialEventKey",
                 "reason": "resolved-call"
               }
@@ -24097,10 +23997,10 @@
                 "column": 115,
                 "file": "test/document-storage-boundaries.test.ts",
                 "hasBody": true,
-                "id": "test/document-storage-boundaries.test.ts:106314:<anonymous@1815>",
+                "id": "test/document-storage-boundaries.test.ts:106702:<anonymous@1820>",
                 "kind": "ArrowFunction",
-                "line": 1815,
-                "name": "<anonymous@1815>",
+                "line": 1820,
+                "name": "<anonymous@1820>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -24277,9 +24177,9 @@
           "column": 42,
           "file": "src/event-query.ts",
           "hasBody": true,
-          "id": "src/event-query.ts:38596:inventoryTransferEventKey",
+          "id": "src/event-query.ts:39025:inventoryTransferEventKey",
           "kind": "ArrowFunction",
-          "line": 923,
+          "line": 930,
           "name": "inventoryTransferEventKey"
         }
       ],
@@ -24290,9 +24190,9 @@
             "column": 42,
             "file": "src/event-query.ts",
             "hasBody": true,
-            "id": "src/event-query.ts:38596:inventoryTransferEventKey",
+            "id": "src/event-query.ts:39025:inventoryTransferEventKey",
             "kind": "ArrowFunction",
-            "line": 923,
+            "line": 930,
             "name": "inventoryTransferEventKey"
           },
           "witness": {
@@ -24350,9 +24250,9 @@
                 "column": 42,
                 "file": "src/event-query.ts",
                 "hasBody": true,
-                "id": "src/event-query.ts:38596:inventoryTransferEventKey",
+                "id": "src/event-query.ts:39025:inventoryTransferEventKey",
                 "kind": "ArrowFunction",
-                "line": 923,
+                "line": 930,
                 "name": "inventoryTransferEventKey",
                 "reason": "resolved-call"
               }
@@ -24449,9 +24349,9 @@
           "column": 45,
           "file": "src/event-query.ts",
           "hasBody": true,
-          "id": "src/event-query.ts:40268:inventoryWhereaboutsEventKey",
+          "id": "src/event-query.ts:40697:inventoryWhereaboutsEventKey",
           "kind": "ArrowFunction",
-          "line": 947,
+          "line": 954,
           "name": "inventoryWhereaboutsEventKey"
         }
       ],
@@ -24462,9 +24362,9 @@
             "column": 45,
             "file": "src/event-query.ts",
             "hasBody": true,
-            "id": "src/event-query.ts:40268:inventoryWhereaboutsEventKey",
+            "id": "src/event-query.ts:40697:inventoryWhereaboutsEventKey",
             "kind": "ArrowFunction",
-            "line": 947,
+            "line": 954,
             "name": "inventoryWhereaboutsEventKey"
           },
           "witness": {
@@ -24512,9 +24412,9 @@
                 "column": 45,
                 "file": "src/event-query.ts",
                 "hasBody": true,
-                "id": "src/event-query.ts:40268:inventoryWhereaboutsEventKey",
+                "id": "src/event-query.ts:40697:inventoryWhereaboutsEventKey",
                 "kind": "ArrowFunction",
-                "line": 947,
+                "line": 954,
                 "name": "inventoryWhereaboutsEventKey",
                 "reason": "resolved-call"
               }
@@ -31692,10 +31592,10 @@
                 "column": 102,
                 "file": "test/document-storage-boundaries.test.ts",
                 "hasBody": true,
-                "id": "test/document-storage-boundaries.test.ts:136496:<anonymous@2343>",
+                "id": "test/document-storage-boundaries.test.ts:136884:<anonymous@2348>",
                 "kind": "ArrowFunction",
-                "line": 2343,
-                "name": "<anonymous@2343>",
+                "line": 2348,
+                "name": "<anonymous@2348>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -40431,10 +40331,10 @@
                 "column": 73,
                 "file": "test/document-storage-boundaries.test.ts",
                 "hasBody": true,
-                "id": "test/document-storage-boundaries.test.ts:71019:<anonymous@1196>",
+                "id": "test/document-storage-boundaries.test.ts:71407:<anonymous@1201>",
                 "kind": "ArrowFunction",
-                "line": 1196,
-                "name": "<anonymous@1196>",
+                "line": 1201,
+                "name": "<anonymous@1201>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -40479,9 +40379,9 @@
           "column": 1,
           "file": "src/event-query.ts",
           "hasBody": true,
-          "id": "src/event-query.ts:30517:inventoryDisplacedEventKeys",
+          "id": "src/event-query.ts:30756:inventoryDisplacedEventKeys",
           "kind": "FunctionDeclaration",
-          "line": 729,
+          "line": 733,
           "name": "inventoryDisplacedEventKeys"
         }
       ],
@@ -40492,9 +40392,9 @@
             "column": 1,
             "file": "src/event-query.ts",
             "hasBody": true,
-            "id": "src/event-query.ts:30517:inventoryDisplacedEventKeys",
+            "id": "src/event-query.ts:30756:inventoryDisplacedEventKeys",
             "kind": "FunctionDeclaration",
-            "line": 729,
+            "line": 733,
             "name": "inventoryDisplacedEventKeys"
           },
           "witness": {
@@ -40552,9 +40452,9 @@
                 "column": 1,
                 "file": "src/event-query.ts",
                 "hasBody": true,
-                "id": "src/event-query.ts:30517:inventoryDisplacedEventKeys",
+                "id": "src/event-query.ts:30756:inventoryDisplacedEventKeys",
                 "kind": "FunctionDeclaration",
-                "line": 729,
+                "line": 733,
                 "name": "inventoryDisplacedEventKeys",
                 "reason": "resolved-call"
               }
@@ -40692,9 +40592,9 @@
           "column": 1,
           "file": "src/event-query.ts",
           "hasBody": true,
-          "id": "src/event-query.ts:29456:inventoryEventDependencyIndexKeys",
+          "id": "src/event-query.ts:29695:inventoryEventDependencyIndexKeys",
           "kind": "FunctionDeclaration",
-          "line": 702,
+          "line": 706,
           "name": "inventoryEventDependencyIndexKeys"
         }
       ],
@@ -40705,9 +40605,9 @@
             "column": 1,
             "file": "src/event-query.ts",
             "hasBody": true,
-            "id": "src/event-query.ts:29456:inventoryEventDependencyIndexKeys",
+            "id": "src/event-query.ts:29695:inventoryEventDependencyIndexKeys",
             "kind": "FunctionDeclaration",
-            "line": 702,
+            "line": 706,
             "name": "inventoryEventDependencyIndexKeys"
           },
           "witness": {
@@ -40745,9 +40645,9 @@
                 "column": 1,
                 "file": "src/event-query.ts",
                 "hasBody": true,
-                "id": "src/event-query.ts:29456:inventoryEventDependencyIndexKeys",
+                "id": "src/event-query.ts:29695:inventoryEventDependencyIndexKeys",
                 "kind": "FunctionDeclaration",
-                "line": 702,
+                "line": 706,
                 "name": "inventoryEventDependencyIndexKeys",
                 "reason": "resolved-call"
               }
@@ -40785,82 +40685,32 @@
             "chain": [
               {
                 "column": 1,
-                "file": "test/catalog-publication.test.ts",
+                "file": "test/historical-balance.test.ts",
                 "hasBody": true,
-                "id": "test-root:test/catalog-publication.test.ts",
+                "id": "test-root:test/historical-balance.test.ts",
                 "kind": "TestRoot",
                 "line": 1,
-                "name": "test/catalog-publication.test.ts"
+                "name": "test/historical-balance.test.ts"
               },
               {
-                "column": 127,
-                "file": "test/catalog-publication.test.ts",
+                "column": 66,
+                "file": "test/historical-balance.test.ts",
                 "hasBody": true,
-                "id": "test/catalog-publication.test.ts:17425:<anonymous@480>",
+                "id": "test/historical-balance.test.ts:6627:<anonymous@139>",
                 "kind": "ArrowFunction",
-                "line": 480,
-                "name": "<anonymous@480>",
+                "line": 139,
+                "name": "<anonymous@139>",
                 "reason": "external-callback-dispatch"
               },
               {
-                "column": 3,
-                "file": "src/facade.ts",
-                "hasBody": false,
-                "id": "src/facade.ts:81920:planCorrection",
-                "kind": "MethodSignature",
-                "line": 1832,
-                "name": "planCorrection",
-                "reason": "resolved-call"
-              },
-              {
-                "column": 3,
-                "file": "src/facade.ts",
+                "column": 109,
+                "file": "test/historical-balance.test.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:186899:planCorrection",
-                "kind": "MethodDeclaration",
-                "line": 3905,
-                "name": "planCorrection",
-                "reason": "interface-to-implementation"
-              },
-              {
-                "column": 1,
-                "file": "src/historical-dependencies.ts",
-                "hasBody": true,
-                "id": "src/historical-dependencies.ts:4369:prepareInventoryHistoricalReplay",
-                "kind": "FunctionDeclaration",
-                "line": 89,
-                "name": "prepareInventoryHistoricalReplay",
-                "reason": "resolved-call"
-              },
-              {
-                "column": 1,
-                "file": "src/historical-balance.ts",
-                "hasBody": true,
-                "id": "src/historical-balance.ts:3856:replayInventoryHistoricalBalances",
-                "kind": "FunctionDeclaration",
-                "line": 86,
-                "name": "replayInventoryHistoricalBalances",
-                "reason": "resolved-call"
-              },
-              {
-                "column": 1,
-                "file": "src/historical-balance.ts",
-                "hasBody": true,
-                "id": "src/historical-balance.ts:14493:readPositionEntries",
-                "kind": "FunctionDeclaration",
-                "line": 280,
-                "name": "readPositionEntries",
-                "reason": "resolved-call"
-              },
-              {
-                "column": 3,
-                "file": "src/position-history.ts",
-                "hasBody": false,
-                "id": "src/position-history.ts:3140:queryInventoryPositionHistory",
-                "kind": "MethodSignature",
-                "line": 69,
-                "name": "queryInventoryPositionHistory",
-                "reason": "resolved-call"
+                "id": "test/historical-balance.test.ts:22852:<anonymous@376>",
+                "kind": "ArrowFunction",
+                "line": 376,
+                "name": "<anonymous@376>",
+                "reason": "external-callback-dispatch"
               },
               {
                 "column": 3,
@@ -40870,7 +40720,7 @@
                 "kind": "MethodDeclaration",
                 "line": 1995,
                 "name": "queryInventoryPositionHistory",
-                "reason": "interface-to-implementation"
+                "reason": "resolved-call"
               },
               {
                 "column": 3,
@@ -40893,7 +40743,7 @@
                 "reason": "resolved-call"
               }
             ],
-            "test": "test/catalog-publication.test.ts"
+            "test": "test/historical-balance.test.ts"
           }
         }
       ]
@@ -41046,9 +40896,9 @@
           "column": 45,
           "file": "src/event-query.ts",
           "hasBody": true,
-          "id": "src/event-query.ts:28853:inventoryOutgoingLotEventKey",
+          "id": "src/event-query.ts:29092:inventoryOutgoingLotEventKey",
           "kind": "ArrowFunction",
-          "line": 687,
+          "line": 691,
           "name": "inventoryOutgoingLotEventKey"
         }
       ],
@@ -41059,9 +40909,9 @@
             "column": 45,
             "file": "src/event-query.ts",
             "hasBody": true,
-            "id": "src/event-query.ts:28853:inventoryOutgoingLotEventKey",
+            "id": "src/event-query.ts:29092:inventoryOutgoingLotEventKey",
             "kind": "ArrowFunction",
-            "line": 687,
+            "line": 691,
             "name": "inventoryOutgoingLotEventKey"
           },
           "witness": {
@@ -41119,9 +40969,9 @@
                 "column": 45,
                 "file": "src/event-query.ts",
                 "hasBody": true,
-                "id": "src/event-query.ts:28853:inventoryOutgoingLotEventKey",
+                "id": "src/event-query.ts:29092:inventoryOutgoingLotEventKey",
                 "kind": "ArrowFunction",
-                "line": 687,
+                "line": 691,
                 "name": "inventoryOutgoingLotEventKey",
                 "reason": "resolved-call"
               }
@@ -41159,61 +41009,51 @@
             "chain": [
               {
                 "column": 1,
-                "file": "test/event-query.test.ts",
+                "file": "test/historical-balance.test.ts",
                 "hasBody": true,
-                "id": "test-root:test/event-query.test.ts",
+                "id": "test-root:test/historical-balance.test.ts",
                 "kind": "TestRoot",
                 "line": 1,
-                "name": "test/event-query.test.ts"
+                "name": "test/historical-balance.test.ts"
               },
               {
-                "column": 44,
-                "file": "test/event-query.test.ts",
+                "column": 66,
+                "file": "test/historical-balance.test.ts",
                 "hasBody": true,
-                "id": "test/event-query.test.ts:1021:<anonymous@31>",
+                "id": "test/historical-balance.test.ts:6627:<anonymous@139>",
                 "kind": "ArrowFunction",
-                "line": 31,
-                "name": "<anonymous@31>",
+                "line": 139,
+                "name": "<anonymous@139>",
                 "reason": "external-callback-dispatch"
               },
               {
-                "column": 88,
-                "file": "test/event-query.test.ts",
+                "column": 109,
+                "file": "test/historical-balance.test.ts",
                 "hasBody": true,
-                "id": "test/event-query.test.ts:1224:<anonymous@34>",
+                "id": "test/historical-balance.test.ts:22852:<anonymous@376>",
                 "kind": "ArrowFunction",
-                "line": 34,
-                "name": "<anonymous@34>",
+                "line": 376,
+                "name": "<anonymous@376>",
                 "reason": "external-callback-dispatch"
               },
               {
-                "column": 1,
-                "file": "src/event-query.ts",
+                "column": 3,
+                "file": "src/storage.ts",
                 "hasBody": true,
-                "id": "src/event-query.ts:21374:inventoryEventResourceKeys",
-                "kind": "FunctionDeclaration",
-                "line": 546,
-                "name": "inventoryEventResourceKeys",
+                "id": "src/storage.ts:112079:queryInventoryPositionHistory",
+                "kind": "MethodDeclaration",
+                "line": 1995,
+                "name": "queryInventoryPositionHistory",
                 "reason": "resolved-call"
               },
               {
-                "column": 1,
-                "file": "src/event-query.ts",
+                "column": 3,
+                "file": "src/segmented-journal.ts",
                 "hasBody": true,
-                "id": "src/event-query.ts:25836:collectOneEventResourceKeys",
-                "kind": "FunctionDeclaration",
-                "line": 636,
-                "name": "collectOneEventResourceKeys",
-                "reason": "resolved-call"
-              },
-              {
-                "column": 1,
-                "file": "src/event-query.ts",
-                "hasBody": true,
-                "id": "src/event-query.ts:24211:collectPositionResourceKeys",
-                "kind": "FunctionDeclaration",
-                "line": 610,
-                "name": "collectPositionResourceKeys",
+                "id": "src/segmented-journal.ts:22899:queryPositionHistory",
+                "kind": "MethodDeclaration",
+                "line": 506,
+                "name": "queryPositionHistory",
                 "reason": "resolved-call"
               },
               {
@@ -41227,7 +41067,7 @@
                 "reason": "resolved-call"
               }
             ],
-            "test": "test/event-query.test.ts"
+            "test": "test/historical-balance.test.ts"
           }
         }
       ]
@@ -42101,42 +41941,32 @@
             "chain": [
               {
                 "column": 1,
-                "file": "test/document-storage-boundaries.test.ts",
+                "file": "test/historical-balance.test.ts",
                 "hasBody": true,
-                "id": "test-root:test/document-storage-boundaries.test.ts",
+                "id": "test-root:test/historical-balance.test.ts",
                 "kind": "TestRoot",
                 "line": 1,
-                "name": "test/document-storage-boundaries.test.ts"
+                "name": "test/historical-balance.test.ts"
               },
               {
-                "column": 84,
-                "file": "test/document-storage-boundaries.test.ts",
+                "column": 66,
+                "file": "test/historical-balance.test.ts",
                 "hasBody": true,
-                "id": "test/document-storage-boundaries.test.ts:43955:<anonymous@772>",
+                "id": "test/historical-balance.test.ts:6627:<anonymous@139>",
                 "kind": "ArrowFunction",
-                "line": 772,
-                "name": "<anonymous@772>",
+                "line": 139,
+                "name": "<anonymous@139>",
                 "reason": "external-callback-dispatch"
               },
               {
-                "column": 3,
-                "file": "src/facade.ts",
-                "hasBody": false,
-                "id": "src/facade.ts:96049:effectiveStockMovements",
-                "kind": "MethodSignature",
-                "line": 2117,
-                "name": "effectiveStockMovements",
-                "reason": "resolved-call"
-              },
-              {
-                "column": 3,
-                "file": "src/facade.ts",
+                "column": 109,
+                "file": "test/historical-balance.test.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:546732:effectiveStockMovements",
-                "kind": "MethodDeclaration",
-                "line": 12074,
-                "name": "effectiveStockMovements",
-                "reason": "interface-to-implementation"
+                "id": "test/historical-balance.test.ts:22852:<anonymous@376>",
+                "kind": "ArrowFunction",
+                "line": 376,
+                "name": "<anonymous@376>",
+                "reason": "external-callback-dispatch"
               },
               {
                 "column": 1,
@@ -42149,7 +41979,7 @@
                 "reason": "resolved-call"
               }
             ],
-            "test": "test/document-storage-boundaries.test.ts"
+            "test": "test/historical-balance.test.ts"
           }
         }
       ]
@@ -43175,10 +43005,10 @@
                 "column": 87,
                 "file": "test/document-storage-boundaries.test.ts",
                 "hasBody": true,
-                "id": "test/document-storage-boundaries.test.ts:68323:<anonymous@1148>",
+                "id": "test/document-storage-boundaries.test.ts:68711:<anonymous@1153>",
                 "kind": "ArrowFunction",
-                "line": 1148,
-                "name": "<anonymous@1148>",
+                "line": 1153,
+                "name": "<anonymous@1153>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -43926,10 +43756,10 @@
                 "column": 87,
                 "file": "test/document-storage-boundaries.test.ts",
                 "hasBody": true,
-                "id": "test/document-storage-boundaries.test.ts:68323:<anonymous@1148>",
+                "id": "test/document-storage-boundaries.test.ts:68711:<anonymous@1153>",
                 "kind": "ArrowFunction",
-                "line": 1148,
-                "name": "<anonymous@1148>",
+                "line": 1153,
+                "name": "<anonymous@1153>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -46115,10 +45945,10 @@
                 "column": 79,
                 "file": "test/document-storage-boundaries.test.ts",
                 "hasBody": true,
-                "id": "test/document-storage-boundaries.test.ts:54982:<anonymous@931>",
+                "id": "test/document-storage-boundaries.test.ts:55370:<anonymous@936>",
                 "kind": "ArrowFunction",
-                "line": 931,
-                "name": "<anonymous@931>",
+                "line": 936,
+                "name": "<anonymous@936>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -47159,10 +46989,10 @@
                 "column": 79,
                 "file": "test/document-storage-boundaries.test.ts",
                 "hasBody": true,
-                "id": "test/document-storage-boundaries.test.ts:54982:<anonymous@931>",
+                "id": "test/document-storage-boundaries.test.ts:55370:<anonymous@936>",
                 "kind": "ArrowFunction",
-                "line": 931,
-                "name": "<anonymous@931>",
+                "line": 936,
+                "name": "<anonymous@936>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -47230,10 +47060,10 @@
                 "column": 84,
                 "file": "test/document-storage-boundaries.test.ts",
                 "hasBody": true,
-                "id": "test/document-storage-boundaries.test.ts:43955:<anonymous@772>",
+                "id": "test/document-storage-boundaries.test.ts:44343:<anonymous@777>",
                 "kind": "ArrowFunction",
-                "line": 772,
-                "name": "<anonymous@772>",
+                "line": 777,
+                "name": "<anonymous@777>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -47453,10 +47283,10 @@
                 "column": 84,
                 "file": "test/document-storage-boundaries.test.ts",
                 "hasBody": true,
-                "id": "test/document-storage-boundaries.test.ts:43955:<anonymous@772>",
+                "id": "test/document-storage-boundaries.test.ts:44343:<anonymous@777>",
                 "kind": "ArrowFunction",
-                "line": 772,
-                "name": "<anonymous@772>",
+                "line": 777,
+                "name": "<anonymous@777>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -48923,10 +48753,10 @@
                 "column": 79,
                 "file": "test/document-storage-boundaries.test.ts",
                 "hasBody": true,
-                "id": "test/document-storage-boundaries.test.ts:54982:<anonymous@931>",
+                "id": "test/document-storage-boundaries.test.ts:55370:<anonymous@936>",
                 "kind": "ArrowFunction",
-                "line": 931,
-                "name": "<anonymous@931>",
+                "line": 936,
+                "name": "<anonymous@936>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -49896,10 +49726,10 @@
                 "column": 3,
                 "file": "test/document-storage-boundaries.test.ts",
                 "hasBody": true,
-                "id": "test/document-storage-boundaries.test.ts:153612:<anonymous@2647>",
+                "id": "test/document-storage-boundaries.test.ts:154000:<anonymous@2652>",
                 "kind": "ArrowFunction",
-                "line": 2647,
-                "name": "<anonymous@2647>",
+                "line": 2652,
+                "name": "<anonymous@2652>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -50038,10 +49868,10 @@
                 "column": 75,
                 "file": "test/document-storage-boundaries.test.ts",
                 "hasBody": true,
-                "id": "test/document-storage-boundaries.test.ts:62786:<anonymous@1044>",
+                "id": "test/document-storage-boundaries.test.ts:63174:<anonymous@1049>",
                 "kind": "ArrowFunction",
-                "line": 1044,
-                "name": "<anonymous@1044>",
+                "line": 1049,
+                "name": "<anonymous@1049>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -50453,10 +50283,10 @@
                 "column": 79,
                 "file": "test/document-storage-boundaries.test.ts",
                 "hasBody": true,
-                "id": "test/document-storage-boundaries.test.ts:54982:<anonymous@931>",
+                "id": "test/document-storage-boundaries.test.ts:55370:<anonymous@936>",
                 "kind": "ArrowFunction",
-                "line": 931,
-                "name": "<anonymous@931>",
+                "line": 936,
+                "name": "<anonymous@936>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -52559,10 +52389,10 @@
                 "column": 89,
                 "file": "test/document-storage-boundaries.test.ts",
                 "hasBody": true,
-                "id": "test/document-storage-boundaries.test.ts:156425:<anonymous@2691>",
+                "id": "test/document-storage-boundaries.test.ts:156813:<anonymous@2696>",
                 "kind": "ArrowFunction",
-                "line": 2691,
-                "name": "<anonymous@2691>",
+                "line": 2696,
+                "name": "<anonymous@2696>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -52630,10 +52460,10 @@
                 "column": 89,
                 "file": "test/document-storage-boundaries.test.ts",
                 "hasBody": true,
-                "id": "test/document-storage-boundaries.test.ts:156425:<anonymous@2691>",
+                "id": "test/document-storage-boundaries.test.ts:156813:<anonymous@2696>",
                 "kind": "ArrowFunction",
-                "line": 2691,
-                "name": "<anonymous@2691>",
+                "line": 2696,
+                "name": "<anonymous@2696>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -52701,10 +52531,10 @@
                 "column": 89,
                 "file": "test/document-storage-boundaries.test.ts",
                 "hasBody": true,
-                "id": "test/document-storage-boundaries.test.ts:156425:<anonymous@2691>",
+                "id": "test/document-storage-boundaries.test.ts:156813:<anonymous@2696>",
                 "kind": "ArrowFunction",
-                "line": 2691,
-                "name": "<anonymous@2691>",
+                "line": 2696,
+                "name": "<anonymous@2696>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -52772,10 +52602,10 @@
                 "column": 89,
                 "file": "test/document-storage-boundaries.test.ts",
                 "hasBody": true,
-                "id": "test/document-storage-boundaries.test.ts:156425:<anonymous@2691>",
+                "id": "test/document-storage-boundaries.test.ts:156813:<anonymous@2696>",
                 "kind": "ArrowFunction",
-                "line": 2691,
-                "name": "<anonymous@2691>",
+                "line": 2696,
+                "name": "<anonymous@2696>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -52843,10 +52673,10 @@
                 "column": 89,
                 "file": "test/document-storage-boundaries.test.ts",
                 "hasBody": true,
-                "id": "test/document-storage-boundaries.test.ts:156425:<anonymous@2691>",
+                "id": "test/document-storage-boundaries.test.ts:156813:<anonymous@2696>",
                 "kind": "ArrowFunction",
-                "line": 2691,
-                "name": "<anonymous@2691>",
+                "line": 2696,
+                "name": "<anonymous@2696>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -54799,10 +54629,10 @@
                 "column": 115,
                 "file": "test/document-storage-boundaries.test.ts",
                 "hasBody": true,
-                "id": "test/document-storage-boundaries.test.ts:106314:<anonymous@1815>",
+                "id": "test/document-storage-boundaries.test.ts:106702:<anonymous@1820>",
                 "kind": "ArrowFunction",
-                "line": 1815,
-                "name": "<anonymous@1815>",
+                "line": 1820,
+                "name": "<anonymous@1820>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -55326,10 +55156,10 @@
                 "column": 105,
                 "file": "test/document-storage-boundaries.test.ts",
                 "hasBody": true,
-                "id": "test/document-storage-boundaries.test.ts:78043:<anonymous@1341>",
+                "id": "test/document-storage-boundaries.test.ts:78431:<anonymous@1346>",
                 "kind": "ArrowFunction",
-                "line": 1341,
-                "name": "<anonymous@1341>",
+                "line": 1346,
+                "name": "<anonymous@1346>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -56676,10 +56506,10 @@
                 "column": 87,
                 "file": "test/document-storage-boundaries.test.ts",
                 "hasBody": true,
-                "id": "test/document-storage-boundaries.test.ts:68323:<anonymous@1148>",
+                "id": "test/document-storage-boundaries.test.ts:68711:<anonymous@1153>",
                 "kind": "ArrowFunction",
-                "line": 1148,
-                "name": "<anonymous@1148>",
+                "line": 1153,
+                "name": "<anonymous@1153>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -57101,10 +56931,10 @@
                 "column": 87,
                 "file": "test/document-storage-boundaries.test.ts",
                 "hasBody": true,
-                "id": "test/document-storage-boundaries.test.ts:68323:<anonymous@1148>",
+                "id": "test/document-storage-boundaries.test.ts:68711:<anonymous@1153>",
                 "kind": "ArrowFunction",
-                "line": 1148,
-                "name": "<anonymous@1148>",
+                "line": 1153,
+                "name": "<anonymous@1153>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -57216,10 +57046,10 @@
                 "column": 73,
                 "file": "test/document-storage-boundaries.test.ts",
                 "hasBody": true,
-                "id": "test/document-storage-boundaries.test.ts:71019:<anonymous@1196>",
+                "id": "test/document-storage-boundaries.test.ts:71407:<anonymous@1201>",
                 "kind": "ArrowFunction",
-                "line": 1196,
-                "name": "<anonymous@1196>",
+                "line": 1201,
+                "name": "<anonymous@1201>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -57277,10 +57107,10 @@
                 "column": 102,
                 "file": "test/document-storage-boundaries.test.ts",
                 "hasBody": true,
-                "id": "test/document-storage-boundaries.test.ts:136496:<anonymous@2343>",
+                "id": "test/document-storage-boundaries.test.ts:136884:<anonymous@2348>",
                 "kind": "ArrowFunction",
-                "line": 2343,
-                "name": "<anonymous@2343>",
+                "line": 2348,
+                "name": "<anonymous@2348>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -58796,5 +58626,5 @@
     }
   },
   "schemaVersion": 1,
-  "surfaceSha256": "8a9f323a5f08fe79c45aac696fe4ffd6da5ead08dc3e9248b97fe9b554d4b2df"
+  "surfaceSha256": "80d9aba77f4c002ea09a31516c82bbabd88e73632591efed24e05561769ad62a"
 }
