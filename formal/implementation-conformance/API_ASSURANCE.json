@@ -11221,9 +11221,7 @@
     },
     "class.root.InventoryOnce.atRevision": {
       "adapterCoverage": [
-        "memory",
-        "generic-all-operation-failpoints",
-        "generic-all-migration-failpoints"
+        "memory"
       ],
       "callChainWitnesses": [
         {
@@ -11241,10 +11239,10 @@
               "column": 77,
               "file": "test/journal-event-body.test.ts",
               "hasBody": true,
-              "id": "test/journal-event-body.test.ts:14564:<anonymous@238>",
+              "id": "test/journal-event-body.test.ts:14823:<anonymous@243>",
               "kind": "ArrowFunction",
-              "line": 238,
-              "name": "<anonymous@238>",
+              "line": 243,
+              "name": "<anonymous@243>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -11278,21 +11276,11 @@
       ],
       "evidenceMode": "direct-executable",
       "executableEvidence": [
-        "test/formal-storage-refinement.test.ts",
-        "test/storage-conformance.test.ts",
-        "test/indexed-catalog.test.ts",
-        "test/indexed-counts.test.ts",
-        "test/indexed-clinical-parity.test.ts",
-        "test/indexed-lot-receipts.test.ts",
-        "test/indexed-transformations.test.ts",
-        "test/indexed-serial.test.ts",
-        "test/composition.test.ts"
+        "test/journal-event-body.test.ts"
       ],
-      "family": "durable-protocol",
+      "family": "reviewed-revision-facade",
       "gaps": [
-        "GAP-DB-IMPLEMENTATION-UNBOUNDED",
-        "GAP-PRODUCTION-STORAGE-SCALE-GC",
-        "GAP-HASH-COLLISION-ASSUMPTION"
+        "GAP-DB-IMPLEMENTATION-UNBOUNDED"
       ],
       "implementationTargets": [
         {
@@ -11305,31 +11293,18 @@
           "name": "atRevision"
         }
       ],
-      "inputMapping": "Base revision/root, intent fingerprint, complete next-world plan, component roots, operation ID, and failpoint stage map to applying/published/completed/aborted protocol state.",
+      "inputMapping": "One reviewed world revision maps to the base revision that commands from the returned facade must claim.",
       "internalReferences": [],
       "invariants": [
-        "FrozenIntentNeverChanges",
-        "ApplyingHasCompletePlan",
-        "PartialWritesStayInvisible",
-        "PublishedWorldMatchesFrozenPlan",
-        "PlanRetainedOnlyWhileApplying",
-        "PublishedWorldCannotAbort",
-        "ApplyingEventuallyTerminates",
-        "PartialWritesRefineToStuttering",
-        "PublishedRetainsAllDispositions",
-        "DispositionGeneratesNoPhysicalEvent",
+        "OnePublicationPerOperation",
         "HeadFollowsPublishedAttempts"
       ],
       "models": [
-        "InventoryOperation",
-        "PublishedHeadCAS",
-        "RepairLiveness",
-        "DurableTransferRefinement",
-        "SnapshotSupersededWorkflow"
+        "PublishedHeadCAS"
       ],
-      "rejectionRelation": "Concurrent applying owner, root mismatch, missing/corrupt component, publish-after-abort, or abort-after-publication rejects.",
-      "resultMapping": "Storage observations map to invisible staged state, exact published world, compact replay receipt, terminal abort, or repair outcome.",
-      "retryRelation": "Exact begin/complete retry returns frozen plan/receipt; changed fingerprint or stale base rejects.",
+      "rejectionRelation": "A negative or unsafe revision rejects at the call. A new command at another revision rejects at admission with the supplied or default conflict error. An expired hold does not change the revision, so a quoted allocation is not fixed.",
+      "resultMapping": "Returns a facade over the same storage, catalogue, clock and deficit policy. The call publishes nothing and acquires no operation. Reads are unchanged; a new command is admitted only at the reviewed revision.",
+      "retryRelation": "The call has no durable identity. A command retained earlier still replays through the returned facade after the world advances.",
       "signature": {
         "className": "InventoryOnce",
         "declaration": "src/facade.ts",
@@ -11367,10 +11342,7 @@
         ]
       },
       "stateProjection": [
-        "abstractInventoryState",
-        "abstractReservationState",
-        "abstractCountState",
-        "abstractOperationResult"
+        "abstractInventoryState"
       ],
       "status": "covered"
     },
@@ -81551,10 +81523,10 @@
               "column": 98,
               "file": "test/journal-event-body.test.ts",
               "hasBody": true,
-              "id": "test/journal-event-body.test.ts:21131:<anonymous@343>",
+              "id": "test/journal-event-body.test.ts:21390:<anonymous@348>",
               "kind": "ArrowFunction",
-              "line": 343,
-              "name": "<anonymous@343>",
+              "line": 348,
+              "name": "<anonymous@348>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -81694,10 +81666,10 @@
               "column": 98,
               "file": "test/journal-event-body.test.ts",
               "hasBody": true,
-              "id": "test/journal-event-body.test.ts:21131:<anonymous@343>",
+              "id": "test/journal-event-body.test.ts:21390:<anonymous@348>",
               "kind": "ArrowFunction",
-              "line": 343,
-              "name": "<anonymous@343>",
+              "line": 348,
+              "name": "<anonymous@348>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -84480,10 +84452,10 @@
               "column": 98,
               "file": "test/journal-event-body.test.ts",
               "hasBody": true,
-              "id": "test/journal-event-body.test.ts:21131:<anonymous@343>",
+              "id": "test/journal-event-body.test.ts:21390:<anonymous@348>",
               "kind": "ArrowFunction",
-              "line": 343,
-              "name": "<anonymous@343>",
+              "line": 348,
+              "name": "<anonymous@348>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -90553,10 +90525,10 @@
               "column": 77,
               "file": "test/journal-event-body.test.ts",
               "hasBody": true,
-              "id": "test/journal-event-body.test.ts:14564:<anonymous@238>",
+              "id": "test/journal-event-body.test.ts:14823:<anonymous@243>",
               "kind": "ArrowFunction",
-              "line": 238,
-              "name": "<anonymous@238>",
+              "line": 243,
+              "name": "<anonymous@243>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -101097,10 +101069,10 @@
               "column": 98,
               "file": "test/journal-event-body.test.ts",
               "hasBody": true,
-              "id": "test/journal-event-body.test.ts:21131:<anonymous@343>",
+              "id": "test/journal-event-body.test.ts:21390:<anonymous@348>",
               "kind": "ArrowFunction",
-              "line": 343,
-              "name": "<anonymous@343>",
+              "line": 348,
+              "name": "<anonymous@348>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -101790,10 +101762,10 @@
               "column": 77,
               "file": "test/journal-event-body.test.ts",
               "hasBody": true,
-              "id": "test/journal-event-body.test.ts:14564:<anonymous@238>",
+              "id": "test/journal-event-body.test.ts:14823:<anonymous@243>",
               "kind": "ArrowFunction",
-              "line": 238,
-              "name": "<anonymous@238>",
+              "line": 243,
+              "name": "<anonymous@243>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -103238,10 +103210,10 @@
               "column": 77,
               "file": "test/journal-event-body.test.ts",
               "hasBody": true,
-              "id": "test/journal-event-body.test.ts:14564:<anonymous@238>",
+              "id": "test/journal-event-body.test.ts:14823:<anonymous@243>",
               "kind": "ArrowFunction",
-              "line": 238,
-              "name": "<anonymous@238>",
+              "line": 243,
+              "name": "<anonymous@243>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -104056,10 +104028,10 @@
               "column": 87,
               "file": "test/journal-event-body.test.ts",
               "hasBody": true,
-              "id": "test/journal-event-body.test.ts:18802:<anonymous@303>",
+              "id": "test/journal-event-body.test.ts:19061:<anonymous@308>",
               "kind": "ArrowFunction",
-              "line": 303,
-              "name": "<anonymous@303>",
+              "line": 308,
+              "name": "<anonymous@308>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -104466,10 +104438,10 @@
               "column": 77,
               "file": "test/journal-event-body.test.ts",
               "hasBody": true,
-              "id": "test/journal-event-body.test.ts:14564:<anonymous@238>",
+              "id": "test/journal-event-body.test.ts:14823:<anonymous@243>",
               "kind": "ArrowFunction",
-              "line": 238,
-              "name": "<anonymous@238>",
+              "line": 243,
+              "name": "<anonymous@243>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -106159,10 +106131,10 @@
               "column": 77,
               "file": "test/journal-event-body.test.ts",
               "hasBody": true,
-              "id": "test/journal-event-body.test.ts:14564:<anonymous@238>",
+              "id": "test/journal-event-body.test.ts:14823:<anonymous@243>",
               "kind": "ArrowFunction",
-              "line": 238,
-              "name": "<anonymous@238>",
+              "line": 243,
+              "name": "<anonymous@243>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -121617,10 +121589,10 @@
               "column": 87,
               "file": "test/journal-event-body.test.ts",
               "hasBody": true,
-              "id": "test/journal-event-body.test.ts:18802:<anonymous@303>",
+              "id": "test/journal-event-body.test.ts:19061:<anonymous@308>",
               "kind": "ArrowFunction",
-              "line": 303,
-              "name": "<anonymous@303>",
+              "line": 308,
+              "name": "<anonymous@308>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -121755,10 +121727,10 @@
               "column": 87,
               "file": "test/journal-event-body.test.ts",
               "hasBody": true,
-              "id": "test/journal-event-body.test.ts:18802:<anonymous@303>",
+              "id": "test/journal-event-body.test.ts:19061:<anonymous@308>",
               "kind": "ArrowFunction",
-              "line": 303,
-              "name": "<anonymous@303>",
+              "line": 308,
+              "name": "<anonymous@308>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -122995,10 +122967,10 @@
               "column": 77,
               "file": "test/journal-event-body.test.ts",
               "hasBody": true,
-              "id": "test/journal-event-body.test.ts:14564:<anonymous@238>",
+              "id": "test/journal-event-body.test.ts:14823:<anonymous@243>",
               "kind": "ArrowFunction",
-              "line": 238,
-              "name": "<anonymous@238>",
+              "line": 243,
+              "name": "<anonymous@243>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -130522,6 +130494,32 @@
         "abstractInventoryState",
         "abstractReservationState",
         "abstractOperationResult"
+      ],
+      "status": "covered"
+    },
+    "reviewed-revision-facade": {
+      "adapterCoverage": [
+        "memory"
+      ],
+      "executableEvidence": [
+        "test/journal-event-body.test.ts"
+      ],
+      "gaps": [
+        "GAP-DB-IMPLEMENTATION-UNBOUNDED"
+      ],
+      "inputMapping": "One reviewed world revision maps to the base revision that commands from the returned facade must claim.",
+      "invariants": [
+        "OnePublicationPerOperation",
+        "HeadFollowsPublishedAttempts"
+      ],
+      "models": [
+        "PublishedHeadCAS"
+      ],
+      "rejectionRelation": "A negative or unsafe revision rejects at the call. A new command at another revision rejects at admission with the supplied or default conflict error. An expired hold does not change the revision, so a quoted allocation is not fixed.",
+      "resultMapping": "Returns a facade over the same storage, catalogue, clock and deficit policy. The call publishes nothing and acquires no operation. Reads are unchanged; a new command is admitted only at the reviewed revision.",
+      "retryRelation": "The call has no durable identity. A command retained earlier still replays through the returned facade after the world advances.",
+      "stateProjection": [
+        "abstractInventoryState"
       ],
       "status": "covered"
     },
