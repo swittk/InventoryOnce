@@ -137,6 +137,19 @@ families['stock-policy-preview']={
  'rejectionRelation':'Reject mode rejects on shortfall. Record mode includes the proposed deficit in the draft. Package ambiguity, expiry and physical allocation constraints reject as they do for the issue.',
 }
 
+# Describe a facade bound to one reviewed revision, not the storage protocol it guards.
+families['reviewed-revision-facade']={
+ **families['facade-construction'],
+ 'models':['PublishedHeadCAS'],
+ 'invariants':['OnePublicationPerOperation','HeadFollowsPublishedAttempts'],
+ 'inputMapping':'One reviewed world revision maps to the base revision that commands from the returned facade must claim.',
+ 'resultMapping':'Returns a facade over the same storage, catalogue, clock and deficit policy. The call publishes nothing and acquires no operation. Reads are unchanged; a new command is admitted only at the reviewed revision.',
+ 'retryRelation':'The call has no durable identity. A command retained earlier still replays through the returned facade after the world advances.',
+ 'rejectionRelation':'A negative or unsafe revision rejects at the call. A new command at another revision rejects at admission with the supplied or default conflict error. An expired hold does not change the revision, so a quoted allocation is not fixed.',
+ 'executableEvidence':['test/journal-event-body.test.ts'],
+ 'gaps':['GAP-DB-IMPLEMENTATION-UNBOUNDED'],
+}
+
 # Map one facade API key to its formal assurance family.
 def facade_family(key):
  group,method=key.split('.',1)
@@ -470,7 +483,8 @@ for row in surface['classes']:
  key='class.'+row['key']
  if row['className']=='InventoryCatalog': fam='catalog-definition'
  elif row['className']=='InventoryAuthorityControl': fam='authority-control'
- elif row['className'] in {'InventoryOnce','InMemoryInventoryDurableStorage'}: fam='durable-protocol'
+ elif row['key']=='root.InventoryOnce.atRevision': fam='reviewed-revision-facade'
+ elif row['className']=='InMemoryInventoryDurableStorage': fam='durable-protocol'
  elif row['className'] in {
   'InMemoryInventorySegmentedEventJournal',
   'InMemoryInventorySegmentedPositionStore',

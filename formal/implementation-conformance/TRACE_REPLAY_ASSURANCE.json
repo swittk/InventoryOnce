@@ -2682,6 +2682,35 @@
       ],
       "status": "covered"
     },
+    "TRACE-REVIEWED-REVISION-FENCE": {
+      "adapters": [
+        "memory"
+      ],
+      "apiEntries": [
+        "class.root.InventoryOnce.atRevision"
+      ],
+      "evidence": [
+        "test/journal-event-body.test.ts"
+      ],
+      "failpoints": [],
+      "finiteDomain": "One shelf, one quoted issue at its reported revision, one retry from a new adapter after the world advances, and one stale command.",
+      "invariants": [
+        "OnePublicationPerOperation",
+        "HeadFollowsPublishedAttempts"
+      ],
+      "models": [
+        "PublishedHeadCAS"
+      ],
+      "operationFamilies": [
+        "reviewed-revision-facade"
+      ],
+      "refinementMode": "bounded-property",
+      "resultProjection": "The reviewed issue publishes the quoted effects once and replays after the head advances. A new command at the old revision rejects without retaining an operation.",
+      "stateProjection": [
+        "published head revision, retained operation and committed stock effects"
+      ],
+      "status": "covered"
+    },
     "TRACE-SCOPED-STOCK-PLANNING": {
       "adapters": [
         "memory"

@@ -7,8 +7,12 @@ it('accounts for each public operation, field and document access in the cost ch
   const checklist = readFileSync('docs/storage-costs.md', 'utf8');
   /** Keep repeated physical call sites, including mutually exclusive branches. */
   const rows = [...checklist.matchAll(/^\| (?!Group )([\w.-]+) \| ([\w ]+) \| (.{20,}) \|$/gm)];
-  const expected = rows.flatMap(([, group, names]) => names!.split(' ').map(name => group + '.' + name));
-  const manifest = JSON.parse(readFileSync('formal/implementation-conformance/API_ASSURANCE.json', 'utf8'));
+  const expected = rows.flatMap(([, group, names = '']) => names.split(' ').map(name => group + '.' + name));
+  /** Only the entry names are read; a wrong shape cannot match the checklist. */
+  const manifest: {
+    /** One assurance entry under each public name. */
+    readonly entries: object;
+  } = JSON.parse(readFileSync('formal/implementation-conformance/API_ASSURANCE.json', 'utf8'));
   /** This manifest is checked against the exported facade and both durable interfaces. */
   const actual = Object.keys(manifest.entries).filter(name => /^(facade|storage-port|authority-port)\./.test(name))
     .map(name => name.replace(/^facade\./, ''));

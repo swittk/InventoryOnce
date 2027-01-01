@@ -5,6 +5,9 @@ import { InMemoryInventoryDurableStorage, InventoryDurableOperationState } from 
 import { inventoryStockPositionIdentity } from '../src/kernel.js';
 import { canonicalForwardingStorage, clockAt, createTabletCatalog, createTestInventory, loosePosition, time0, time1, time2 } from './test-fixtures.js';
 
+/** Machine-audited trace for commands bound to one reviewed revision. */
+export const FORMAL_IMPLEMENTATION_TRACE_IDS = ['TRACE-REVIEWED-REVISION-FENCE'] as const;
+
 /** Conditional writes that can stop one adapter without touching the durable rows. */
 type DocumentWrites = Pick<InventoryOnceAtomicDocumentPort, 'create' | 'compareAndSet'>;
 
@@ -172,7 +175,9 @@ it('stores each event body once and publishes ordinary counts without a staged p
     for (const row of store.family('history').values()) {
       if (row.entityId !== event.operationId) continue;
       expect(row.intent).toBe('');
-      expect(Object.keys(JSON.parse(String(row.payload))).sort()).toEqual(['eventSha256', 'recordSequence']);
+      /** Only the stored field names matter here. */
+      const receipt: object = JSON.parse(String(row.payload));
+      expect(Object.keys(receipt).sort()).toEqual(['eventSha256', 'recordSequence']);
     }
     for (const row of store.family('world-delta').values())
       if (row.operationId === event.operationId) expect(row.intentFingerprint).toBe('');
