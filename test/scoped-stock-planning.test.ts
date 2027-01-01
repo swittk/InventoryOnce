@@ -2195,7 +2195,10 @@ describe("indexed stock planning and availability", () => {
     const before = storage.readSegmentedStockHead();
     /** Build one batch that the quote and the issue both receive. */
     const request = (operationId: string, values: readonly string[]) => ({
-      operationId, occurredAtEpochMs: time1,
+      /** Name the attempt; a quote does not reserve it. */
+      operationId,
+      /** Issue after the opening deficit was recorded. */
+      occurredAtEpochMs: time1,
       /** One request per amount, in order, against the same signed deficit row. */
       requests: values.map((value) => ({ ...baseRequest, requestId: value, amount: stockAmount(value, "kg") })),
     });

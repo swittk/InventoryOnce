@@ -275,8 +275,11 @@ it.each(['document', 'native', 'canonical'] as const)('quotes a holder only when
   await inventory.stock.individualize({ operationId: 'holder', occurredAtEpochMs: time0, from: loosePosition('store'), amount: one,
     serialId: 'CAB', asPlacementNode: { acceptsPlacement: true } });
   await inventory.stock.receive({ operationId: 'contents', occurredAtEpochMs: time1, to: loosePosition('CAB'), amount: one });
+  /** Every request takes one piece in FIFO order. */
   const request = { method: InventoryAllocationMethod.Fifo, amount: one };
+  /** Issue the serialized holder itself. */
   const holder = { ...request, requestId: 'holder', selector: inventoryStockSelector('item-a', { serialIds: ['CAB'] }) };
+  /** Issue the piece stored inside it. */
   const contents = { ...request, requestId: 'contents', selector: inventoryStockSelector('item-a', { placementNodeIds: ['CAB'] }) };
 
   const occupied = { operationId: 'occupied', occurredAtEpochMs: time1, requests: [holder] };
