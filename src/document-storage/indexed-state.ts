@@ -861,7 +861,7 @@ export class InventoryOnceIndexedState {
     group.items.add(itemId);
     for (const id of itemRevisionIds) group.revisions.add(id);
     const byRevision = await group.result;
-    return itemRevisionIds.flatMap(/** Keep only the caller's item and revisions. */ id =>
+    return [...new Set(itemRevisionIds)].flatMap(/** Keep only the caller's item and revisions. */ id =>
       (byRevision.get(id) ?? []).filter(/** Reject a selector pairing a revision with a different item. */ row => row.itemId === itemId));
   }
 

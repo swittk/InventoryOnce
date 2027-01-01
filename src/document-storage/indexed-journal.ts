@@ -470,7 +470,9 @@ export class InventoryOnceIndexedJournal {
       for (const key of inventoryEventDependencyIndexKeys(assertion.event)) keys.add(key);
     }
     // The publisher usually stored this body before its head moved. Nothing can have replaced it since.
-    const prepared = this.prepared?.event === event ? this.prepared : undefined;
+    // A staged plan decodes its own copy of the same body.
+    const prepared = this.prepared && (this.prepared.event === event || (this.prepared.row.recordSequence === event.recordSequence &&
+      this.prepared.row.eventJson === JSON.stringify(event))) ? this.prepared : undefined;
     const { row, previous } = prepared ?? await this.encode(event);
     for (const key of inventoryDisplacedEventKeys({
       event, occurrenceBound: previous.occurrenceBound,

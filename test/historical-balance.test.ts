@@ -125,11 +125,14 @@ function byValue(value: unknown): unknown {
   return fields;
 }
 
-/** Published rows beside a fresh replay of the complete history. */
+/** Published balances and FIFO ages beside a fresh replay of the complete history. */
 async function publishedAndReplayed(storage: InventoryDurableStorage) {
   const { projection } = await storage.readWorld();
   const { actualProjection } = replayInventoryHistoricalScenario({ catalog, deficitPolicy: InventoryDeficitPolicy.Record, projection });
-  return { published: { ...projection.positions }, replayed: { ...actualProjection.positions } };
+  return {
+    published: { positions: { ...projection.positions }, ages: { ...projection.positiveLayerStartedAtEpochMsByPositionId } },
+    replayed: { positions: { ...actualProjection.positions }, ages: { ...actualProjection.positiveLayerStartedAtEpochMsByPositionId } },
+  };
 }
 
 describe("historical edits compared through their own balances", () => {

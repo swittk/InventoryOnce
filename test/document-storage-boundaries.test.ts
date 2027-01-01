@@ -126,6 +126,19 @@ it('starts even a short page at the first matching revision', async () => {
     .map(row => row.recordKey)).toEqual(['b']);
 });
 
+it('returns each position once when a captured query repeats a revision', async () => {
+  const { port } = shortPagePort();
+  const state = new InventoryOnceIndexedState(port, 'repeated');
+  await state.apply({ roots: emptyInventoryOnceStateRoots(), rows: [
+    inventoryOncePositionFact('a', { position: {
+      key: { itemId: 'item', itemRevisionId: 'first', placementNodeId: 'shelf' }, measurements: { primary: { axisId: 'piece', quantity: parseQuantity('1', 'piece') }, independent: [] },
+    } }),
+  ] }, 1);
+  expect((await state.planningState().facts({
+    recordKind: InventoryOnceStateRecordKind.Position, itemId: 'item', itemRevisionIds: ['first', 'first'],
+  })).map(row => row.recordKey)).toEqual(['a']);
+});
+
 it('pages until exhaustion and applies a transferred fact under the local namespace and revision', async () => {
   const { rows, port } = shortPagePort();
   const state = new InventoryOnceIndexedState(port, 'local');

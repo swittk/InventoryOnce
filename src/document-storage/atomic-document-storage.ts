@@ -989,9 +989,16 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
         assertRoot(input.catalogRoot);
         return readKeys(input.keys);
       },
-      queryInventoryCatalogRecords: /** Supply the query inventory catalog records required by this indexed read or write. */ (input) => {
+      queryInventoryCatalogRecords: /** Page current memberships, whose definitions may be newer than this cut. */ async (input) => {
         assertRoot(input.catalogRoot);
-        return this.catalogRecordPage(input, readKeys);
+        try {
+          return await this.catalogRecordPage(input, readKeys);
+        } catch (error) {
+          // A peer catalogue explains the mismatch, so the caller should rebase instead of failing.
+          const { catalogRoot } = await this.readHeadAfterFailure(error);
+          if (catalogRoot !== head.catalogRoot) throw new InventoryCatalogRevisionConflictError(head.catalogRoot, catalogRoot);
+          throw error;
+        }
       },
       readPositionSegment: /** Supply the read position segment required by this indexed read or write. */ () => leaseInventorySnapshotReader(readers.positionReader(), assertOpen),
       readPlacementSegment: /** Supply the read placement segment required by this indexed read or write. */ () => leaseInventorySnapshotReader(readers.placementReader(), assertOpen),
@@ -3132,7 +3139,8 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
       baseRevision: head.fenceBaseRevision,
       nextRevision: plan.receipt.worldRevision,
       recordedAtEpochMs: head.fenceRecordedAt,
-      event: plan.event && this.journal.reference(plan.event),
+      // World replay needs the body as soon as the head moves, before any posting is repaired.
+      event: plan.event && (head.worldPublished ? this.journal.reference(plan.event) : await this.journal.prepare(plan.event)),
       // The claimed plan repairs every row. World replay needs only the lifecycle facts.
       statePlan: { rows: plan.statePlan.rows.filter(/** Keep the count and reservation evidence. */ ({ recordKind }) => lifecycleKinds.has(recordKind)) },
     };

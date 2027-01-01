@@ -259,6 +259,7 @@ import {
 } from "./quantity-storage.js";
 import {
   addInventoryMeasurements,
+  assertInventoryMeasurementsFollowPrimarySign,
   inventoryMeasurementsCoverRequired,
   inventoryMeasurementVector,
   inventoryMeasurementAt,
@@ -2229,7 +2230,9 @@ export class InventoryOnce {
         if (key !== "begin" && key !== "commitSegmentedStockEvent" && key !== "commitSegmentedCatalogOperation" &&
             key !== "commitSegmentedPlacementChange" && key !== "commitSegmentedReservationOperation" &&
             key !== "commitSegmentedCountOperation") return method.bind(target);
-        return /** Preserve any additional adapter-specific arguments. */ (input: {
+        return /** Preserve any additional adapter-specific arguments. */ async (input: {
+          /** Durable identity of the command being admitted. */
+          operationId: string;
           /** Canonical admission revision. */
           baseRevision?: number;
           /** Native planned revision. */
@@ -2240,7 +2243,9 @@ export class InventoryOnce {
             // Exact commands and parent moves can omit a planning fence. Supply the reviewed one to the atomic CAS.
             return Reflect.apply(method, target, [{ ...input, expectedWorldRevision: revision }, ...args]);
           }
-          if (actual !== revision) throw conflict?.() ?? new Error("Inventory changed after review.");
+          // A matching command may have finished since the caller looked. The adapter checks its intent and replays it.
+          if (actual !== revision && await target.readOperation(input.operationId) === undefined)
+            throw conflict?.() ?? new Error("Inventory changed after review.");
           return Reflect.apply(method, target, [input, ...args]);
         };
       },
@@ -5318,6 +5323,11 @@ function prepareInventoryPolicyBatch(
     const catalog = context?.catalog ?? inventoryCatalogForPublishedWorld(world!, configuredCatalog);
     const source = snapshot ? segmentedPolicyStockSource(snapshot, recorded, context!) : canonicalPolicyStockSource(world!, recorded, catalog);
     const draft = await plan(source, recorded, catalog);
+    // Publication rejects an unstorable final balance, so a quote must not promise one.
+    await Promise.all(draft.stockEffects.map(/** Most rows were already selected at this cut. */ async ({ position, measurementsDelta }) => {
+      const current = await source.position(inventoryStockPositionIdentity(position));
+      if (current) assertInventoryMeasurementsFollowPrimarySign(addInventoryMeasurements(current.measurements, measurementsDelta));
+    }));
     const event = commitInventoryEvent(defineInventoryEvent({ catalog: resultCatalog!, event: draft }), recorded,
       (context?.head.recordSequence ?? world!.projection.lastRecordSequence) + 1);
     return { worldRevision: context?.head.worldRevision ?? world!.revision, event, ...evidence(resultCatalog!, event) };

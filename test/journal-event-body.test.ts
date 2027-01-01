@@ -1,9 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
-import { InventoryAllocationMethod, InventoryTraceabilityNodeKind, InventoryDeficitPolicy, inventoryStockSelector, parseQuantity, stockAmount, type InventoryOnce } from '../src/index.js';
+import { defineScalarInventoryItem, ensureInventoryScalarCatalogRevision, InventoryAllocationMethod, InventoryTraceabilityNodeKind, InventoryDeficitPolicy, inventoryStockSelector, parseQuantity, stockAmount, type InventoryOnce } from '../src/index.js';
 import { createAtomicDocumentInventoryOnceDurableStorage, type InventoryOnceAtomicDocument, type InventoryOnceAtomicDocumentPort } from '../src/document-storage-api.js';
 import { InMemoryInventoryDurableStorage, InventoryDurableOperationState } from '../src/storage-api.js';
 import { inventoryStockPositionIdentity } from '../src/kernel.js';
-import { clockAt, createTabletCatalog, createTestInventory, loosePosition, time0, time1, time2 } from './test-fixtures.js';
+import { canonicalForwardingStorage, clockAt, createTabletCatalog, createTestInventory, loosePosition, time0, time1, time2 } from './test-fixtures.js';
 
 /** Conditional writes that can stop one adapter without touching the durable rows. */
 type DocumentWrites = Pick<InventoryOnceAtomicDocumentPort, 'create' | 'compareAndSet'>;
@@ -60,7 +60,7 @@ function documentStore() {
     },
   };
   /** Open a new process over the same rows. */
-  const open = (writes: Partial<DocumentWrites> = {}) => {
+  const open = (writes: Partial<InventoryOnceAtomicDocumentPort> = {}) => {
     const storage = createAtomicDocumentInventoryOnceDurableStorage({ namespaceId: 'bodies', documents: { ...documents, ...writes } });
     return { storage, inventory: createTestInventory(storage, createTabletCatalog(), clockAt(time2), InventoryDeficitPolicy.Record) };
   };
@@ -218,7 +218,7 @@ describe.each(Object.keys(commands))('interrupted %s', name => {
       expect(operation?.state).toBe(InventoryDurableOperationState.Completed);
       const events = Object.values(world.projection.events);
       expect(events.map(/** Every accepted command has one event at most. */ event => event.operationId).sort())
-        .toEqual(operation?.event ? ['opening', 'peer', 'target'] : ['opening', 'peer']);
+        .toEqual(name === 'receipt' || name === 'adjusting count' ? ['opening', 'peer', 'target'] : ['opening', 'peer']);
       expect(events.map(/** Sequences stay contiguous. */ event => event.recordSequence).sort())
         .toEqual(events.map(/** Start at one. */ (_event, index) => index + 1));
       // Exact journal reads use the sequence slot, which an unpublished writer may have filled first.
@@ -320,4 +320,72 @@ it('rejects a stored count that no longer matches its publication digest', async
   for (const [id, row] of store.family('world-delta')) if (row.operationId === 'counted')
     store.family('world-delta').set(id, { ...row, stateChangesJson: String(row.stateChangesJson).replaceAll('Shelf count', 'Other count') });
   await expect(store.open().storage.readWorld()).rejects.toThrow('digest mismatch');
+});
+
+it('reads the world after a staged publication stops before indexing its event', async () => {
+  const store = documentStore();
+  await stockShelf(store.open().inventory);
+  const documents: InventoryOnceAtomicDocumentPort = {
+    ...store.documents,
+    /** Lose the process as soon as the staged head is visible. */
+    compareAndSet: async (family, id, expected, replacement) => {
+      const changed = await store.documents.compareAndSet(family, id, expected, replacement);
+      if (changed && replacement.worldPublished === true) throw new Error('process stopped');
+      return changed;
+    },
+  };
+  // Any failpoint selects the staged route.
+  const storage = createAtomicDocumentInventoryOnceDurableStorage({ namespaceId: 'bodies', documents, failpoint: () => {} });
+  await expect(commands.receipt!(createTestInventory(storage, createTabletCatalog(), clockAt(time2)), 'target')).rejects.toThrow('process stopped');
+  const world = await store.open().storage.readWorld();
+  expect(Object.values(world.projection.events).map(event => event.operationId).sort()).toEqual(['opening', 'target']);
+});
+
+it('replays a reviewed command that a peer completes before it begins', async () => {
+  const backing = new InMemoryInventoryDurableStorage();
+  const options = [createTabletCatalog(), clockAt(time2)] as const;
+  const peer = createTestInventory(backing, ...options);
+  await stockShelf(peer);
+  const { worldRevision } = await peer.read.head();
+  const storage = canonicalForwardingStorage(backing);
+  /** Publish the same command once the first lookup has missed it. */
+  const readWorld = vi.fn(storage.readWorld).mockImplementationOnce(async () => {
+    await commands.receipt!(peer, 'target');
+    return backing.readWorld();
+  });
+  const reviewed = createTestInventory({ ...storage, readWorld }, ...options).atRevision(worldRevision);
+  expect(await commands.receipt!(reviewed, 'target')).toMatchObject({ replayed: true });
+  await expect(commands.receipt!(reviewed, 'other')).rejects.toThrow('changed after review');
+  expect((await peer.read.head()).worldRevision).toBe(worldRevision + 1);
+});
+
+it('reuses a revision that a peer publishes while a scalar declaration reads its family', async () => {
+  const store = documentStore();
+  const { inventory, storage: peer } = store.open();
+  await stockShelf(inventory);
+  /** Set once the late command has proposed its revision, cleared when the peer publishes it first. */
+  let proposed = false;
+  /** Append the same new physical meaning under separate commands. */
+  const append = (storage: typeof peer, operationId: string) => ensureInventoryScalarCatalogRevision({
+    storage, itemId: 'item-a', requestedUnit: 'gram', seed: { primaryUnit: 'gram', packageLevels: [] }, allowCreate: true,
+    operationId, occurredAtEpochMs: time1,
+    /** Both commands name the same retained revision. */
+    defineRevision: ({ itemId, primaryUnit }) => {
+      proposed = operationId === 'late';
+      return { item: defineScalarInventoryItem({ itemId, revisionId: 'item-a-gram', axisId: 'mass', unit: primaryUnit }), packaging: [] };
+    },
+  });
+  const { storage } = store.open({
+    /** Let the peer win just before this attempt pages the item family. */
+    readStateRecords: async query => {
+      if (proposed && query.recordKind === 'catalog-index') {
+        await append(peer, 'peer');
+        proposed = false;
+      }
+      return store.documents.readStateRecords(query);
+    },
+  });
+  expect(await append(storage, 'late')).toMatchObject({ itemRevisionId: 'item-a-gram', published: false });
+  expect(await peer.readOperation('peer')).toBeDefined();
+  expect(await peer.readOperation('late')).toBeUndefined();
 });

@@ -2194,14 +2194,20 @@ describe("indexed stock planning and availability", () => {
     const readWorld = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("whole world"));
     const before = storage.readSegmentedStockHead();
     /** Submit these ordered amounts against the same signed deficit row. */
-    const issue = (operationId: string, values: readonly string[]) => inventory.stock.issueManyByPolicy({
+    const request = (operationId: string, values: readonly string[]) => ({
       operationId, occurredAtEpochMs: time1,
       requests: values.map((value) => ({ ...baseRequest, requestId: value, amount: stockAmount(value, "kg") })),
     });
-    await expect(issue("unstorable-final-deficit", ["0.1"])).rejects.toThrow("safe integer storage range");
+    const issue = (operationId: string, values: readonly string[]) => inventory.stock.issueManyByPolicy(request(operationId, values));
+    for (const values of [["0.1"], ["0.1", "0.8"]]) {
+      await expect(inventory.read.planAllocations(request("unstorable-final-deficit", values))).rejects.toThrow("safe integer storage range");
+      await expect(issue("unstorable-final-deficit", values)).rejects.toThrow("safe integer storage range");
+    }
     expect(storage.readSegmentedStockHead()).toEqual(before);
     expect(await storage.readOperation("unstorable-final-deficit")).toBeUndefined();
+    const quote = await inventory.read.planAllocations(request("storable-final-deficit", ["0.1", "0.9"]));
     const result = await issue("storable-final-deficit", ["0.1", "0.9"]);
+    expect(quote.allocations).toEqual(result.allocations);
     expect(result.allocations.map((allocation) => allocation.deficit?.primary))
       .toEqual(["0.1", "0.9"].map((value) => parseQuantity(value, "kg")));
     expect(await inventory.read.positions(baseRequest.selector)).toMatchObject([{
