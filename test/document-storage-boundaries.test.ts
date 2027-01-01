@@ -755,7 +755,7 @@ it.each([8, 128])('bounds journal hydration with %i receipts on one balance', as
     // The second query selects the very same bodies through an item posting.
     expect(batches.mock.calls.filter(([family]) => family === 'journal-event').map(([, ids]) => ids.length)).toEqual(itemIds ? [] : [4]);
   }
-  // A precision-only edit must survive cold reopen without disabling direct reads.
+  // A precision-only edit must reach both an open reader and a cold reopen without disabling direct reads.
   const root = (await reader.read.events({ itemIds: ['item'], limit: 1 })).events[0]!;
   const exportCatalog = vi.spyOn(storage, 'readInventoryCatalogSnapshot');
   await writer.stock.correct({ operationId: 'restated', occurredAtEpochMs: 5, correctsEventId: root.eventId,
@@ -763,10 +763,15 @@ it.each([8, 128])('bounds journal hydration with %i receipts on one balance', as
       to: { itemId: 'item', placementNodeId: 'source' }, amount: stockAmount('1.00', 'piece') }) });
   batches.mockClear();
   expect(exportCatalog).not.toHaveBeenCalled();
-  const edited = await reader.counts.planReconciliation({ countId, operationId: 'review', completedAtEpochMs: 25 });
-  expect(edited.event?.stockEffects[0]?.measurementsDelta.primary.quantity).toEqual(parseQuantity('-' + depth + '.00', 'piece'));
+  const reopened = createAtomicDocumentInventoryOnceDurableStorage({ documents: port, namespaceId });
+  const reopenedWorld = vi.spyOn(reopened, 'readWorld').mockRejectedValue(new Error('Report loaded the complete world.'));
+  for (const { counts } of [reader, createInventoryOnce({ storage: reopened, clock })]) {
+    const edited = await counts.planReconciliation({ countId, operationId: 'review', completedAtEpochMs: 25 });
+    expect(edited.event?.stockEffects[0]?.measurementsDelta.primary.quantity).toEqual(parseQuantity('-' + depth + '.00', 'piece'));
+  }
   expect(batches.mock.calls.filter(([family]) => family === 'journal-event')).toHaveLength(0);
   expect(world).not.toHaveBeenCalled();
+  expect(reopenedWorld).not.toHaveBeenCalled();
 });
 
 it('keeps superseded movement dates and exact lot selections scoped after reopen', async () => {

@@ -644,6 +644,10 @@ function collectOneEventResourceKeys(
   for (const override of event.positiveLayerProvenanceOverrides ?? []) {
     collectPositionResourceKeys(override.position, override.position.itemRevisionId, keys, query);
   }
+  // An edit can change only the scale of a balance, leaving no stock effect to name it.
+  for (const { key } of event.historicalImpact?.restatedPositions ?? []) {
+    collectPositionResourceKeys(key, key.itemRevisionId, keys, query);
+  }
   if (query === undefined && event.transferLifecycle !== undefined) {
     keys.add(inventoryTransferEventKey(event.transferLifecycle.transferId));
   }
@@ -813,6 +817,9 @@ function inventoryEventDependencyKeysForMode(
         mode
       );
     }
+    for (const { key } of assertion.historicalImpact?.restatedPositions ?? []) {
+      addInventoryStockPositionDependencyKeys(keys, key.itemRevisionId, key, mode);
+    }
     if (assertion.transferLifecycle !== undefined) {
       keys.add(inventoryTransferEventKey(assertion.transferLifecycle.transferId));
     }
@@ -861,7 +868,7 @@ function inventoryEventDependencyKeysForMode(
   return result;
 }
 
-/** Add dependency keys shared by stock effects and positive-layer provenance overrides. */
+/** Add dependency keys shared by stock effects, positive-layer provenance overrides and restated balances. */
 function addInventoryStockPositionDependencyKeys(
   keys: Set<string>,
   itemRevisionId: string,

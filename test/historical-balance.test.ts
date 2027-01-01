@@ -24,6 +24,7 @@ import { INVENTORY_ONCE_JOURNAL_EVENT_FAMILY } from "../src/document-storage/ind
 import * as balances from "../src/historical-balance.js";
 import * as positionHistory from "../src/position-history.js";
 import { replayInventoryHistoricalScenario } from "../src/historical-replay.js";
+import { inventoryStockPositionIdentity } from "../src/model.js";
 import { inventoryPlacementAncestry } from "../src/placement.js";
 import { createInMemoryInventoryDurableStorage, type InventoryDurableStorage } from "../src/storage-api.js";
 import { canonicalForwardingStorage, time0 } from "./test-fixtures.js";
@@ -370,6 +371,41 @@ describe("historical edits compared through their own balances", () => {
     const { projection } = await storage.readWorld();
     const { actualProjection } = replayInventoryHistoricalScenario({ catalog, deficitPolicy: InventoryDeficitPolicy.Record, projection });
     expect(actualProjection.positiveLayerStartedAtEpochMsByPositionId).toEqual(projection.positiveLayerStartedAtEpochMsByPositionId);
+  });
+
+  it.each(["native", "document"])("lists a repair under a balance whose only change is its precision (%s)", async (route) => {
+    const storage = route === "native" ? createInMemoryInventoryDurableStorage() : documentStorage();
+    const inventory = createInventoryOnce({ catalog, storage, clock: { nowEpochMs: () => time0 + 200 }, deficitPolicy: InventoryDeficitPolicy.Record });
+    const shelf = { itemId: "cloth", placementNodeId: "shelf", lotId: "shared" };
+    /** Record one shelf movement in the order it was entered. */
+    const move = (verb: "receive" | "issue", at: number, pieces: string) => inventory.stock[verb]({
+      operationId: verb + at, occurredAtEpochMs: time0 + at, from: shelf, to: shelf, amount: stockAmount(pieces, "piece"),
+    });
+    await move("receive", 10, "1.00");
+    await move("issue", 30, "1");
+    await move("receive", 20, "1");
+    await move("issue", 50, "3");
+    const { event: last } = await move("receive", 60, "4");
+    // The late bin receipt puts the shelf movements in physical order, which keeps the scale of the first receipt.
+    const { event: repair } = await inventory.stock.recordHistorical({
+      operationId: "late", occurredAtEpochMs: time0 + 100, reason: "Found the paper record.",
+      assertions: [{ assertionId: "late", assert: (plans) => plans.receive({
+        occurredAtEpochMs: time0 + 25, to: { ...shelf, placementNodeId: "bin" }, amount: stockAmount("1", "piece") }) }],
+    });
+    expect(repair.stockEffects.map(({ position }) => position.placementNodeId)).toEqual(["bin"]);
+    expect(repair.historicalImpact?.restatedPositions?.map(({ key }) => key.placementNodeId)).toEqual(["shelf"]);
+    if (!positionHistory.inventoryStorageSupportsPositionHistory(storage)) throw new Error("This route has no position history.");
+    const { entries } = await storage.queryInventoryPositionHistory({
+      positionId: inventoryStockPositionIdentity(last.stockEffects[0]!.position), afterRecordSequence: last.recordSequence,
+    });
+    expect(entries).toEqual([{ recordSequence: repair.recordSequence, event: repair }]);
+    expect((await inventory.read.events({ placementNodeIds: ["shelf"] })).events.at(-1)).toEqual(repair);
+    await inventory.stock.correct({
+      operationId: "recount", occurredAtEpochMs: time0 + 150, correctsEventId: last.eventId, reason: "Miscounted.",
+      replaceWith: (plans) => plans.receive({ occurredAtEpochMs: time0 + 60, to: shelf, amount: stockAmount("5", "piece") }),
+    });
+    const { published, replayed } = await publishedAndReplayed(storage);
+    expect(published).toEqual(replayed);
   });
 
   it("keeps the placement order when a late assertion or a correction reorders connected moves", async () => {
