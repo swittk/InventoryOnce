@@ -11,6 +11,7 @@ import { inventoryStorageSupportsScopedFungibility, readInventoryScopedFungibili
 import { planInventoryFungibilityRecordingAllocationInContext } from "./fungibility.js";
 import { commitInventoryReservationOperation, readInventoryScopedReservationFeasibility, readInventoryItemAvailability } from "./scoped-reservations.js";
 import type { InventoryReservationStockContext } from "./reservation-stock.js";
+import { planInventorySegmentedEmbodiment, type InventorySegmentedEmbodimentReader } from "./segmented-embodiment.js";
 import { inventoryStorageSupportsSegmentedMetadata } from "./segmented-metadata.js";
 import { inventoryStorageSupportsPositionHistory } from "./position-history.js";
 import { inventoryStorageSupportsSegmentedReservations } from "./reservation-storage.js";
@@ -258,8 +259,6 @@ import {
   type ExactQuantityDigits,
 } from "./quantity-storage.js";
 import {
-  addInventoryMeasurements,
-  assertInventoryMeasurementsFollowPrimarySign,
   inventoryMeasurementsCoverRequired,
   inventoryMeasurementVector,
   inventoryMeasurementAt,
@@ -394,6 +393,7 @@ import {
 import { readInventoryPublishedSegment } from "./segment-snapshot.js";
 import type { InventorySegmentedPlacementReader } from "./segmented-placement.js";
 import {
+  createInMemoryInventorySegmentedPositionStore,
   inventoryStorageSupportsSegmentedPositions,
   inventoryStorageSupportsSegmentedStockEventCommit,
   readInventorySegmentedPositionSnapshot,
@@ -2133,7 +2133,7 @@ export interface InventoryOnceReadApi extends Pick<InventoryOnceReports, "stockO
     selector: InventoryStockSelector,
     atEpochMs?: number
   ): Promise<InventoryAvailabilitySummary>;
-  /** Quote ordered policy issues with the same allocation and deficit rules as publication. */
+  /** Quote ordered policy issues with the same allocation, deficit, balance and holder rules as publication. */
   planAllocations(input: InventoryOncePolicyBatchInput): Promise<InventoryOncePolicyBatchPreview>;
   /** Preview exact native FIFO/FEFO source lines without writing inventory truth. */
   planAllocation(
@@ -5323,16 +5323,119 @@ function prepareInventoryPolicyBatch(
     const catalog = context?.catalog ?? inventoryCatalogForPublishedWorld(world!, configuredCatalog);
     const source = snapshot ? segmentedPolicyStockSource(snapshot, recorded, context!) : canonicalPolicyStockSource(world!, recorded, catalog);
     const draft = await plan(source, recorded, catalog);
-    // Publication rejects an unstorable final balance, so a quote must not promise one.
-    await Promise.all(draft.stockEffects.map(/** Most rows were already selected at this cut. */ async ({ position, measurementsDelta }) => {
-      const current = await source.position(inventoryStockPositionIdentity(position));
-      if (current) assertInventoryMeasurementsFollowPrimarySign(addInventoryMeasurements(current.measurements, measurementsDelta));
-    }));
     const event = commitInventoryEvent(defineInventoryEvent({ catalog: resultCatalog!, event: draft }), recorded,
       (context?.head.recordSequence ?? world!.projection.lastRecordSequence) + 1);
+    await assertInventoryIssueCanPublish({
+      event, deficitPolicy: internals.deficitPolicy, position: source.position,
+      reader: snapshot ? await snapshotIssueReader(storage, snapshot) : canonicalIssueReader(world!.projection),
+    });
     return { worldRevision: context?.head.worldRevision ?? world!.revision, event, ...evidence(resultCatalog!, event) };
   }
   return { commit, preview };
+}
+
+/** Holder facts an issue can affect, all read at the quoted revision. */
+type InventoryIssueReader = Pick<InventorySegmentedEmbodimentReader,
+  "node" | "boundNodeId" | "positionsByPlacement" | "parentNodeId" | "childNodeIds"> &
+  Pick<InventorySegmentedPositionReader, "positivePositionBySerial">;
+
+/** Share the snapshot's row caches, using direct metadata reads only where a snapshot has none. */
+async function snapshotIssueReader(storage: InventoryDurableStorage, snapshot: InventoryOnceReadSnapshot): Promise<InventoryIssueReader> {
+  const [positions, placement] = await Promise.all([snapshot.readPositionSegment(), snapshot.readPlacementSegment()]);
+  const metadata = inventoryStorageSupportsSegmentedMetadata(storage) ? storage : undefined;
+  return {
+    /** Read one holder definition. */
+    node: (id) => snapshot.placementNode ? snapshot.placementNode(id) : metadata?.readSegmentedPlacementNode(id),
+    /** Resolve the holder formed by one serialized unit. */
+    boundNodeId: (serial) => (snapshot.readSegmentedEmbodimentNodeId ? snapshot : metadata)?.readSegmentedEmbodimentNodeId?.(serial),
+    /** Find the serial's current stock row. */
+    positivePositionBySerial: (itemId, serialId) => positions.positivePositionBySerial(itemId, serialId),
+    /** Read stock directly inside one holder. */
+    positionsByPlacement: (id) => positions.positionsByPlacement(id),
+    /** Read one holder's parent. */
+    parentNodeId: (id) => placement.parentNodeId(id),
+    /** Read holders directly inside one holder. */
+    childNodeIds: (id) => placement.childNodeIds(id),
+  };
+}
+
+/** Select the same facts from one complete projection. */
+function canonicalIssueReader(projection: InventoryWorldState["projection"]): InventoryIssueReader {
+  return {
+    /** Read one holder definition. */
+    node: (id) => inventorySparseRecordValue(projection.placementNodes, id),
+    /** Resolve the holder formed by one serialized unit. */
+    boundNodeId: ({ itemId, serialId }) =>
+      inventorySparseRecordValue(projection.placementNodeIdByEmbodiedSerialIdentity, inventorySerialIdentity(itemId, serialId)),
+    /** Find the serial's current stock row. */
+    positivePositionBySerial: (itemId, serialId) => {
+      const id = inventorySparseRecordValue(projection.positivePositionIdBySerialIdentity, inventorySerialIdentity(itemId, serialId));
+      return id === undefined ? undefined : projection.positions[id];
+    },
+    /** Read stock directly inside one holder. */
+    positionsByPlacement: (id) => (inventorySparseRecordValue(projection.positionIdsByPlacementNodeId, id) ?? [])
+      .map(/** Resolve one indexed row. */ (positionId) => projection.positions[positionId]!),
+    /** Read one holder's parent. */
+    parentNodeId: (id) => inventoryPlacementParentNodeId(projection.placement, id),
+    /** Read holders directly inside one holder. */
+    childNodeIds: (id) => inventorySparseRecordValue(projection.placement.childNodeIdsByParentNodeId, id) ?? [],
+  };
+}
+
+/** A hypothetical issue and the facts needed to check it. */
+interface AssertInventoryIssueCanPublishInput {
+  /** Complete batch, before anything is written. */
+  readonly event: InventoryCommittedEvent;
+  /** Same negative-stock rule used by publication. */
+  readonly deficitPolicy: InventoryDeficitPolicy;
+  /** Read one exact stock row, usually already selected by the planner. */
+  readonly position: InventoryPolicyStockSource["position"];
+  /** Holder facts at the same revision. */
+  readonly reader: InventoryIssueReader;
+}
+
+/** Run publication's stock and holder checks on the finished batch without writing it. */
+async function assertInventoryIssueCanPublish({
+  event, deficitPolicy, position, reader,
+}: AssertInventoryIssueCanPublishInput): Promise<void> {
+  /** Touched rows, plus the current row of each touched serial. */
+  const rows = new Map<string, InventoryStockPosition>();
+  /** Identities whose absence after the trial is final. */
+  const touched = new Set<string>();
+  /** Serials whose holder may be emptied by this batch. */
+  const serials = new Set<string>();
+  await Promise.all(event.stockEffects.map(/** Most rows were already selected at this cut. */ async ({ position: key }) => {
+    const id = inventoryStockPositionIdentity(key);
+    touched.add(id);
+    const row = await position(id);
+    if (row) rows.set(id, row);
+    if (key.serialId === undefined) return;
+    serials.add(inventorySerialIdentity(key.itemId, key.serialId));
+    // One serial has at most one positive row, so a positive source is already its owner.
+    if (row && row.measurements.primary.quantity.amountMinor > 0) return;
+    const owner = await reader.positivePositionBySerial(key.itemId, key.serialId);
+    if (owner) rows.set(inventoryStockPositionIdentity(owner.key), owner);
+  }));
+  const stock = createInMemoryInventorySegmentedPositionStore({ positions: [...rows.values()], revision: 0 });
+  stock.applyStockEffects({ expectedRevision: 0, nextRevision: 1, event, deficitPolicy });
+  // An unserialized issue without a shortage cannot empty out a holder or post to a retired one.
+  if (!serials.size && !event.stockEffects.some(/** Find a recorded shortage. */ ({ position: key }) =>
+    (stock.position(inventoryStockPositionIdentity(key))?.measurements.primary.quantity.amountMinor ?? 0) < 0)) return;
+  await planInventorySegmentedEmbodiment({
+    event,
+    reader: {
+      ...reader,
+      /** An issue declares no definitions, so their original owners are never consulted. */
+      rootEventId: () => undefined,
+      /** An issue corrects no earlier event. */
+      retainedEvent: () => undefined,
+      /** A touched serial uses its balance after the whole batch. */
+      finalPositivePosition: ({ itemId, serialId }) => serials.has(inventorySerialIdentity(itemId, serialId))
+        ? stock.positivePositionBySerial(itemId, serialId) : reader.positivePositionBySerial(itemId, serialId),
+      /** A depleted row stays absent. */
+      finalPosition: (id) => touched.has(id) ? stock.position(id) : position(id),
+    },
+  });
 }
 
 /** One exact final balance the planner can reconsider before publication. */

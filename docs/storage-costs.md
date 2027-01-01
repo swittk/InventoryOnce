@@ -52,7 +52,7 @@ A command checks retained intent before planning. A matching retry returns its e
 | read | lot lots lotAssociations packagingRevisions | Read exact masters, item membership or the requested relation origins. |
 | read | placementAncestry placementChildren placementNode placementNodes placementParent placementParents | Walk requested edges or select node masters, optionally restricted by holder, item or serial. |
 | read | positions whereabouts summary availability summaryAndAvailability | Read the requested signed positions and relevant placement or last-known facts. Availability adds claims and backing dependencies. |
-| read | planAllocation planAllocations reservationFeasibility | Read candidate rows, eligibility and competing claims. Global feasibility requests all active claims and their backing. |
+| read | planAllocation planAllocations reservationFeasibility | Read candidate rows, eligibility and competing claims. Global feasibility requests all active claims and their backing. A batch quote also checks each holder it would empty: one definition, its direct stock and its direct children. |
 | read | stockOverview datedPositions itemWork | Select requested items, qualifying expiry data or item-specific work and count sources. Initial full overview must enumerate requested stock. |
 | read | withRevision scoped | Fence the requested callback, sharing selected facts until cut validation. |
 | read | snapshot world | Explicitly materialize the complete world, including retained history and lifecycle books. |

@@ -560,6 +560,7 @@ describe("adapter-native standalone topology events", () => {
       revision: () => capturedReader.revision(),
       contentRoot: () => capturedReader.contentRoot(),
       parentNodeId: (nodeId) => capturedReader.parentNodeId(nodeId),
+      /** Batched parent lookups use the same captured placement reader. */
       parentNodeIds: (nodeIds) => capturedReader.parentNodeIds(nodeIds),
       childNodeIds: (nodeId) => capturedReader.childNodeIds(nodeId),
       subtreeNodeIds: (nodeId) => capturedReader.subtreeNodeIds(nodeId),

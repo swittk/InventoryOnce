@@ -41,6 +41,7 @@ function documentStore() {
         (query.itemId === undefined || row.itemId === query.itemId) &&
         (query.itemRevisionIds === undefined || query.itemRevisionIds.includes(String(row.itemRevisionId))) &&
         (query.placementNodeIds === undefined || query.placementNodeIds.includes(String(row.placementNodeId))) &&
+        (query.parentNodeId === undefined || row.parentNodeId === query.parentNodeId) &&
         (query.positionIds === undefined || query.positionIds.includes(String(row.positionId))) &&
         (query.lotIdentities === undefined || query.lotIdentities.includes(String(row.lotIdentity))))
       .sort(/** Use stable key order. */ (a, b) => String(a.recordKey) < String(b.recordKey) ? -1 : 1)
@@ -255,6 +256,43 @@ it('publishes only the reviewed allocation and replays it after the revision adv
   expect(head.worldRevision).toBe(quote.worldRevision + 1);
   expect(await cold.transformations.activePage({ catalogRoot: head.catalogRoot, limit: 1 })).toEqual({ definitions: [] });
   expect(await cold.read.countState('absent')).toEqual({});
+});
+
+/** Open the same holder scenario through each publication route. */
+const quoteStorages = {
+  /** Indexed rows in separate documents. */
+  document: () => documentStore().open().storage,
+  /** Segmented rows in this process. */
+  native: () => new InMemoryInventoryDurableStorage(),
+  /** One complete world per command. */
+  canonical: () => canonicalForwardingStorage(new InMemoryInventoryDurableStorage()),
+};
+
+it.each(['document', 'native', 'canonical'] as const)('quotes a holder only when its issue can publish (%s)', async route => {
+  const inventory = createTestInventory(quoteStorages[route](), createTabletCatalog(), clockAt(time2), InventoryDeficitPolicy.Record);
+  const one = stockAmount('1', 'piece');
+  await inventory.stock.receive({ operationId: 'loose', occurredAtEpochMs: time0, to: loosePosition('store'), amount: one });
+  await inventory.stock.individualize({ operationId: 'holder', occurredAtEpochMs: time0, from: loosePosition('store'), amount: one,
+    serialId: 'CAB', asPlacementNode: { acceptsPlacement: true } });
+  await inventory.stock.receive({ operationId: 'contents', occurredAtEpochMs: time1, to: loosePosition('CAB'), amount: one });
+  const request = { method: InventoryAllocationMethod.Fifo, amount: one };
+  const holder = { ...request, requestId: 'holder', selector: inventoryStockSelector('item-a', { serialIds: ['CAB'] }) };
+  const contents = { ...request, requestId: 'contents', selector: inventoryStockSelector('item-a', { placementNodeIds: ['CAB'] }) };
+
+  const occupied = { operationId: 'occupied', occurredAtEpochMs: time1, requests: [holder] };
+  await expect(inventory.stock.issueManyByPolicy(occupied)).rejects.toThrow('must be empty');
+  await expect(inventory.read.planAllocations(occupied)).rejects.toThrow('must be empty');
+
+  // The order of these requests does not matter: only the finished batch must leave the holder empty.
+  const emptied = { operationId: 'emptied', occurredAtEpochMs: time1, requests: [holder, contents] };
+  const quote = await inventory.read.planAllocations(emptied);
+  const issued = await inventory.stock.issueManyByPolicy(emptied);
+  expect(quote.allocations).toEqual(issued.allocations);
+  expect(quote.event.stockEffects).toEqual(issued.event.stockEffects);
+
+  const shortage = { operationId: 'shortage', occurredAtEpochMs: time2, requests: [{ ...contents, deficitPosition: loosePosition('CAB') }] };
+  await expect(inventory.stock.issueManyByPolicy(shortage)).rejects.toThrow('Retired placement node');
+  await expect(inventory.read.planAllocations(shortage)).rejects.toThrow('Retired placement node');
 });
 
 it('reports only the newest live add after removing and restoring a lot association', async () => {

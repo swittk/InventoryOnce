@@ -2193,11 +2193,13 @@ describe("indexed stock planning and availability", () => {
     });
     const readWorld = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("whole world"));
     const before = storage.readSegmentedStockHead();
-    /** Submit these ordered amounts against the same signed deficit row. */
+    /** Build one batch that the quote and the issue both receive. */
     const request = (operationId: string, values: readonly string[]) => ({
       operationId, occurredAtEpochMs: time1,
+      /** One request per amount, in order, against the same signed deficit row. */
       requests: values.map((value) => ({ ...baseRequest, requestId: value, amount: stockAmount(value, "kg") })),
     });
+    /** Publish the batch that was quoted. */
     const issue = (operationId: string, values: readonly string[]) => inventory.stock.issueManyByPolicy(request(operationId, values));
     for (const values of [["0.1"], ["0.1", "0.8"]]) {
       await expect(inventory.read.planAllocations(request("unstorable-final-deficit", values))).rejects.toThrow("safe integer storage range");
