@@ -3,8 +3,8 @@
     "authorityMethods": 14,
     "callAndConstructSignatures": 779,
     "classMethods": 144,
-    "compilerCallGraphCallables": 9744,
-    "compilerCallGraphEdges": 28942,
+    "compilerCallGraphCallables": 9747,
+    "compilerCallGraphEdges": 28959,
     "compilerCallGraphTestRoots": 90,
     "compilerCallGraphUnresolvedApis": 0,
     "compilerCallGraphWitnessedApis": 779,
@@ -1763,7 +1763,7 @@
           "path": "src/scoped-compositions.ts"
         },
         {
-          "occurrences": 5,
+          "occurrences": 6,
           "path": "src/scoped-counts.ts"
         },
         {
@@ -7363,7 +7363,7 @@
           "path": "src/scoped-compositions.ts"
         },
         {
-          "occurrences": 5,
+          "occurrences": 6,
           "path": "src/scoped-counts.ts"
         },
         {
@@ -82445,7 +82445,7 @@
           "path": "src/scoped-compositions.ts"
         },
         {
-          "occurrences": 3,
+          "occurrences": 4,
           "path": "src/scoped-counts.ts"
         },
         {
@@ -97499,31 +97499,21 @@
           "chain": [
             {
               "column": 1,
-              "file": "test/composition.test.ts",
+              "file": "test/document-storage-boundaries.test.ts",
               "hasBody": true,
-              "id": "test-root:test/composition.test.ts",
+              "id": "test-root:test/document-storage-boundaries.test.ts",
               "kind": "TestRoot",
               "line": 1,
-              "name": "test/composition.test.ts"
+              "name": "test/document-storage-boundaries.test.ts"
             },
             {
-              "column": 53,
-              "file": "test/composition.test.ts",
+              "column": 95,
+              "file": "test/document-storage-boundaries.test.ts",
               "hasBody": true,
-              "id": "test/composition.test.ts:35834:<anonymous@1040>",
+              "id": "test/document-storage-boundaries.test.ts:166466:<anonymous@2860>",
               "kind": "ArrowFunction",
-              "line": 1040,
-              "name": "<anonymous@1040>",
-              "reason": "external-callback-dispatch"
-            },
-            {
-              "column": 166,
-              "file": "test/composition.test.ts",
-              "hasBody": true,
-              "id": "test/composition.test.ts:68869:<anonymous@1537>",
-              "kind": "ArrowFunction",
-              "line": 1537,
-              "name": "<anonymous@1537>",
+              "line": 2860,
+              "name": "<anonymous@2860>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -97556,7 +97546,7 @@
             "line": 10742,
             "name": "replaceAbsolute"
           },
-          "test": "test/composition.test.ts"
+          "test": "test/document-storage-boundaries.test.ts"
         }
       ],
       "directExecutableEntrypoints": [],
@@ -101636,7 +101626,7 @@
           "path": "src/revision-transitions.ts"
         },
         {
-          "occurrences": 89,
+          "occurrences": 88,
           "path": "src/scoped-counts.ts"
         },
         {
@@ -111117,7 +111107,7 @@
           "path": "src/revision-transitions.ts"
         },
         {
-          "occurrences": 89,
+          "occurrences": 88,
           "path": "src/scoped-counts.ts"
         },
         {

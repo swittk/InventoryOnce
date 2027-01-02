@@ -1,7 +1,7 @@
 {
   "counts": {
-    "callables": 9744,
-    "edges": 28942,
+    "callables": 9747,
+    "edges": 28959,
     "publicEntries": 779,
     "publicEntriesWithTargets": 779,
     "publicEntriesWithWitnesses": 779,
@@ -45215,31 +45215,21 @@
             "chain": [
               {
                 "column": 1,
-                "file": "test/composition.test.ts",
+                "file": "test/document-storage-boundaries.test.ts",
                 "hasBody": true,
-                "id": "test-root:test/composition.test.ts",
+                "id": "test-root:test/document-storage-boundaries.test.ts",
                 "kind": "TestRoot",
                 "line": 1,
-                "name": "test/composition.test.ts"
+                "name": "test/document-storage-boundaries.test.ts"
               },
               {
-                "column": 53,
-                "file": "test/composition.test.ts",
+                "column": 95,
+                "file": "test/document-storage-boundaries.test.ts",
                 "hasBody": true,
-                "id": "test/composition.test.ts:35834:<anonymous@1040>",
+                "id": "test/document-storage-boundaries.test.ts:166466:<anonymous@2860>",
                 "kind": "ArrowFunction",
-                "line": 1040,
-                "name": "<anonymous@1040>",
-                "reason": "external-callback-dispatch"
-              },
-              {
-                "column": 166,
-                "file": "test/composition.test.ts",
-                "hasBody": true,
-                "id": "test/composition.test.ts:68869:<anonymous@1537>",
-                "kind": "ArrowFunction",
-                "line": 1537,
-                "name": "<anonymous@1537>",
+                "line": 2860,
+                "name": "<anonymous@2860>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -45263,7 +45253,7 @@
                 "reason": "interface-to-implementation"
               }
             ],
-            "test": "test/composition.test.ts"
+            "test": "test/document-storage-boundaries.test.ts"
           }
         }
       ]
