@@ -4922,7 +4922,8 @@ function prepareInventoryPolicyBatch(
   let resultCatalog: InventoryCatalogLookup | undefined;
   const catalogKeys = inventoryCatalogKeysForPolicyRequests(input.requests);
   /** Freeze ordered requests over one published fence and their private signed overlay. */
-  async function plan(source: InventoryPolicyStockSource, recordedAtEpochMs: number, catalog: InventoryCatalogLookup) {
+  async function plan(source: InventoryPolicyStockSource, recordedAtEpochMs: number, catalog: InventoryCatalogLookup,
+    quotedPositions?: Map<string, InventoryStockPosition>) {
       resultCatalog = catalog;
       assertInventoryPolicyDeficitMode(hasDeficitPosition, internals.deficitPolicy);
       assertInventoryLifecycleTimeWasRecorded(
@@ -5080,6 +5081,7 @@ function prepareInventoryPolicyBatch(
           }
           const allocationInput = {
             catalog: catalog,
+            ...(quotedPositions && { quotedPositions }),
             selection, amount: request.amount, method: request.method,
             allowMeasuredShortfall: internals.deficitPolicy === InventoryDeficitPolicy.Record,
             atEpochMs: input.occurredAtEpochMs,
@@ -5331,11 +5333,14 @@ function prepareInventoryPolicyBatch(
     const recorded = clock.nowEpochMs();
     const catalog = context?.catalog ?? inventoryCatalogForPublishedWorld(world!, configuredCatalog);
     const source = snapshot ? segmentedPolicyStockSource(snapshot, recorded, context!) : canonicalPolicyStockSource(world!, recorded, catalog);
-    const draft = await plan(source, recorded, catalog);
+    // A quote can span more than one adapter page. Retain selected rows only for this attempt.
+    const quotedPositions = snapshot && new Map<string, InventoryStockPosition>();
+    const draft = await plan(source, recorded, catalog, quotedPositions);
     const event = commitInventoryEvent(defineInventoryEvent({ catalog: resultCatalog!, event: draft }), recorded,
       (context?.head.recordSequence ?? world!.projection.lastRecordSequence) + 1);
     await assertInventoryIssueCanPublish({
-      event, deficitPolicy: internals.deficitPolicy, position: source.position,
+      event, deficitPolicy: internals.deficitPolicy,
+      position: /** Unwitnessed deficits can still need an exact source lookup. */ id => quotedPositions?.get(id) ?? source.position(id),
       reader: snapshot ? await snapshotIssueReader(storage, snapshot) : canonicalIssueReader(world!.projection),
     });
     return { worldRevision: context?.head.worldRevision ?? world!.revision, event, ...evidence(resultCatalog!, event) };

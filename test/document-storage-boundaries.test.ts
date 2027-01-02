@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { createInventoryOnce, defineInventoryCatalog, defineInventoryTransformation, defineScalarInventoryItem, InventoryEventQueryDirection, InventoryCountStatus, InventoryDeficitPolicy, InventoryReservationStatus, InventoryTraceabilityNodeKind, parseQuantity, stockAmount, type InventoryOnceCorrectInput, type InventoryOnceHistoricalRepairInput, type InventoryOnceOpeningReplacementInput } from '../src/index.js';
+import { createInventoryOnce, InventoryAllocationMethod, defineInventoryCatalog, defineInventoryTransformation, defineScalarInventoryItem, InventoryEventQueryDirection, InventoryCountStatus, InventoryDeficitPolicy, InventoryReservationStatus, InventoryTraceabilityNodeKind, parseQuantity, stockAmount, type InventoryOnceCorrectInput, type InventoryOnceHistoricalRepairInput, type InventoryOnceOpeningReplacementInput } from '../src/index.js';
 import { createInventoryReceiptEvent, inventoryStockPositionIdentity } from '../src/kernel.js';
 import { applyInventoryMigrationPlan, defineInventoryMigration, dryRunInventoryMigration, resumeInventoryMigrationManifest } from '../src/migrations-api.js';
 import { INVENTORY_ONCE_HEAD_CLASS, INVENTORY_ONCE_HISTORY_CLASS } from '../src/document-storage-api.js';
@@ -719,6 +719,28 @@ it('orders durable repair facts by UTF-16 identity rather than the writer locale
   expect(inventoryOnceStatePlanFromWorlds(undefined, world, roots, () => rows).rows
     .filter(row => row.recordKind === 'z' || row.recordKind === 'ä')
     .map(row => [row.recordKind, row.recordKey])).toEqual([['z', 'z'], ['z', 'ä'], ['ä', 'one']]);
+});
+
+it('validates a wide allocation quote without fetching its selected positions twice', async () => {
+  const { port } = shortPagePort();
+  const { storage, catalog } = await compactInventoryFixture('wide-quote', port);
+  const inventory = createInventoryOnce({ storage, catalog, clock: clockAt(30) });
+  const lines = Array.from({ length: 260 }, (_, i) => ({
+    to: { itemId: 'item', placementNodeId: 'shelf-' + i }, amount: stockAmount('1', 'piece'),
+  }));
+  await inventory.stock.receiveMany({ operationId: 'delivery', occurredAtEpochMs: 4, lines });
+  const batches = vi.spyOn(port, 'readMany');
+  const singles = vi.spyOn(port, 'read');
+  const result = await inventory.read.planAllocations({
+    operationId: 'quote', occurredAtEpochMs: 5,
+    requests: [{ requestId: 'pick', selector: { itemId: 'item' },
+      amount: stockAmount(String(lines.length), 'piece'), method: InventoryAllocationMethod.Fifo }],
+  });
+  expect(result.event.stockEffects).toHaveLength(lines.length);
+  for (const call of singles.mock.results)
+    expect((await call.value)?.recordKind).not.toBe(InventoryOnceStateRecordKind.Position);
+  for (const call of batches.mock.results) for (const row of await call.value)
+    expect(row?.recordKind).not.toBe(InventoryOnceStateRecordKind.Position);
 });
 
 it.each([8, 128])('bounds journal hydration with %i receipts on one balance', async (depth) => {
