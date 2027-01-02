@@ -1,7 +1,7 @@
 {
   "counts": {
-    "callables": 9751,
-    "edges": 28972,
+    "callables": 9752,
+    "edges": 28978,
     "publicEntries": 779,
     "publicEntriesWithTargets": 779,
     "publicEntriesWithWitnesses": 779,
@@ -4778,10 +4778,10 @@
                 "column": 77,
                 "file": "test/journal-event-body.test.ts",
                 "hasBody": true,
-                "id": "test/journal-event-body.test.ts:14823:<anonymous@243>",
+                "id": "test/journal-event-body.test.ts:15479:<anonymous@253>",
                 "kind": "ArrowFunction",
-                "line": 243,
-                "name": "<anonymous@243>",
+                "line": 253,
+                "name": "<anonymous@253>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -37696,10 +37696,10 @@
                 "column": 98,
                 "file": "test/journal-event-body.test.ts",
                 "hasBody": true,
-                "id": "test/journal-event-body.test.ts:21390:<anonymous@348>",
+                "id": "test/journal-event-body.test.ts:22046:<anonymous@358>",
                 "kind": "ArrowFunction",
-                "line": 348,
-                "name": "<anonymous@348>",
+                "line": 358,
+                "name": "<anonymous@358>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -37757,10 +37757,10 @@
                 "column": 98,
                 "file": "test/journal-event-body.test.ts",
                 "hasBody": true,
-                "id": "test/journal-event-body.test.ts:21390:<anonymous@348>",
+                "id": "test/journal-event-body.test.ts:22046:<anonymous@358>",
                 "kind": "ArrowFunction",
-                "line": 348,
-                "name": "<anonymous@348>",
+                "line": 358,
+                "name": "<anonymous@358>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -39094,10 +39094,10 @@
                 "column": 98,
                 "file": "test/journal-event-body.test.ts",
                 "hasBody": true,
-                "id": "test/journal-event-body.test.ts:21390:<anonymous@348>",
+                "id": "test/journal-event-body.test.ts:22046:<anonymous@358>",
                 "kind": "ArrowFunction",
-                "line": 348,
-                "name": "<anonymous@348>",
+                "line": 358,
+                "name": "<anonymous@358>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -42185,10 +42185,10 @@
                 "column": 77,
                 "file": "test/journal-event-body.test.ts",
                 "hasBody": true,
-                "id": "test/journal-event-body.test.ts:14823:<anonymous@243>",
+                "id": "test/journal-event-body.test.ts:15479:<anonymous@253>",
                 "kind": "ArrowFunction",
-                "line": 243,
-                "name": "<anonymous@243>",
+                "line": 253,
+                "name": "<anonymous@253>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -46685,10 +46685,10 @@
                 "column": 98,
                 "file": "test/journal-event-body.test.ts",
                 "hasBody": true,
-                "id": "test/journal-event-body.test.ts:21390:<anonymous@348>",
+                "id": "test/journal-event-body.test.ts:22046:<anonymous@358>",
                 "kind": "ArrowFunction",
-                "line": 348,
-                "name": "<anonymous@348>",
+                "line": 358,
+                "name": "<anonymous@358>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -46908,10 +46908,10 @@
                 "column": 77,
                 "file": "test/journal-event-body.test.ts",
                 "hasBody": true,
-                "id": "test/journal-event-body.test.ts:14823:<anonymous@243>",
+                "id": "test/journal-event-body.test.ts:15479:<anonymous@253>",
                 "kind": "ArrowFunction",
-                "line": 243,
-                "name": "<anonymous@243>",
+                "line": 253,
+                "name": "<anonymous@253>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -47344,10 +47344,10 @@
                 "column": 77,
                 "file": "test/journal-event-body.test.ts",
                 "hasBody": true,
-                "id": "test/journal-event-body.test.ts:14823:<anonymous@243>",
+                "id": "test/journal-event-body.test.ts:15479:<anonymous@253>",
                 "kind": "ArrowFunction",
-                "line": 243,
-                "name": "<anonymous@243>",
+                "line": 253,
+                "name": "<anonymous@253>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -47567,10 +47567,10 @@
                 "column": 87,
                 "file": "test/journal-event-body.test.ts",
                 "hasBody": true,
-                "id": "test/journal-event-body.test.ts:19061:<anonymous@308>",
+                "id": "test/journal-event-body.test.ts:19717:<anonymous@318>",
                 "kind": "ArrowFunction",
-                "line": 308,
-                "name": "<anonymous@308>",
+                "line": 318,
+                "name": "<anonymous@318>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -47719,10 +47719,10 @@
                 "column": 77,
                 "file": "test/journal-event-body.test.ts",
                 "hasBody": true,
-                "id": "test/journal-event-body.test.ts:14823:<anonymous@243>",
+                "id": "test/journal-event-body.test.ts:15479:<anonymous@253>",
                 "kind": "ArrowFunction",
-                "line": 243,
-                "name": "<anonymous@243>",
+                "line": 253,
+                "name": "<anonymous@253>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -48388,10 +48388,10 @@
                 "column": 77,
                 "file": "test/journal-event-body.test.ts",
                 "hasBody": true,
-                "id": "test/journal-event-body.test.ts:14823:<anonymous@243>",
+                "id": "test/journal-event-body.test.ts:15479:<anonymous@253>",
                 "kind": "ArrowFunction",
-                "line": 243,
-                "name": "<anonymous@243>",
+                "line": 253,
+                "name": "<anonymous@253>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -54842,10 +54842,10 @@
                 "column": 87,
                 "file": "test/journal-event-body.test.ts",
                 "hasBody": true,
-                "id": "test/journal-event-body.test.ts:19061:<anonymous@308>",
+                "id": "test/journal-event-body.test.ts:19717:<anonymous@318>",
                 "kind": "ArrowFunction",
-                "line": 308,
-                "name": "<anonymous@308>",
+                "line": 318,
+                "name": "<anonymous@318>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -54913,10 +54913,10 @@
                 "column": 87,
                 "file": "test/journal-event-body.test.ts",
                 "hasBody": true,
-                "id": "test/journal-event-body.test.ts:19061:<anonymous@308>",
+                "id": "test/journal-event-body.test.ts:19717:<anonymous@318>",
                 "kind": "ArrowFunction",
-                "line": 308,
-                "name": "<anonymous@308>",
+                "line": 318,
+                "name": "<anonymous@318>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -55460,10 +55460,10 @@
                 "column": 77,
                 "file": "test/journal-event-body.test.ts",
                 "hasBody": true,
-                "id": "test/journal-event-body.test.ts:14823:<anonymous@243>",
+                "id": "test/journal-event-body.test.ts:15479:<anonymous@253>",
                 "kind": "ArrowFunction",
-                "line": 243,
-                "name": "<anonymous@243>",
+                "line": 253,
+                "name": "<anonymous@253>",
                 "reason": "external-callback-dispatch"
               },
               {
