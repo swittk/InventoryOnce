@@ -861,8 +861,12 @@ export class InventoryOnceIndexedState {
     group.items.add(itemId);
     for (const id of itemRevisionIds) group.revisions.add(id);
     const byRevision = await group.result;
-    return [...new Set(itemRevisionIds)].flatMap(/** Keep only the caller's item and revisions. */ id =>
+    const selected = new Set(itemRevisionIds);
+    const facts = [...selected].flatMap(/** Keep only the caller's item and revisions. */ id =>
       (byRevision.get(id) ?? []).filter(/** Reject a selector pairing a revision with a different item. */ row => row.itemId === itemId));
+    // One revision already follows the scan. Several must be merged back into the order an uncaptured read returns.
+    return selected.size === 1 ? facts
+      : facts.sort(/** Match the port's record-key order. */ (left, right) => compareInventoryIdentityText(left.recordKey, right.recordKey));
   }
 
   /** Concurrent position selectors pending the current planning wave. */

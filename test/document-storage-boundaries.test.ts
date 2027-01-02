@@ -139,6 +139,19 @@ it('returns each position once when a captured query repeats a revision', async 
   })).map(row => row.recordKey)).toEqual(['a']);
 });
 
+it('keeps record-key order when a captured query names several revisions', async () => {
+  const { port } = shortPagePort();
+  const state = new InventoryOnceIndexedState(port, 'ordered');
+  /** Store one piece of the item under this row key and revision. */
+  const row = (key: string, itemRevisionId: string) => inventoryOncePositionFact(key, { position: {
+    key: { itemId: 'item', itemRevisionId, placementNodeId: 'shelf' }, measurements: { primary: { axisId: 'piece', quantity: parseQuantity('1', 'piece') }, independent: [] },
+  } });
+  await state.apply({ roots: emptyInventoryOnceStateRoots(), rows: [row('a', 'first'), row('b', 'second'), row('c', 'first')] }, 1);
+  const query = { recordKind: InventoryOnceStateRecordKind.Position, itemId: 'item', itemRevisionIds: ['second', 'first'] };
+  for (const reader of [state, state.planningState()])
+    expect((await reader.facts(query)).map(fact => fact.recordKey)).toEqual(['a', 'b', 'c']);
+});
+
 it('pages until exhaustion and applies a transferred fact under the local namespace and revision', async () => {
   const { rows, port } = shortPagePort();
   const state = new InventoryOnceIndexedState(port, 'local');
