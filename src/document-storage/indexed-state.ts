@@ -144,10 +144,8 @@ const emptyIndexes = {
   activeFrom: 0, activeThrough: Number.MAX_SAFE_INTEGER,
 };
 
-/** Builtin kinds never selected by an active interval. Host kinds may be, so they are not listed. */
-const kindsWithoutInterval = new Set<string>(Object.values(Kind));
-kindsWithoutInterval.delete(Kind.Count);
-kindsWithoutInterval.delete(Kind.Reservation);
+/** Only builtin lookups are known never to select an empty column. A host may query any column of its own facts. */
+const builtinKinds = new Set<string>(Object.values(Kind));
 
 /** Keep the full row identity and payload, plus just its populated lookup columns. */
 export function compactInventoryRepairFact(row: InventoryOnceStateFact) {
@@ -913,11 +911,11 @@ export class InventoryOnceIndexedState {
     objectId: string,
     observed: InventoryOnceAtomicDocument | undefined
   ): Promise<void> {
-    // Ordinary rows pay only for their actual indexes. Interval comparisons need both endpoints.
+    // Builtin rows pay only for their actual indexes. Interval comparisons need both endpoints.
     const document: InventoryOnceAtomicDocument = {
-      ...compactInventoryRepairFact(fact),
+      ...(builtinKinds.has(fact.recordKind) ? compactInventoryRepairFact(fact) : fact),
       ...inventoryOnceStockIndexFields(fact),
-      ...(!kindsWithoutInterval.has(fact.recordKind) &&
+      ...((fact.recordKind === Kind.Count || fact.recordKind === Kind.Reservation) &&
         { activeFrom: fact.activeFrom, activeThrough: fact.activeThrough }),
       namespaceId: this.namespaceId,
       revision,

@@ -1050,16 +1050,21 @@ it('keeps a host balance correct through native receipt and canonical stock corr
   expect(planReads).toBeLessThanOrEqual(2);
 });
 
-it('finds host facts by their active interval', async () => {
+it('finds host facts by an open interval or an empty position', async () => {
   const { port } = shortPagePort();
-  const state = new InventoryOnceIndexedState(port, 'host-intervals');
+  const state = new InventoryOnceIndexedState(port, 'host-lookups');
   await state.apply({ roots: emptyInventoryOnceStateRoots(), rows: [
-    inventoryOnceStateFact('test-promotion', 'always', 1),
-    inventoryOnceStateFact('test-promotion', 'ended', 2, { activeThrough: 50 }),
-    inventoryOnceStateFact('test-promotion', 'later', 3, { activeFrom: 51 }),
-    inventoryOnceStateFact('test-promotion', 'opening', 4, { activeThrough: 100 }),
+    inventoryOnceStateFact('test-claim', 'broad', 1),
+    inventoryOnceStateFact('test-claim', 'ended', 2, { positionId: 'shelf', activeThrough: 50 }),
+    inventoryOnceStateFact('test-claim', 'later', 3, { positionId: 'shelf', activeFrom: 51 }),
+    inventoryOnceStateFact('test-claim', 'opening', 4, { positionId: 'shelf', activeThrough: 100 }),
   ] }, 1);
-  expect((await state.facts({ recordKind: 'test-promotion', activeAt: 50 })).map(row => row.recordKey)).toEqual(['always', 'opening']);
+  /** Name the claims one indexed lookup returns. */
+  const selected = async (query: { readonly activeAt?: number; readonly positionIds?: readonly string[] }) =>
+    (await state.facts({ recordKind: 'test-claim', ...query })).map(row => row.recordKey);
+  expect(await selected({ activeAt: 50 })).toEqual(['broad', 'opening']);
+  expect(await selected({ positionIds: [''] })).toEqual(['broad']);
+  expect(await selected({ positionIds: ['shelf'] })).toEqual(['ended', 'later', 'opening']);
 });
 
 it('keeps world-only projection facts in step with ordinary receipts', async () => {
