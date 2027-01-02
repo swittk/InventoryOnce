@@ -4,7 +4,7 @@ This file is generated from the exact TypeScript surface plus the checked API, f
 
 Use the repository `.nvmrc` when one exists; otherwise run the assurance command with a Node version permitted by `package.json#engines`. Edit only checked source/manifests, run `pnpm assurance:generate` when generated evidence must change, then run `pnpm assurance --write-report`.
 
-Surface SHA-256: `bd6e5eb29ad2f90e54f9897c83b6c61de17dda886bb875f2675a66f519c1a18a`
+Surface SHA-256: `8ca99bc2d021c4867dd3a111dc6aa2b2d94a992c9eebd21e81869011f9baee52`
 
 ## Mechanically covered surface
 
@@ -13,22 +13,22 @@ Surface SHA-256: `bd6e5eb29ad2f90e54f9897c83b6c61de17dda886bb875f2675a66f519c1a1
 - Durable-storage-port methods: 20
 - Public exported class methods: 144
 - Root callable exports: 114
-- Storage callable exports: 81
+- Storage callable exports: 84
 - Migration callable exports: 15
 - Kernel callable exports: 232
-- Reachable public data types: 626
-- Classified public fields: 3468
-- Input-reachable fields: 2745
+- Reachable public data types: 627
+- Classified public fields: 3471
+- Input-reachable fields: 2748
 - Output-reachable fields: 1426
 - Callback-argument-reachable fields: 597
 - Callback-result-reachable fields: 624
 - Callable-field overload signatures: 43
-- Optional fields: 1330
+- Optional fields: 1332
 - Explicit undefined-union fields: 26
 - Explicit nullable fields: 9
-- Public call/construct overload signatures: 780
+- Public call/construct overload signatures: 783
 - Directly executed public APIs: 380
-- Public APIs exercised through tested internal call chains: 396
+- Public APIs exercised through tested internal call chains: 399
 - Explicit-gap public APIs: 4
 - Unreferenced public APIs: 0
 - Explicit recursive type edges: 6
@@ -59,7 +59,7 @@ Any added/removed method, callable export, class method, type field, field type,
 | fungibility-read | 12 | FungibilityPool, UseByReservation | covered | GAP-FUNGIBILITY-EXACT-SEARCH-BOUND |
 | historical-repair | 6 | HistoricalRepair, CorrectionHistory, RecordedDeficit, InventoryOperation, PublishedHeadCAS | covered | — |
 | identity-normalization | 23 | ResourceDimensions, PlacementGraph, TraceabilityGraph, SnapshotSupersededWorkflow | covered | — |
-| journal-index-key | 7 | HistoricalRepair, CorrectionHistory | covered | — |
+| journal-index-key | 10 | HistoricalRepair, CorrectionHistory | covered | — |
 | journal-position-movements | 1 | HistoricalRepair, CorrectionHistory | covered | — |
 | lot-association-read | 1 | TraceabilityGraph, HistoricalRepair, CorrectionHistory, PublishedHeadCAS | covered | — |
 | lot-command | 4 | UseByReservation, CorrectionHistory, InventoryOperation | covered | — |
@@ -94,9 +94,9 @@ Any added/removed method, callable export, class method, type field, field type,
 
 | Classification | Fields |
 |---|---:|
-| abstract-semantic | 1786 |
+| abstract-semantic | 1788 |
 | application decoration | 14 |
-| identity/retry-semantic | 1025 |
+| identity/retry-semantic | 1026 |
 | observational/audit-only | 626 |
 | unsupported/unmodelled | 17 |
 

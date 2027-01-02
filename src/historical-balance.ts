@@ -25,6 +25,7 @@ import {
 } from "./measurements.js";
 import {
   addInventoryMeasurementTotals,
+  inventoryMeasurementTotalsAreZero,
   inventoryMeasurementTotalsFromVector,
   materializeInventoryMeasurementTotals,
   type InventoryMeasurementTotals,
@@ -123,31 +124,39 @@ export async function replayInventoryHistoricalBalances({
     root === undefined ? head.recordSequence : root.recordSequence - 1);
   /** Later movements are kept when an ambiguous opening needs the earlier ones too. */
   const entries = new Map<string, readonly InventoryPositionHistoryEntry[]>();
-  for (const positionId of positions.keys()) entries.set(positionId, []);
-  for (const window of settled === 0 ? [{ after: 0, through: head.recordSequence }]
-    : [{ after: settled, through: head.recordSequence }, { after: 0, through: settled }]) {
-    for (const [positionId, later] of entries) {
-      const earlier = await readPositionEntries(storage, positionId, window, head.recordSequence);
-      if (earlier === undefined) return undefined;
-      entries.set(positionId, [...earlier, ...later]);
+  for (const positionId of positions.keys()) {
+    const later = await readPositionEntries(storage, positionId, { after: settled, through: head.recordSequence }, head.recordSequence);
+    if (later === undefined) return undefined;
+    entries.set(positionId, later);
+  }
+  if (await lateAssertionMovesConnectedFacts({
+    storage, entries, evidence, root, changesFromEpochMs, settledThroughSequence: settled,
+  })) return undefined;
+  for (const complete of settled === 0 ? [true] : [false, true]) {
+    if (complete && settled) {
+      for (const [positionId, later] of entries) {
+        // A shared transfer can carry an age from another selected position across a local empty point.
+        const earlier = positions.size === 1
+          ? await readBackToOpening(storage, positionId, later, published.get(positionId), settled, changesFromEpochMs, head.recordSequence)
+          : await readPositionEntries(storage, positionId, { after: 0, through: settled }, head.recordSequence);
+        if (earlier === undefined) return undefined;
+        entries.set(positionId, [...earlier, ...later]);
+      }
     }
-    if (window.after === settled && await lateAssertionMovesConnectedFacts({
-      storage, entries, evidence, root, changesFromEpochMs, settledThroughSequence: settled,
-    })) return undefined;
     const ordered = await orderBalanceHistory({
-      storage, entries, positions, settledThroughSequence: window.after, changesFromEpochMs,
+      storage, entries, positions, settledThroughSequence: complete ? 0 : settled, changesFromEpochMs,
       events: evidence.events, head,
     });
     if (ordered === "connected") return undefined;
     if (ordered === undefined) continue;
     const replayed = await compareBalanceHistories({
       ...ordered, storage, change, positions, published, evidence, changesFromEpochMs, deficitPolicy,
-      complete: window.after === 0, tied: window.after !== 0 && tied, nextRecordSequence: head.recordSequence + 1,
+      complete, tied: !complete && tied, nextRecordSequence: head.recordSequence + 1,
     });
     if (replayed === undefined) continue;
     // A concurrent publication may have separated the rows from their movements.
     if (!inventoryPublicationHeadsMatch(head, await storage.readSegmentedStockHead())) return undefined;
-    return { historyEvents: evidence.events, replayed, afterRecordSequence: window.after };
+    return { historyEvents: evidence.events, replayed, afterRecordSequence: settled };
   }
   return undefined;
 }
@@ -305,6 +314,54 @@ async function readPositionEntries(
     after = page.nextAfterRecordSequence;
   }
   return entries;
+}
+
+/**
+ * An empty balance clears its shortage, age and precision. Rewind disjoint ranges until this
+ * happens. A strict time boundary also excludes an older shortage at the same instant.
+ * A retained edit can cross the boundary, so let the ordinary history planner resolve it.
+ */
+async function readBackToOpening(
+  storage: InventoryPositionHistoryStorageCapability,
+  positionId: string,
+  later: readonly InventoryPositionHistoryEntry[],
+  published: InventoryStockPosition | undefined,
+  settled: number,
+  changesFromEpochMs: number,
+  head: number,
+): Promise<InventoryPositionHistoryEntry[] | undefined> {
+  const balance = rewindFrom(published);
+  let earliest = changesFromEpochMs;
+  /** Remove one ordinary movement from the running balance. */
+  function rewind(entry: InventoryPositionHistoryEntry): boolean {
+    if (!entry.movement) return false;
+    earliest = Math.min(earliest, entry.movement.occurredAtEpochMs);
+    addInventoryMeasurementTotals(balance, entry.movement.measurementsDelta, -1n);
+    return true;
+  }
+  const earlier: InventoryPositionHistoryEntry[] = [];
+  let ordinary = later.every(rewind);
+  if (ordinary && inventoryMeasurementTotalsAreZero(balance)) {
+    const bound = await storage.readInventoryOccurrenceBound(settled);
+    if (bound !== undefined && bound < earliest) return earlier;
+  }
+  let through = settled;
+  for (let width = 8; through > 0; width *= 4) {
+    const after = ordinary ? Math.max(0, through - width) : 0;
+    const page = await readPositionEntries(storage, positionId, { after, through }, head);
+    if (page === undefined) return undefined;
+    for (let index = page.length - 1; index >= 0; index--) {
+      const entry = page[index]!;
+      if (ordinary && inventoryMeasurementTotalsAreZero(balance)) {
+        const bound = await storage.readInventoryOccurrenceBound(entry.recordSequence);
+        if (bound !== undefined && bound < earliest) return earlier.reverse();
+      }
+      earlier.push(entry);
+      ordinary = ordinary && rewind(entry);
+    }
+    through = after;
+  }
+  return earlier.reverse();
 }
 
 /** One edit and the movements already read for its balances. */

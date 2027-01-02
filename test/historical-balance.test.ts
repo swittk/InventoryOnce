@@ -613,7 +613,33 @@ describe("historical edits compared through their own balances", () => {
     expanded.mockRestore();
   });
 
-  it.each(["same instant", "later shortage"])("leaves older receipts untouched for a %s", async (scenario) => {
+  it("finds the start of an open shortage without crossing the previous empty shelf", async () => {
+    let postings = 0;
+    const storage = documentStorage((family, rows) => { if (family === "postings") postings += rows; });
+    const inventory = createInventoryOnce({ catalog, storage, deficitPolicy: InventoryDeficitPolicy.Record });
+    const to = { itemId: "cloth", placementNodeId: "shelf" };
+    for (let index = 0; index < 100; index++) await inventory.stock.receive({
+      operationId: "prior-" + index, occurredAtEpochMs: time0 + index, to, amount: stockAmount("1", "piece"),
+    });
+    await inventory.stock.issue({ operationId: "empty", occurredAtEpochMs: time0 + 100, from: to, amount: stockAmount("100", "piece") });
+    const shortage = await inventory.stock.issue({
+      operationId: "oversold", occurredAtEpochMs: time0 + 101, from: to, amount: stockAmount("4", "piece"),
+    });
+    const { event } = await inventory.stock.receive({
+      operationId: "receipt", occurredAtEpochMs: time0 + 102, to, amount: stockAmount("4", "piece"),
+    });
+    postings = 0;
+    const result = await inventory.stock.correct({
+      operationId: "edit", occurredAtEpochMs: time0 + 103, correctsEventId: event.eventId, reason: "Incorrect quantity",
+      replaceWith: (plans) => plans.receive({ occurredAtEpochMs: time0 + 102, to, amount: stockAmount("3", "piece") }),
+    });
+    expect(postings).toBeLessThan(15);
+    expect(result.event.historicalImpact?.deficits[0]?.startedByEventId).toBe(shortage.event.eventId);
+    const { published, replayed } = await publishedAndReplayed(storage);
+    expect(published).toEqual(replayed);
+  });
+
+  it.each(["same instant", "later shortage"])("leaves older receipts untouched when editing stock (%s)", async (scenario) => {
     let postings = 0;
     const storage = documentStorage((family, rows) => { if (family === "postings") postings += rows; });
     const inventory = createInventoryOnce({ catalog, storage, deficitPolicy: InventoryDeficitPolicy.Record });

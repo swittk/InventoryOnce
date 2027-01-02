@@ -45,7 +45,7 @@ A command checks retained intent before planning. A matching retry returns its e
 | stock | planRevisionTransition | Read affected revision dependencies including live counts, claims and pending transfers before planning. |
 | stock | transitionRevision | Apply the checked migration of affected identities and publish replacement revision effects. |
 | stock | planCorrection planHistorical | Resolve effective assertions and dependent chronology to validate a repair. |
-| stock | correct recordHistorical | Rebuild affected history, publish supersession or inserted assertion, changed balances and dependent indexes. A global dependency can require full replay. |
+| stock | correct recordHistorical | Check the edited facts and later affected balances. Older movements can identify an open shortage, precision or carried age. Stop at a proven empty opening. Connected dependencies may need their own history. Publish the edit, changed balances and dependent indexes. |
 | read | head operation | Fetch publication metadata or retained operation evidence, including a referenced event when needed. |
 | read | event eventsById events effectiveStockMovements whereaboutsHistory | Read event identities or ordered postings and hydrate the requested bodies or movement evidence. Corrections can expand the candidate set. |
 | read | count countState reservation | Read exact lifecycle rows and requested retry or current-operation evidence. |
