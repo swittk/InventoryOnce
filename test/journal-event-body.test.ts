@@ -233,8 +233,18 @@ describe.each(Object.keys(commands))('interrupted %s', name => {
       const indexed = await inventory.read.eventsById(events.map(/** Read every accepted event. */ event => event.eventId));
       expect(indexed).toEqual(new Map(events.map(/** Index the replayed facts alike. */ event => [event.eventId, event])));
       if (operation?.event) expect(world.projection.events[operation.event.eventId]).toEqual(operation.event);
-      if (name.endsWith('count')) expect(world.counts.counts['target:count']?.status).toBe('completed');
-      if (name === 'reservation') expect(world.reservations.reservations['target:claim']).toBeDefined();
+      // The rebuilt world never reads the stored rows that ordinary reads use, so compare them as well.
+      const positions = await inventory.read.positions(inventoryStockSelector('item-a'));
+      expect(Object.fromEntries(positions.map(/** Key each stored row like the projection. */ row => [inventoryStockPositionIdentity(row.key), row])))
+        .toEqual(world.projection.positions);
+      if (name.endsWith('count')) {
+        expect(world.counts.counts['target:count']?.status).toBe('completed');
+        expect(await inventory.read.count('target:count')).toEqual(world.counts.counts['target:count']);
+      }
+      if (name === 'reservation') {
+        expect(world.reservations.reservations['target:claim']).toBeDefined();
+        expect(await inventory.read.reservation('target:claim')).toEqual(world.reservations.reservations['target:claim']);
+      }
       if (finished) break;
     }
   });
