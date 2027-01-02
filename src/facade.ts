@@ -2527,6 +2527,12 @@ async function commitInventorySegmentedHistoricalEventIfEligible<Context extends
     } catch (error) {
       if (error instanceof InventoryCatalogRevisionConflictError ||
           await readConcurrentInventoryOperation(storage, operationId, error) !== undefined) continue;
+      const { snapshot } = capture;
+      // Captured reads can see a peer's active pointer before the definition it names.
+      if (snapshot && inventoryStorageSupportsKeyedCatalog(storage) &&
+          await readAfterInventoryFailure(error, /** Check whether a peer published since this attempt opened. */
+            async () => (await storage.readSegmentedStockHead()).worldRevision !==
+              (await snapshot.readSegmentedStockHead()).worldRevision)) continue;
       throw error;
     }
     const { head, initialCatalog } = context;

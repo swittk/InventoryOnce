@@ -2494,6 +2494,44 @@ it.each(['correct', 'plan correction', 'record history', 'plan history', 'unknow
   expect(callbacks).toBe(1);
 });
 
+it('replans a lot correction while a peer publishes the next item revision', async () => {
+  const { port } = shortPagePort();
+  const namespaceId = 'lot-correction-race';
+  const { storage } = await compactInventoryFixture(namespaceId, port);
+  const clock = clockAt(30);
+  await createInventoryOnce({ storage, clock }).stock.receive({ operationId: 'received', occurredAtEpochMs: 3,
+    to: { itemId: 'item', placementNodeId: 'source', lotId: 'lot' }, amount: stockAmount('5', 'piece'), lot: { expiresAtEpochMs: 500 } });
+  /** The peer publishes its pointer but stops before the definition row is durable. */
+  const interrupted = new Error('peer stopped before writing the definition');
+  const peer = createInventoryOnce({ clock, storage: createAtomicDocumentInventoryOnceDurableStorage({
+    namespaceId, documents: {
+      ...port,
+      /** Leave only the new definition missing. */
+      async create(family, id, row) {
+        if (row.recordKey === JSON.stringify(['item-revision', 'item-v2'])) throw interrupted;
+        return port.create(family, id, row);
+      },
+    },
+  }) });
+  const target = createAtomicDocumentInventoryOnceDurableStorage({ documents: port, namespaceId });
+  const readOperation = target.readOperation.bind(target);
+  let raced = false;
+  vi.spyOn(target, 'readOperation').mockImplementation(/** Publish after the first attempt captures its head. */ async (operationId, capture) => {
+    const retained = await readOperation(operationId, capture);
+    if (!capture?.snapshot || raced) return retained;
+    raced = true;
+    await expect(peer.catalog.extend({ operationId: 'next-revision', occurredAtEpochMs: 4, extension: {
+      itemRevisions: [defineScalarInventoryItem({ itemId: 'item', revisionId: 'item-v2', unit: 'piece' })],
+      activeItemRevisionIds: { item: 'item-v2' },
+    } })).rejects.toBe(interrupted);
+    return retained;
+  });
+  const result = await createInventoryOnce({ storage: target, clock }).lots.correct({ operationId: 'change-expiry', occurredAtEpochMs: 8,
+    itemId: 'item', lotId: 'lot', reason: 'Check label', lot: { expiresAtEpochMs: 600 } });
+  expect(raced).toBe(true);
+  expect(result.event.correctionReplacement?.lotDefinitions?.[0]?.expiresAtEpochMs).toBe(600);
+});
+
 it.each([false, true])('keeps a failed definition lookup when rereading the head also fails (%s)', async headFails => {
   const { port } = shortPagePort();
   const namespaceId = 'lookup-failure-' + headFails;
