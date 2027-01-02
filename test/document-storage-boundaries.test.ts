@@ -1050,6 +1050,18 @@ it('keeps a host balance correct through native receipt and canonical stock corr
   expect(planReads).toBeLessThanOrEqual(2);
 });
 
+it('finds host facts by their active interval', async () => {
+  const { port } = shortPagePort();
+  const state = new InventoryOnceIndexedState(port, 'host-intervals');
+  await state.apply({ roots: emptyInventoryOnceStateRoots(), rows: [
+    inventoryOnceStateFact('test-promotion', 'always', 1),
+    inventoryOnceStateFact('test-promotion', 'ended', 2, { activeThrough: 50 }),
+    inventoryOnceStateFact('test-promotion', 'later', 3, { activeFrom: 51 }),
+    inventoryOnceStateFact('test-promotion', 'opening', 4, { activeThrough: 100 }),
+  ] }, 1);
+  expect((await state.facts({ recordKind: 'test-promotion', activeAt: 50 })).map(row => row.recordKey)).toEqual(['always', 'opening']);
+});
+
 it('keeps world-only projection facts in step with ordinary receipts', async () => {
   class SummarizedStorage extends AtomicDocumentInventoryOnceDurableStorage {
     /** Read the sample host summary at a coherent publication revision. */

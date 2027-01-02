@@ -71,13 +71,14 @@ function documentStore() {
   return { documents, family, families, open };
 }
 
-/** Stop at one numbered write, either before it happens or just after it is stored. */
-function stopAt(documents: DocumentWrites, stop: number, after: boolean) {
+/** Stop at one numbered write, either before it happens or just after it is stored. Writes already sent beside it may still land. */
+function stopAt(documents: DocumentWrites, stop: number, after: boolean, besideLand = false) {
   /** Writes attempted by this process. */
   let attempted = 0;
   /** Count one write around its durable effect. */
   async function write<T>(apply: () => Promise<T>): Promise<T> {
-    const selected = ++attempted >= stop;
+    attempted += 1;
+    const selected = besideLand ? attempted === stop : attempted >= stop;
     if (selected && !after) throw new Error('process stopped');
     const result = await apply();
     if (selected) throw new Error('process stopped');
@@ -417,33 +418,52 @@ it('replays a reviewed command that a peer completes before it begins', async ()
   expect((await peer.read.head()).worldRevision).toBe(worldRevision + 1);
 });
 
-it('reuses a revision that a peer publishes while a scalar declaration reads its family', async () => {
-  const store = documentStore();
-  const { inventory, storage: peer } = store.open();
-  await stockShelf(inventory);
-  /** Set once the late command has proposed its revision, cleared when the peer publishes it first. */
-  let proposed = false;
-  /** Append the same new physical meaning under separate commands. */
-  const append = (storage: typeof peer, operationId: string) => ensureInventoryScalarCatalogRevision({
-    storage, itemId: 'item-a', requestedUnit: 'gram', seed: { primaryUnit: 'gram', packageLevels: [] }, allowCreate: true,
-    operationId, occurredAtEpochMs: time1,
-    /** Both commands name the same retained revision. */
-    defineRevision: ({ itemId, primaryUnit }) => {
-      proposed = operationId === 'late';
-      return { item: defineScalarInventoryItem({ itemId, revisionId: 'item-a-gram', axisId: 'mass', unit: primaryUnit }), packaging: [] };
-    },
-  });
-  const { storage } = store.open({
-    /** Let the peer win just before this attempt pages the item family. */
-    readStateRecords: async query => {
-      if (proposed && query.recordKind === 'catalog-index') {
-        await append(peer, 'peer');
-        proposed = false;
-      }
-      return store.documents.readStateRecords(query);
-    },
-  });
-  expect(await append(storage, 'late')).toMatchObject({ itemRevisionId: 'item-a-gram', published: false });
-  expect(await peer.readOperation('peer')).toBeDefined();
-  expect(await peer.readOperation('late')).toBeUndefined();
+it.each(['records', 'index'])('reuses a revision that a peer publishes before a scalar declaration reads catalogue %s', async raced => {
+  // The peer may lose any one write, so its catalogue can be seen before all of its rows are stored.
+  for (let stop = 1, finished = false; !finished; stop++) {
+    const store = documentStore();
+    await stockShelf(store.open().inventory);
+    const stopped = stopAt(store.documents, stop, false, true);
+    const { storage: peer } = store.open(stopped.writes);
+    /** Set once the late command has proposed its revision, cleared when the peer publishes it first. */
+    let proposed = false;
+    /** Append the same new physical meaning under separate commands. */
+    const append = (storage: typeof peer, operationId: string) => ensureInventoryScalarCatalogRevision({
+      storage, itemId: 'item-a', requestedUnit: 'gram', seed: { primaryUnit: 'gram', packageLevels: [] }, allowCreate: true,
+      operationId, occurredAtEpochMs: time1,
+      /** Both commands name the same retained revision. */
+      defineRevision: ({ itemId, primaryUnit }) => {
+        proposed = operationId === 'late';
+        return { item: defineScalarInventoryItem({ itemId, revisionId: 'item-a-gram', axisId: 'mass', unit: primaryUnit }), packaging: [] };
+      },
+    });
+    /** Let the peer run once, just before the late command reads the selected rows. */
+    const race = async (selected: boolean) => {
+      if (!proposed || !selected) return;
+      await append(peer, 'peer').catch(/** Only the selected stop may fail it. */ (error: unknown) => {
+        if (!stopped.reached()) throw error;
+      });
+      proposed = false;
+    };
+    const { storage } = store.open({
+      /** Exact state rows hold the definitions checked by admission. */
+      readMany: async (family, ids) => {
+        await race(raced === 'records' && family === 'state');
+        return store.documents.readMany(family, ids);
+      },
+      /** Index pages list the item family. */
+      readStateRecords: async query => {
+        await race(raced === 'index' && query.recordKind === 'catalog-index');
+        return store.documents.readStateRecords(query);
+      },
+    });
+    const late = await append(storage, 'late');
+    expect(late.itemRevisionId).toBe('item-a-gram');
+    // Exactly one of the two commands publishes the revision.
+    const cold = store.open().storage;
+    expect(await cold.readOperation('peer') === undefined).toBe(late.published);
+    expect(await cold.readOperation('late') === undefined).toBe(!late.published);
+    finished = !stopped.reached();
+    if (finished) expect(late.published).toBe(false);
+  }
 });

@@ -18,6 +18,7 @@ import {
 import { prepareInventoryCatalogDelta } from "./keyed-catalog-admission.js";
 import { prepareInventoryCatalogLookup, type InventoryCatalogLookup } from "./catalog-lookup.js";
 import { InMemoryInventoryKeyedCatalogStore } from "./keyed-catalog-store.js";
+import { readAfterInventoryFailure } from "./read-after-failure.js";
 import { inventoryStorageSupportsKeyedCatalog } from "./scoped-catalog-context.js";
 import { inventoryIntentFingerprint, inventoryMetadataFingerprint } from "./canonical.js";
 
@@ -337,6 +338,9 @@ export async function commitInventoryCatalogOperation(
         }
         const concurrent = await replay(retained);
         if (concurrent !== undefined) return concurrent;
+        // Captured reads can see part of a catalogue that a peer is still writing.
+        if (native !== undefined && await readAfterInventoryFailure(error, /** Check whether a peer published another catalogue. */
+          async () => (await native.readSegmentedStockHead()).catalogRoot !== head.catalogRoot)) continue;
       }
       throw error;
     }

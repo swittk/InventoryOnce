@@ -144,6 +144,11 @@ const emptyIndexes = {
   activeFrom: 0, activeThrough: Number.MAX_SAFE_INTEGER,
 };
 
+/** Builtin kinds never selected by an active interval. Host kinds may be, so they are not listed. */
+const kindsWithoutInterval = new Set<string>(Object.values(Kind));
+kindsWithoutInterval.delete(Kind.Count);
+kindsWithoutInterval.delete(Kind.Reservation);
+
 /** Keep the full row identity and payload, plus just its populated lookup columns. */
 export function compactInventoryRepairFact(row: InventoryOnceStateFact) {
   const { recordKind, recordKey, present, payloadJson } = row;
@@ -912,7 +917,7 @@ export class InventoryOnceIndexedState {
     const document: InventoryOnceAtomicDocument = {
       ...compactInventoryRepairFact(fact),
       ...inventoryOnceStockIndexFields(fact),
-      ...((fact.recordKind === Kind.Count || fact.recordKind === Kind.Reservation) &&
+      ...(!kindsWithoutInterval.has(fact.recordKind) &&
         { activeFrom: fact.activeFrom, activeThrough: fact.activeThrough }),
       namespaceId: this.namespaceId,
       revision,
