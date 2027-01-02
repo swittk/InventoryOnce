@@ -8,19 +8,23 @@ import {
   inventoryPublicationHeadsMatch,
   inventoryStorageSupportsKeyedCatalog,
 } from "./scoped-catalog-context.js";
-import { replayInventoryHistoricalBalances } from "./historical-balance.js";
+import { hasRepairBetween, replayInventoryHistoricalBalances } from "./historical-balance.js";
 import type { InventoryHistoricalChange, InventoryHistoricalSource } from "./historical-replay.js";
 import type { InventoryWorldState } from "./world.js";
 import type { InventoryEventDraft, InventoryCommittedEvent } from "./events.js";
 import {
   inventoryAssertionEventKey,
+  inventoryDefinitionUsersKey,
+  inventoryDisplacedDependencyKey,
   inventoryEventDependencyKeys,
   inventoryRelatedEventKey,
 } from "./event-query.js";
 import type { InventoryDeficitPolicy, InventoryProjectionState } from "./projection.js";
+import type { InventorySegmentedResourceEventPage } from "./segmented-journal.js";
 import {
   inventoryStorageSupportsEventQuery,
   type InventoryDurableStorage,
+  type InventoryEventQueryStorageCapability,
   type InventoryOnceReadSnapshot,
 } from "./storage.js";
 
@@ -142,6 +146,66 @@ export interface LoadInventoryHistoricalDependenciesInput {
   readonly afterEventIds?: readonly string[];
   /** Removed or corrected event identities whose reverse anchored dependents must also be loaded. */
   readonly reverseAnchorEventIds?: readonly string[];
+  /** Edit to replay in physical order. Absent when the caller only needs the retained facts. */
+  readonly change?: InventoryHistoricalChange;
+}
+
+/** Definitions reached by one closure step, and the late entries already read. */
+interface FindReorderedDefinitionUsersInput {
+  /** Finds facts by the definitions replay orders them with. */
+  readonly storage: InventoryEventQueryStorageCapability;
+  /** Dependency keys reached by this step. */
+  readonly dependencyKeys: readonly string[];
+  /** Late entries never decide the answer, so each is read once. */
+  readonly repairSequences: Set<number>;
+}
+
+/** Posting keys for all users of each placement or lot where an ordinary fact was recorded after a physically later one. */
+async function findReorderedDefinitionUsers({
+  storage, dependencyKeys, repairSequences,
+}: FindReorderedDefinitionUsersInput): Promise<readonly string[]> {
+  /** Definitions without an out-of-order fact so far. */
+  const unmatched = new Map<string, string>();
+  for (const key of dependencyKeys) {
+    const usersKey = inventoryDefinitionUsersKey(key);
+    if (usersKey !== undefined) unmatched.set(key, usersKey);
+  }
+  const matched: string[] = [];
+  let afterRecordSequence: number | undefined = 0;
+  while (unmatched.size !== 0 && afterRecordSequence !== undefined) {
+    const resourceKeys: string[] = [];
+    for (const key of unmatched.keys()) resourceKeys.push(inventoryDisplacedDependencyKey(key));
+    const page: InventorySegmentedResourceEventPage = await storage.queryInventoryEventsByResourceKeys({
+      resourceKeys, afterRecordSequence, limit: 32, knownRecordSequences: repairSequences,
+    });
+    for (const event of page.events) {
+      if (event.historicalRepair !== undefined) {
+        // Late assertions already precede their own later facts.
+        repairSequences.add(event.recordSequence);
+        continue;
+      }
+      // A correction is also posted under its root's definitions, which its own body does not name.
+      for (const key of event.correction === undefined ? inventoryEventDependencyKeys(event) : [...unmatched.keys()]) {
+        const usersKey = unmatched.get(key);
+        if (usersKey !== undefined) matched.push(usersKey);
+        unmatched.delete(key);
+      }
+    }
+    afterRecordSequence = page.nextAfterRecordSequence;
+  }
+  return matched;
+}
+
+/** Posting keys beside which a correction newly puts its own fact behind a later one. */
+function correctedDefinitionUsers(root: InventoryEventDraft, replacement: InventoryEventDraft): readonly string[] {
+  // An unchanged time and resource already has its posting.
+  const retained = new Set(root.occurredAtEpochMs === replacement.occurredAtEpochMs ? inventoryEventDependencyKeys(root) : []);
+  const users: string[] = [];
+  for (const key of inventoryEventDependencyKeys(replacement)) {
+    const usersKey = inventoryDefinitionUsersKey(key);
+    if (usersKey !== undefined && !retained.has(key)) users.push(usersKey);
+  }
+  return users;
 }
 
 /**
@@ -158,6 +222,7 @@ export async function loadInventoryHistoricalDependencies({
   proposedAssertionIds = [],
   afterEventIds = [],
   reverseAnchorEventIds = [],
+  change,
 }: LoadInventoryHistoricalDependenciesInput): Promise<
   readonly InventoryCommittedEvent[] | undefined
 > {
@@ -190,6 +255,12 @@ export async function loadInventoryHistoricalDependencies({
     pendingKeys.add("dep:anchored-to:" + eventId);
   }
   if (pendingKeys.size === 0) return [];
+  const rootReplacement = change?.rootReplacement;
+  /** Without a late assertion, replay keeps the recorded order. */
+  const reorders = change !== undefined &&
+    (rootReplacement === undefined || await hasRepairBetween(storage, -Infinity, Infinity));
+  /** Late entries read by this walk. */
+  const repairSequences = new Set<number>();
   /** Keys already queried so each dependency posting list is read once. */
   const queriedKeys = new Set<string>();
   /** Retained events deduplicated across overlapping dependency posting lists. */
@@ -231,6 +302,8 @@ export async function loadInventoryHistoricalDependencies({
     pendingKeys.clear();
     if (batch.length === 0) break;
     for (const key of batch) queriedKeys.add(key);
+    // Replay orders facts that only share a placement or lot. Load them where one may change place.
+    if (reorders) for (const key of await findReorderedDefinitionUsers({ storage, dependencyKeys: batch, repairSequences })) enqueueKey(key);
     let afterRecordSequence: number | undefined;
     do {
       const page = await storage.queryInventoryEventsByResourceKeys({
@@ -248,6 +321,10 @@ export async function loadInventoryHistoricalDependencies({
         if (!events.has(event.eventId)) {
           events.set(event.eventId, event);
           loadedSequences.add(event.recordSequence);
+          if (event.historicalRepair !== undefined) repairSequences.add(event.recordSequence);
+          if (reorders && rootReplacement?.replacement !== undefined && event.eventId === rootReplacement.rootEventId) {
+            for (const key of correctedDefinitionUsers(event, rootReplacement.replacement)) enqueueKey(key);
+          }
           for (const key of inventoryEventDependencyKeys(event)) {
             // Every correction inherits its root's dependency postings. A hit on any
             // such posting already includes its root and successors. Explicit anchors,

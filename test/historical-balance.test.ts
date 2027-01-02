@@ -8,10 +8,12 @@ import {
   createInventoryOnce,
   defineInventoryCatalog,
   defineInventoryItem,
+  defineScalarInventoryItem,
   measuredStockAmount,
   stockAmount,
   unitCode,
   type InventoryOnce,
+  type InventoryOnceReceiveInput,
   type InventoryOnceReplacementPlan,
   type InventoryOnceReplacementPlans,
 } from "../src/index.js";
@@ -497,6 +499,74 @@ describe("historical edits compared through their own balances", () => {
       });
       await check("after");
     }
+  });
+
+  it.each([
+    ["memory", createInMemoryInventoryDurableStorage],
+    ["documents", documentStorage],
+  ])("replays facts that only share a placement or a lot with the edit (%s)", async (_adapter, open) => {
+    const items = ["a", "b", "c"].map((itemId) => defineScalarInventoryItem({
+      itemId, revisionId: itemId + "-v1", unit: "piece",
+      tracking: { lot: InventoryTrackingRequirement.Optional, serial: InventoryTrackingRequirement.Optional },
+    }));
+    const mixed = defineInventoryCatalog({ itemRevisions: items, activeItemRevisionIds: { a: "a-v1", b: "b-v1", c: "c-v1" } });
+    const one = stockAmount("1", "piece");
+    /** Start an empty store which records its steps at their stated times. */
+    const start = () => {
+      const storage = open();
+      const inventory = createInventoryOnce({ catalog: mixed, storage, clock: { nowEpochMs: () => time0 + 200 }, deficitPolicy: InventoryDeficitPolicy.Record });
+      let step = 0;
+      /** Receive one piece in the order it was entered. */
+      const receive = (occurredAt: number, to: InventoryOnceReceiveInput["to"]) => inventory.stock.receive({
+        operationId: "step-" + step++, occurredAtEpochMs: time0 + occurredAt, to, amount: one });
+      /** Record one missed receipt. */
+      const late = (occurredAt: number, to: InventoryOnceReceiveInput["to"]) => {
+        const operationId = "step-" + step++;
+        return inventory.stock.recordHistorical({ operationId, occurredAtEpochMs: time0 + 150, reason: "Found the paper record.",
+          assertions: [{ assertionId: operationId, assert: (plans) => plans.receive({ occurredAtEpochMs: time0 + occurredAt, to, amount: one }) }] });
+      };
+      /** Compare every published balance and age with a rebuild. */
+      const check = async () => {
+        const { projection } = await storage.readWorld();
+        const { actualProjection } = replayInventoryHistoricalScenario({ catalog: mixed, deficitPolicy: InventoryDeficitPolicy.Record, projection });
+        expect({ ...projection.positiveLayerStartedAtEpochMsByPositionId }).toEqual({ ...actualProjection.positiveLayerStartedAtEpochMsByPositionId });
+        expect({ ...projection.positions }).toEqual({ ...actualProjection.positions });
+      };
+      return { inventory, receive, late, check };
+    };
+
+    // A late entry of another item moves the earlier receipt ahead.
+    const shelf = start();
+    await shelf.late(49, { itemId: "a", placementNodeId: "shelf", lotId: "m" });
+    await shelf.receive(2, { itemId: "a", placementNodeId: "shelf", lotId: "m" });
+    await shelf.late(39, { itemId: "b", placementNodeId: "shelf" });
+    await shelf.check();
+
+    // Only the third item's later receipt shows that the late entry moves the transfer ahead of the rack receipt.
+    const moved = start();
+    await moved.receive(52, { itemId: "c", placementNodeId: "shelf" });
+    await moved.receive(47, { itemId: "a", placementNodeId: "rack" });
+    await moved.inventory.stock.transfer({ operationId: "move", occurredAtEpochMs: time0 + 31,
+      from: { itemId: "a", placementNodeId: "shelf" }, toPlacementNodeId: "rack", amount: one });
+    await moved.late(36, { itemId: "b", placementNodeId: "shelf" });
+    await moved.check();
+
+    // The correction itself puts its receipt behind later facts on another shelf.
+    const corrected = start();
+    await corrected.receive(42, { itemId: "a", placementNodeId: "rack" });
+    const { event } = await corrected.receive(45, { itemId: "c", placementNodeId: "shelf" });
+    await corrected.late(17, { itemId: "b", placementNodeId: "rack" });
+    await corrected.inventory.stock.correct({ operationId: "correct", occurredAtEpochMs: time0 + 160, correctsEventId: event.eventId, reason: "Wrong shelf.",
+      replaceWith: (plans) => plans.receive({ occurredAtEpochMs: time0, to: { itemId: "a", placementNodeId: "rack" }, amount: one }) });
+    await corrected.check();
+
+    // Physical order would move this unit before it arrived. A late entry of its lot must not publish that.
+    const serial = start();
+    const unit = { itemId: "a", placementNodeId: "shelf", lotId: "m", serialId: "1" };
+    await serial.receive(43, unit);
+    await serial.inventory.stock.transfer({ operationId: "move", occurredAtEpochMs: time0, from: unit, toPlacementNodeId: "rack", amount: one });
+    await expect(serial.late(18, { ...unit, placementNodeId: "bin", serialId: "2" })).rejects.toThrow("is not currently positive");
+    await serial.check();
   });
 
   it("plans a backdated receipt without reading the other items on its shelf", async () => {

@@ -56,6 +56,8 @@ The planner reads earlier movements when the published balance cannot settle a d
 
 A late entry puts connected facts in physical order, which can also change another lot, another item in the same placement, or the placement itself. Only a fact recorded after a physically later one can change place. The journal posts those facts under their own resource keys, so planning a late entry, or correcting a fact recorded before a later repair, reads only the out-of-order facts sharing its stock, lot or placement. It uses the closure when it finds one within the affected time. The number of other receipts on the shelf does not matter.
 
+The closure also loads every fact using a reached placement or lot when an ordinary fact there was recorded out of order, because any later fact can decide how far a late entry moves it. A correction that changes its time, placement or lot counts as such a fact once the journal contains a late entry. Each closure step makes one posting lookup to check all the placements and lots it reached.
+
 `affectedEventIds` names the edited facts and movements whose stock coverage changed. A receipt which merely shares a shelf is not affected.
 
 ## Dependency closure

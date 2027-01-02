@@ -726,6 +726,15 @@ export interface InventoryDisplacedEventKeysInput extends InventoryEventAfterPre
 /** Posting key for displaced facts using one replay resource. */
 export const inventoryDisplacedDependencyKey = (dependencyKey: string): string => "displaced:" + dependencyKey;
 
+/** Posting key for every fact replay orders by one shared definition. Undefined means the dependency key already finds them. */
+export function inventoryDefinitionUsersKey(dependencyKey: string): string | undefined {
+  const placement = "dep:placement-definition:";
+  if (dependencyKey.startsWith(placement)) return inventoryPlacementEventKey(dependencyKey.slice(placement.length));
+  const lot = "dep:lot-definition:";
+  if (dependencyKey.startsWith(lot)) return inventoryLotEventKey(dependencyKey.slice(lot.length));
+  return undefined;
+}
+
 /**
  * Resources of each fact retained behind a physically later one.
  * Only these can change place when a late assertion is replayed, so its planner need not read the facts in order.

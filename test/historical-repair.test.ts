@@ -1437,7 +1437,8 @@ describe("late historical repair", () => {
           expect(bundleReturns).toBeGreaterThan(0);
           // One bounded read finds the anchor before the closure reads the bundle and any external tail provider.
           expect(bundleReturns).toBeLessThanOrEqual(external ? 4 : 3);
-          expect(query).toHaveBeenCalledTimes(external ? 4 : 3);
+          // Each closure step that reaches a placement also checks it once for an out-of-order fact.
+          expect(query).toHaveBeenCalledTimes(external ? 7 : 5);
           expect(query.mock.calls.flatMap(([input]) => input.resourceKeys)).toContain("dep:anchored-to:" + lastId);
           if (child !== undefined) expect(loaded.has(child.event.eventId)).toBe(true);
         }

@@ -715,7 +715,7 @@ function earliestMisplacedOccurrence(events: readonly InventoryCommittedEvent[])
 }
 
 /** Whether a repair was made, or asserts a fact, within these inclusive times. */
-async function hasRepairBetween(
+export async function hasRepairBetween(
   storage: InventoryEventQueryStorageCapability,
   fromEpochMs: number,
   throughEpochMs: number,
