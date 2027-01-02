@@ -2856,3 +2856,33 @@ it('clears selected dimensions without loading a world or rewriting a completed 
     expect(row).not.toHaveProperty('activeThrough');
   }
 });
+
+it('replans an absolute count when its captured catalogue reader reports a peer publication', async () => {
+  const { port } = shortPagePort();
+  const storage = createAtomicDocumentInventoryOnceDurableStorage({ documents: port, namespaceId: 'count-catalogue-race' });
+  const inventory = createTestInventory(storage);
+  await inventory.stock.receive({ operationId: 'seed', occurredAtEpochMs: time0, to: loosePosition('store'),
+    amount: stockAmount('5', 'piece') });
+  const other = defineScalarInventoryItem({ itemId: 'other', revisionId: 'other-v1', unit: 'piece' });
+  let attempts = 0;
+  const readOperation = storage.readOperation.bind(storage);
+  vi.spyOn(storage, 'readOperation').mockImplementation(/** Observe each captured count attempt. */ async (operationId, capture) => {
+    const retained = await readOperation(operationId, capture);
+    if (operationId !== 'recount' || !capture?.snapshot || ++attempts > 1) return retained;
+    const { catalogRoot } = await capture.snapshot.readSegmentedStockHead();
+    vi.spyOn(capture.snapshot, 'readInventoryCatalogRecords').mockImplementationOnce(
+      /** Publish another catalogue, then refuse the retired root as the reader contract requires. */ async () => {
+        await createTestInventory(createAtomicDocumentInventoryOnceDurableStorage({ documents: port, namespaceId: 'count-catalogue-race' }))
+          .catalog.extend({ operationId: 'peer-catalogue', occurredAtEpochMs: time1,
+            extension: { itemRevisions: [other], activeItemRevisionIds: { other: other.revisionId } } });
+        throw new InventoryCatalogRevisionConflictError(catalogRoot, (await storage.readSegmentedStockHead()).catalogRoot);
+      });
+    return retained;
+  });
+  const result = await inventory.counts.replaceAbsolute({ operationId: 'recount', countId: 'recount', occurredAtEpochMs: time1,
+    selector: { itemId: 'item-a', placementNodeIds: ['store'] },
+    observedMeasurements: { primary: { axisId: 'pieces', quantity: parseQuantity('3', 'piece') }, independent: [] } });
+  expect(attempts).toBe(2);
+  expect(result.replayed).toBe(false);
+  expect(result.event?.stockEffects[0]?.measurementsDelta.primary.quantity).toEqual(parseQuantity('-2', 'piece'));
+});

@@ -290,7 +290,9 @@ export async function runInventoryCountOperation(
         }
         const winner = await replay(concurrent);
         if (winner !== undefined) return winner;
-        // Without a retained operation, preserve the original bounded capture failure and attempt count.
+        // The attempt's own reader may refuse a root that a peer has just replaced. Plan again from a fresh read.
+        if (error instanceof InventoryCatalogRevisionConflictError) continue;
+        // Without a retained operation, preserve any other capture failure.
         throw error;
       }
       if (context.head.worldRevision !== head.worldRevision || context.head.recordSequence !== head.recordSequence) continue;
