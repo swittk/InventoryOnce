@@ -22,7 +22,7 @@ import {
   stockAmount,
   type InventoryOnceHistoricalRepairInput,
 } from "../src/index.js";
-import { createInMemoryInventoryDurableStorage, createInMemoryInventorySegmentedPositionStore, InventoryDurableOperationState, InventoryStorageWriteStage } from "../src/storage-api.js";
+import { createInMemoryInventoryDurableStorage, createInMemoryInventorySegmentedPositionStore, InventoryDurableOperationState, InventoryStorageWriteStage, InventoryWorldRevisionConflictError } from "../src/storage-api.js";
 import { applyInventoryCommittedEvent, projectInventoryEvents } from "../src/projection.js";
 import {
   createInventoryIssueEvent,
@@ -77,7 +77,7 @@ describe("late historical repair", () => {
     const operation = vi.spyOn(storage, "readOperation").mockResolvedValueOnce(undefined).mockRejectedValue(probeError);
     /** Fail whichever source supplies the definitions, before authoring or replay. */
     const definitions = canonical ? vi.spyOn(storage, "readWorld").mockRejectedValue(planningError)
-      : vi.spyOn(storage, "readInventoryCatalogSnapshot").mockImplementation(() => { throw planningError; });
+      : vi.spyOn(storage, "readSegmentedStockHead").mockImplementation(() => { throw planningError; });
     /** A failed definition capture cannot invoke either application callback. */
     let callbacks = 0;
     try {
@@ -304,7 +304,7 @@ describe("late historical repair", () => {
       position: loosePosition("repair-genealogy", { lotId }), amount: one,
       traceabilityNode: { kind: InventoryTraceabilityNodeKind.Lot, itemId: "item-a", id: lotId },
     });
-    await inventory.stock.receive({ operationId: "genealogy-input", occurredAtEpochMs: time0,
+    const source = await inventory.stock.receive({ operationId: "genealogy-input", occurredAtEpochMs: time0,
       to: line("A").position, amount: one });
     const unrelated = await inventory.stock.receive({ operationId: "genealogy-unrelated", occurredAtEpochMs: time0,
       to: loosePosition("genealogy-unrelated"), amount: one });
@@ -325,7 +325,7 @@ describe("late historical repair", () => {
       action: InventoryTraceabilityRelationAction.Invalidate,
       invalidatesCreatedByEventId: creator.event.eventId,
     });
-    const relationKey = "dep:relation:" + inventoryTraceabilityRelationIdentity(
+    const relationKey = "relation:" + inventoryTraceabilityRelationIdentity(
       invalidation.kind, invalidation.from, invalidation.to,
     );
     expect(eventQuery.inventoryEventDependencyKeys(removal.event)).toContain(relationKey);
@@ -348,7 +348,8 @@ describe("late historical repair", () => {
       const before = storage.readSegmentedStockHead();
       const input: InventoryOnceHistoricalRepairInput = {
         operationId: "genealogy-followup", occurredAtEpochMs: time3, reason: "Retain an issue after the omitted conversion.",
-        assertions: [{ assertionId: "genealogy-followup-issue", assert: (plans) => plans.issue({
+        // An explicit anchor needs connected history, unlike a plain change to one balance.
+        assertions: [{ assertionId: "genealogy-followup-issue", afterEventId: source.event.eventId, assert: (plans) => plans.issue({
           occurredAtEpochMs: time2, from: line("A").position, amount: one,
         }) }],
       };
@@ -1434,9 +1435,10 @@ describe("late historical repair", () => {
             }
           }
           expect(bundleReturns).toBeGreaterThan(0);
-          // The external envelope adds its tail anchor provider key on the third read.
-          expect(bundleReturns).toBeLessThanOrEqual(external ? 3 : 2);
-          expect(query).toHaveBeenCalledTimes(external ? 3 : 2);
+          // One bounded read finds the anchor before the closure reads the bundle and any external tail provider.
+          expect(bundleReturns).toBeLessThanOrEqual(external ? 4 : 3);
+          // Each closure step that reaches a placement also checks it once for an out-of-order fact.
+          expect(query).toHaveBeenCalledTimes(external ? 7 : 5);
           expect(query.mock.calls.flatMap(([input]) => input.resourceKeys)).toContain("dep:anchored-to:" + lastId);
           if (child !== undefined) expect(loaded.has(child.event.eventId)).toBe(true);
         }
@@ -1648,6 +1650,55 @@ describe("late historical repair", () => {
     expect(retry).toEqual({ ...winner.result, replayed: true });
     expect((await inventory.read.positions({ itemId: "item-a", placementNodeIds: ["raced-receipt"] }))[0]?.measurements.primary.quantity)
       .toEqual(parseQuantity("1", "piece"));
+  });
+
+  it.each(["matching", "changed", "absent"] as const)("settles the last historical publication conflict from retained intent (%s)", async (outcome) => {
+    const storage = createInMemoryInventoryDurableStorage();
+    const inventory = createTestInventory(storage);
+    await inventory.stock.receive({
+      operationId: "contended-receipt", occurredAtEpochMs: time0,
+      to: loosePosition("contended-store"), amount: stockAmount("5", "piece"),
+    });
+    /** Repeat one command; only the peer may state another reason. */
+    const execute = (reason: string) => inventory.stock.recordHistorical({
+      operationId: "contended-repair", occurredAtEpochMs: time2, reason,
+      assertions: [{ assertionId: "contended-debit", assert: (plan) => plan.issue({
+        occurredAtEpochMs: time1, from: loosePosition("contended-store"), amount: stockAmount("1", "piece"),
+      }) }],
+    });
+    const commit = storage.commitSegmentedStockEvent.bind(storage);
+    /** Peer publications use the real commit and are not interrupted themselves. */
+    let publishingPeer = false;
+    /** Attempts that lost to a peer. */
+    let conflicts = 0;
+    vi.spyOn(storage, "commitSegmentedStockEvent").mockImplementation(async (input) => {
+      if (publishingPeer) return commit(input);
+      const before = storage.readSegmentedStockHead();
+      conflicts += 1;
+      publishingPeer = true;
+      if (conflicts === 8 && outcome !== "absent") {
+        await execute(outcome === "matching" ? "Record a missed debit." : "Record another debit.");
+      } else {
+        await inventory.stock.receive({
+          operationId: "contending-receipt-" + conflicts, occurredAtEpochMs: time1,
+          to: loosePosition("other-store"), amount: stockAmount("1", "piece"),
+        });
+      }
+      publishingPeer = false;
+      // The peer won after this caller checked for a retained operation, so its publication reports the conflict.
+      throw new InventoryWorldRevisionConflictError(before.worldRevision, storage.readSegmentedStockHead().worldRevision);
+    });
+    const command = execute("Record a missed debit.");
+    if (outcome === "matching") {
+      const retained = await command;
+      expect(retained.replayed).toBe(true);
+      expect(retained.receipt).toEqual((await storage.readOperation("contended-repair"))?.receipt);
+    } else {
+      await expect(command).rejects.toThrow(outcome === "changed" ? "changed intent" : "could not capture a stable revision");
+    }
+    expect(conflicts).toBe(8);
+    expect((await inventory.read.positions({ itemId: "item-a", placementNodeIds: ["contended-store"] }))[0]?.measurements.primary.quantity)
+      .toEqual(parseQuantity(outcome === "absent" ? "5" : "4", "piece"));
   });
 
   /** Dependency reads belong to the same retained-operation recovery as planning. */
@@ -2582,7 +2633,7 @@ describe("late historical repair", () => {
               amount: stockAmount("1", "piece"),
             }),
         });
-        expect(begin).toHaveBeenCalled();
+        expect(begin).not.toHaveBeenCalled();
       } finally {
         begin.mockRestore();
       }

@@ -435,6 +435,8 @@ describe("public retry and read capability parity", () => {
       to: { itemId: "item-b", placementNodeId: "store", lotId: "OTHER" }, amount: stockAmount("1", "piece"),
       lot: { expiresAtEpochMs: time3 } });
     const snapshot = await inventory.read.snapshot();
+    const head = storage.readSegmentedStockHead();
+    expect(storage.readInventoryCatalogSnapshot(head.catalogRoot)).toEqual((await storage.readWorld()).catalog);
     expect(snapshot.lots().map((lot) => lot.definition.itemId).sort()).toEqual(["item-a", "item-a", "item-b"]);
     const expected = snapshot.lots("item-a");
     expect(expected.map((lot) => lot.definition.lotId)).toEqual(["A", '"']);
@@ -444,9 +446,12 @@ describe("public retry and read capability parity", () => {
     /** Native listing must use the metadata reader while preserving the canonical order. */
     const listings = vi.spyOn(storage, "listSegmentedLots");
     const world = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Native lot listing read the complete world."));
+    expect(await inventory.read.stockOverview(["item-a"], time3)).toEqual(snapshot.stockOverview(["item-a"], time3));
+    expect(await inventory.read.datedPositions(["item-a"], time3)).toEqual(snapshot.datedPositions(["item-a"], time3));
     expect(await inventory.read.lots("item-a")).toEqual(expected);
     expect(await inventory.read.lots()).toEqual(snapshot.lots());
-    expect(listings.mock.calls).toEqual([["item-a"], [undefined]]);
+    expect(await inventory.read.lots("item-a", ["A", "A", "OTHER"])).toEqual([expected[0]]);
+    expect(listings).toHaveBeenCalledWith("item-a", ["A", "A", "OTHER"]);
     expect(world).not.toHaveBeenCalled();
   });
 
@@ -459,7 +464,7 @@ describe("public retry and read capability parity", () => {
       /** Supply predates the reservation. */
       occurredAtEpochMs: time0,
       /** Exact selected physical pool. */
-      to: loosePosition("store"),
+      to: loosePosition("store", { lotId: "selected" }),
       /** Availability must report all five real pieces. */
       amount: stockAmount("5", "piece"),
     });
@@ -578,8 +583,7 @@ describe("public retry and read capability parity", () => {
     expect(world).toHaveBeenCalledTimes(1);
     world.mockClear();
     expect(await createTestInventory(partial).read.scoped({ selector, atEpochMs: time2 })).toEqual(expectedScoped);
-    expect(world).toHaveBeenCalledTimes(1);
-    world.mockClear();
+    expect(world).not.toHaveBeenCalled();
     world.mockRejectedValue(new Error("Explicit-revision scoped availability read the whole world."));
     expect(await createTestInventory(partial).read.scoped({ selector: exactSelector, atEpochMs: time2 })).toEqual(expectedExact);
     expect(world).not.toHaveBeenCalled();
@@ -590,8 +594,18 @@ describe("public retry and read capability parity", () => {
       /** Adding the one missing reader makes the native capability set complete. */
       readPositionSegment: storage.readPositionSegment.bind(storage),
     };
-    expect(await createTestInventory(complete).read.availability(selector, time2)).toEqual(expected);
-    expect(positions).toHaveBeenCalled();
+    const reader = createTestInventory(complete).read;
+    expect((await inventory.read.itemWork("item-a")).reservations.map(row => row.reservationId)).toEqual(["availability-claim"]);
+    expect(await reader.availability(selector, time2)).toEqual(expected);
+    expect(positions).not.toHaveBeenCalled();
+    expect(await reader.summaryAndAvailability(selector, time2)).toEqual({
+      summary: await reader.summary(selector), availability: expected,
+    });
+    const lot = { selector: { ...selector, lotIds: ["selected"] }, atEpochMs: time2 };
+    const fromPools = await createTestInventory(partial).read.scoped(lot);
+    const pools = vi.spyOn(storage, "readSegmentedStockPool");
+    expect(await inventory.read.scoped(lot)).toEqual(fromPools);
+    expect(pools.mock.calls.map(([input]) => input.itemRevisionId)).toEqual(["item-a-v2"]);
     expect(world).not.toHaveBeenCalled();
   });
 

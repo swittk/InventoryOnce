@@ -1,12 +1,17 @@
+import type { InventoryOperationRead } from "./storage.js";
 import type { InventoryCatalogLookup } from "./catalog-lookup.js";
 import { inventoryCatalogBootstrapIsAvailable, prepareInventoryScopedCatalog, inventoryCatalogKeysForStockLines, inventoryCatalogKeysForEvents, type InventoryScopedCatalogContext } from "./scoped-catalog-context.js";
 import { InventoryCatalogRecordKind, InventoryCatalogRevisionConflictError, type InventoryCatalogKey } from "./keyed-catalog-contract.js";
 import { inventoryCatalogFromSnapshot, type InventoryCatalog } from "./catalog.js";
-import { commitInventoryOperation, resumeInventoryDurableOperation, type InventoryClock } from "./coordinator.js";
+import { commitInventoryOperation, replayInventoryOperation, resumeInventoryDurableOperation, type InventoryClock } from "./coordinator.js";
 import { directCountBalances, emptyInventoryCountBook, independentCountMovements, type InventoryCountEvidence, type InventoryCount, type InventoryCountBook, type InventoryCountBookResult, type InventoryCountOperation } from "./counts.js";
 import { assertInventoryEpochMilliseconds, InventoryEventKind, InventoryTraceabilityRelationAction, InventoryTraceabilityRelationKind, type InventoryCommittedEvent, type InventoryEventDraft } from "./events.js";
 import { loadInventoryHistoricalDependencies } from "./historical-dependencies.js";
-import { inventoryRevisionEventKey, inventoryRewrittenRevisionEventKey, type InventoryEventQuery } from "./event-query.js";
+import {
+  inventoryPlacementContentsKey, inventoryRevisionEventKey, inventoryRewrittenRevisionEventKey, inventorySerialEventKey,
+  inventoryTransferEventKey, type InventoryEventQuery,
+} from "./event-query.js";
+import { inventoryPositionHistoryKeys, inventoryPositionHistoryKey } from "./position-history.js";
 import { createInventoryCountBookDelta, type InventoryCountBookDelta } from "./integrity.js";
 import { inventorySerialIdentity, inventoryStockPositionIdentity, type InventoryMetadata, type InventoryStockPosition, type InventoryStockPositionKey } from "./model.js";
 import { inventoryPlacementAncestry } from "./placement.js";
@@ -28,7 +33,7 @@ export interface InventorySegmentedCountState {
 }
 
 /** Identities for one indexed count-state read. */
-export interface ReadInventorySegmentedCountStateInput {
+export interface ReadInventorySegmentedCountStateInput extends InventoryOperationRead {
   /** Count whose current row is required. */
   readonly countId: string;
   /** Lifecycle operation whose immutable intent is required. */
@@ -36,7 +41,7 @@ export interface ReadInventorySegmentedCountStateInput {
 }
 
 /** One head-bound count lifecycle publication, optionally changing stock. */
-export interface CommitInventorySegmentedCountOperationInput {
+export interface CommitInventorySegmentedCountOperationInput extends InventoryOperationRead {
   /** Captured versioned catalogue commitment used by the semantic count planner. */
   readonly catalogRoot: string;
   /** Configured genesis definitions while the catalogue root is empty and no journal record exists; eventless world revisions may already exist. */
@@ -57,8 +62,6 @@ export interface CommitInventorySegmentedCountOperationInput {
   readonly countDelta: InventoryCountBookDelta;
   /** Optional discrepancy event publishing together with count completion. */
   readonly event?: InventoryEventDraft;
-  /** Exact proposed discrepancy at absolute-count start, for adapter-owned cost preflight. */
-  readonly preflightEvent?: InventoryEventDraft;
 }
 
 /** Published count result without a materialized inventory world. */
@@ -92,10 +95,7 @@ export interface InventorySegmentedCountStorageCapability extends InventorySegme
   /**
    * Derive additional count metadata from this exact preflight without writing any durable state.
    * Returned fields belong to the adapter and must not replace the original declaration or core evidence.
-   * When metadata is returned, the core freezes it with event presence and every exact signed discrepancy effect.
-   * Reconciliation rejects a different discrepancy before publication; completion and record times are excluded.
-   * Once replay observes an applying or completed start, it reuses retained metadata without this hook.
-   * Concurrent fresh callers may prepare from earlier absent-operation reads after a peer retains its start.
+   * Price and exact signed effects publish in one frozen plan. Repair never reprices it.
    * This side-effect-free preparation does not promise at-most-once invocation across overlapping callers.
    */
   prepareSegmentedCountStart?(input: PrepareInventorySegmentedCountStartInput): InventorySegmentedResult<InventoryMetadata | undefined>;
@@ -107,7 +107,7 @@ export interface InventorySegmentedCountStorageCapability extends InventorySegme
    * Freeze and publish one count delta, optional stock event and receipt under the shared head.
    * Retain an immutable repair plan before any staged component becomes visible.
    * Exact retries resume that plan; changed intent fails. A stale head declines without writing.
-   * Adapter costing may inspect preflightEvent before freezing an absolute-count start.
+   * Absolute counts already include any derived cost in the completed row.
    */
   commitSegmentedCountOperation(input: CommitInventorySegmentedCountOperationInput): InventorySegmentedResult<CommitInventoryCountOperationResult | undefined>;
 }
@@ -154,8 +154,6 @@ export interface InventoryCountOperationPlan {
   readonly countId: string;
   /** Optional exact discrepancy produced by the existing count reducer. */
   readonly event?: InventoryEventDraft;
-  /** Optional absolute-start discrepancy for scoped costing preflight. */
-  readonly preflightEvent?: InventoryEventDraft;
 }
 
 /** Inputs for committing one existing count operation through optional indexed storage. */
@@ -233,10 +231,10 @@ export async function runInventoryCountOperation(
 ): Promise<CommitInventoryCountOperationResult | InventoryCountReconciliationPreview> {
   const { storage, operationId, countId, intentFingerprint, clock, deficitPolicy, plan } = input;
   /** Stop stale native or canonical preparation before repricing an already frozen start. */
-  const prepareStartMetadata = async (preparation: PrepareInventorySegmentedCountStartInput): Promise<InventoryMetadata | undefined> => {
+  const prepareStartMetadata = async (preparation: PrepareInventorySegmentedCountStartInput, capture?: InventoryOperationRead): Promise<InventoryMetadata | undefined> => {
     if (!inventoryStorageSupportsSegmentedCounts(storage) || storage.prepareSegmentedCountStart === undefined) return undefined;
     // The existing recovery handler checks exact intent and resumes the retained plan on either route.
-    if (await storage.readOperation(operationId) !== undefined) throw new InventoryCountScopeChangedError();
+    if (await storage.readOperation(operationId, capture) !== undefined) throw new InventoryCountScopeChangedError();
     return storage.prepareSegmentedCountStart(preparation);
   };
   if (inventoryStorageSupportsSegmentedCounts(storage)) {
@@ -245,20 +243,20 @@ export async function runInventoryCountOperation(
       if (retained === undefined) return undefined;
       if (mode === "preview") throw new Error(COUNT_PREVIEW_USED_OPERATION_MESSAGE);
       if (retained.intentFingerprint !== intentFingerprint) throw new Error("Inventory operationId was retried with changed intent.");
-      const receipt = await resumeInventoryDurableOperation(storage, operationId);
+      const { receipt, event } = await replayInventoryOperation(storage, retained);
       const state = await storage.readSegmentedCountState({ countId, operationId });
       if (state.count === undefined) throw new Error("Inventory count receipt references missing count.");
-      const completed = await storage.readOperation(operationId);
-      const event = completed?.event;
       return { receipt, count: state.count, ...(event === undefined ? {} : { event }), replayed: true };
     };
     let attempt = 0;
     for (; attempt < 8; attempt += 1) {
       // A peer may retain an eventless start between attempts without advancing the journal.
-      const retained = await replay(await storage.readOperation(operationId));
+      const capture: InventoryOperationRead = {};
+      const retained = await replay(await storage.readOperation(operationId, capture));
       if (retained !== undefined) return retained;
-      const head = await storage.readSegmentedStockHead();
-      const state = await storage.readSegmentedCountState({ countId, operationId });
+      const reader = capture.snapshot ?? storage;
+      const head = await reader.readSegmentedStockHead();
+      const state = await storage.readSegmentedCountState({ ...capture, countId, operationId });
       const book = inventorySegmentedCountBook(state);
       /** Only this declaration, count row and selected evidence contribute catalogue keys. */
       const keys = new Map<string, InventoryCatalogKey>();
@@ -274,6 +272,7 @@ export async function runInventoryCountOperation(
       let context: InventoryScopedCatalogContext;
       try {
         context = await prepareInventoryScopedCatalog({
+          ...capture,
           /** Resolve only definitions from this adapter's captured publication. */
           storage,
           /** Requested and retained count identities bound the catalogue closure. */
@@ -291,7 +290,9 @@ export async function runInventoryCountOperation(
         }
         const winner = await replay(concurrent);
         if (winner !== undefined) return winner;
-        // Without a retained operation, preserve the original bounded capture failure and attempt count.
+        // The attempt's own reader may refuse a root that a peer has just replaced. Plan again from a fresh read.
+        if (error instanceof InventoryCatalogRevisionConflictError) continue;
+        // Without a retained operation, preserve any other capture failure.
         throw error;
       }
       if (context.head.worldRevision !== head.worldRevision || context.head.recordSequence !== head.recordSequence) continue;
@@ -309,7 +310,7 @@ export async function runInventoryCountOperation(
           recordedAtEpochMs, recordSequence: head.recordSequence, book,
           /** Exact ancestry also validates an empty fallback position without materializing the forest. */
           placementAncestry: async (nodeId) => {
-            placementReader ??= Promise.resolve(storage.readPlacementSegment());
+            placementReader ??= Promise.resolve(reader.readPlacementSegment());
             return (await placementReader).ancestry(nodeId);
           },
           /** Freeze adapter-owned pricing from this exact accepted preflight. */
@@ -324,30 +325,33 @@ export async function runInventoryCountOperation(
             expectedRecordSequence: head.recordSequence,
             /** Retain the durable time selected for this attempt. */
             recordedAtEpochMs,
-          }),
+          }, capture),
           /** Count selection uses indexed signed positions and existing subtree postings. */
           positions: async (selector) => {
-            const segment = await storage.readPositionSegment();
+            const segment = await reader.readPositionSegment();
             const positions = await segment.queryPositions(selector);
             if (positions === undefined) throw new InventoryCountScopeUnavailableError();
             return positions;
           },
           /** Reconciliation and absolute preflight use the same revision and sequence fences. */
-          reconciliationEvidence: (count) => readCountEvidence(storage, context, count),
+          reconciliationEvidence: (count) => readCountEvidence(storage, context, count, reader),
         });
-        const currentHead = await storage.readSegmentedStockHead();
-        if (currentHead.worldRevision !== head.worldRevision || currentHead.recordSequence !== head.recordSequence) continue;
+        // Native writes check the captured head in readClaim and CAS. A preview has no write fence.
+        if (!capture.snapshot || mode === "preview") {
+          const currentHead = await storage.readSegmentedStockHead();
+          if (currentHead.worldRevision !== head.worldRevision || currentHead.recordSequence !== head.recordSequence) continue;
+        }
         // A preview stops after the same closing head check as a real write.
         if (mode === "preview") return await reconciliationPreview(storage, operationId, book, logical, head.worldRevision);
         const delta = createInventoryCountBookDelta(book, logical.countResult.book, operationId, countId);
         if (delta === undefined) throw new Error("A count lifecycle operation must retain its count delta.");
         publicationAttempted = true;
         const committed = await storage.commitSegmentedCountOperation({
+          ...capture,
           catalogRoot: head.catalogRoot, ...(context.initialCatalog === undefined ? {} : { initialCatalog: context.initialCatalog }), operationId, intentFingerprint, recordedAtEpochMs,
           expectedWorldRevision: head.worldRevision, expectedRecordSequence: head.recordSequence,
           deficitPolicy, countDelta: delta,
           ...(logical.event === undefined ? {} : { event: logical.event }),
-          ...(logical.preflightEvent === undefined ? {} : { preflightEvent: logical.preflightEvent }),
         });
         if (committed !== undefined) return committed;
         const afterDecline = await storage.readSegmentedStockHead();
@@ -439,13 +443,14 @@ export async function runInventoryCountOperation(
 async function readCountEvidence(
   storage: InventoryDurableStorage & InventorySegmentedCountStorageCapability,
   context: InventoryScopedCatalogContext,
-  count: InventoryCount
+  count: InventoryCount,
+  reader: Pick<InventorySegmentedStockPlanningCapability, "readPositionSegment" | "readPlacementSegment">
 ): Promise<InventoryCountEvidence> {
   const { selector, absolutePosition: exactPosition } = count;
   const { recordSequence } = context.head;
   const suffix = await independentCountSuffix(storage, count, recordSequence);
   if (suffix !== undefined) {
-    const segment = await storage.readPositionSegment();
+    const segment = await reader.readPositionSegment();
     let positions: readonly InventoryStockPosition[] | undefined;
     if (exactPosition === undefined) {
       positions = await segment.queryPositions(selector);
@@ -460,7 +465,19 @@ async function readCountEvidence(
           /** Retain the exact schema of every signed position, including unobserved lots. */
           ({ key }) => ({ position: key, itemRevisionId: key.itemRevisionId })
         ));
-        return { catalog: await context.catalogForKeys(keys), expectedByPosition };
+        const catalog = await context.catalogForKeys(keys);
+        if (selector.withinPlacementNodeIds === undefined) return { catalog, expectedByPosition };
+        // Current rows are already subtree-filtered. An observed zero-stock position
+        // can be absent from those rows, so validate every declared location as well.
+        const paths = new Map<string, readonly string[]>();
+        const placement = await reader.readPlacementSegment();
+        const nodes = new Set(count.observations.map(/** One ancestry read per observed node. */ ({ position }) => position.placementNodeId));
+        if (exactPosition) nodes.add(exactPosition.placementNodeId);
+        for (const id of nodes) if (id !== undefined) paths.set(id, await placement.ancestry(id));
+        return { catalog, expectedByPosition,
+          /** Only declared positions need an ancestry lookup during reconciliation. */
+          placement: (nodeId) => paths.get(nodeId)! };
+
       }
     }
   }
@@ -470,10 +487,15 @@ async function readCountEvidence(
   } catch (error) {
     // An edit can erase its entire delta or replace the original precision. Load the
     // connected envelopes, including removed assertions, before applying the observation cut.
-    if (!(error instanceof InventoryCountScopeUnavailableError) || selector.withinPlacementNodeIds !== undefined) throw error;
+    if (!(error instanceof InventoryCountScopeUnavailableError)) throw error;
+    // A child may have no declaration of its own. The revision postings also find
+    // erased and reparented stock before the historical forest is reconstructed.
+    const resourceKeys = [inventoryRevisionEventKey(count.itemRevisionId), inventoryRewrittenRevisionEventKey(count.itemRevisionId)];
+    for (const id of selector.withinPlacementNodeIds ?? [])
+      resourceKeys.push("dep:placement-definition:" + id, "dep:placement-edge:" + id);
     const component = await loadInventoryHistoricalDependencies({
       storage, projection: { lastRecordSequence: recordSequence }, seedEvents: [],
-      resourceKeys: [inventoryRevisionEventKey(count.itemRevisionId), inventoryRewrittenRevisionEventKey(count.itemRevisionId)],
+      resourceKeys,
     });
     if (component === undefined) throw new InventoryCountScopeChangedError();
     events = component;
@@ -488,24 +510,19 @@ async function independentCountSuffix(
   recordSequence: number
 ): Promise<readonly InventoryCommittedEvent[] | undefined> {
   const { selector, itemRevisionId, observedAtEpochMs, observedThroughRecordSequence: through } = count;
-  if (selector.withinPlacementNodeIds !== undefined || observedAtEpochMs === undefined || through === undefined ||
+  if (observedAtEpochMs === undefined || through === undefined ||
       storage.readInventoryOccurrenceBound === undefined) return undefined;
   const latest = await storage.readInventoryOccurrenceBound(recordSequence);
   /** Every retained fact already happened by the observation, so no suffix needs reversing. */
   const current = latest !== undefined && latest <= observedAtEpochMs;
   if (!current) {
-    if (through >= recordSequence) return undefined;
+    // Reversing a placement move requires the physical forest at observation time.
+    if (selector.withinPlacementNodeIds !== undefined || through >= recordSequence) return undefined;
     // Only the indexed suffix can be reversed. An earlier out-of-order fact requires historical replay.
     const prefix = await storage.readInventoryOccurrenceBound(through);
     if (prefix === undefined || prefix > observedAtEpochMs) return undefined;
   }
-  // Stored rows keep the digits of superseded facts. Replay takes them from the replacements,
-  // so even an edit with no numeric effect can leave a different decimal scale at the same head.
-  const rewritten = await storage.queryInventoryEventsByResourceKeys({
-    resourceKeys: [inventoryRewrittenRevisionEventKey(itemRevisionId)], limit: 1,
-  });
-  if (rewritten.throughRecordSequence !== recordSequence) throw new InventoryCountScopeChangedError();
-  if (rewritten.events.length) return undefined;
+  // Historical edits publish replay precision with the signed position, even for zero deltas.
   if (current) return [];
   // A correction in another item can move the time of an explicitly anchored assertion.
   const edits = await storage.queryInventoryEvents({
@@ -602,8 +619,8 @@ async function readScopedCountEvents({
   /** Serial dependencies follow the whole resource; loose funding remains an exact row. */
   function stockKey(position: InventoryStockPositionKey): string {
     return position.serialId === undefined
-      ? "dep:position:" + inventoryStockPositionIdentity(position)
-      : "dep:serial:" + inventorySerialIdentity(position.itemId, position.serialId);
+      ? inventoryPositionHistoryKey(inventoryStockPositionIdentity(position))
+      : inventorySerialEventKey(inventorySerialIdentity(position.itemId, position.serialId));
   }
   /** Activate a retained destination without recursively following its incoming routes. */
   function activateDestination(key: string): void {
@@ -617,6 +634,9 @@ async function readScopedCountEvents({
     requiredStockKeys.add(key);
     activateDestination(key);
     enqueueKey(key);
+    if (key.startsWith("position:")) {
+      for (const part of inventoryPositionHistoryKeys(key.slice("position:".length))) if (part !== key) enqueueKey(part);
+    }
     const transfers = waitingTransfersByStockKey.get(key);
     waitingTransfersByStockKey.delete(key);
     for (const transferId of transfers ?? []) enqueueTransfer(transferId);
@@ -638,7 +658,7 @@ async function readScopedCountEvents({
     if (includeContents && !descendantNodeIds.has(nodeId)) {
       descendantNodeIds.add(nodeId);
       pendingDescendantNodes.push(nodeId);
-      enqueueKey("dep:placement-contents:" + nodeId);
+      enqueueKey(inventoryPlacementContentsKey(nodeId));
     }
     if (!ancestorNodeIds.has(nodeId)) {
       ancestorNodeIds.add(nodeId);
@@ -651,7 +671,7 @@ async function readScopedCountEvents({
   function enqueueDescendantCarrier(identity: string): void {
     if (descendantCarrierSerials.has(identity)) return;
     descendantCarrierSerials.add(identity);
-    enqueueStockKey("dep:serial:" + identity);
+    enqueueStockKey(inventorySerialEventKey(identity));
     for (const nodeId of embodiedNodesBySerial.get(identity) ?? []) enqueueNode(nodeId, true);
   }
   /** The shared projector later decides exact membership at the physical observation cut. */
@@ -669,7 +689,7 @@ async function readScopedCountEvents({
     if (requiredTransferIds.has(transferId)) return;
     requiredTransferIds.add(transferId);
     pendingTransfers.push(transferId);
-    enqueueKey("dep:transfer:" + transferId);
+    enqueueKey(inventoryTransferEventKey(transferId));
   }
   /** Index each newly retained lifecycle stage so a later required row can activate the whole transfer. */
   function rememberTransfer(event: InventoryCommittedEvent): void {
@@ -713,7 +733,7 @@ async function readScopedCountEvents({
       if (nodes === undefined) embodiedNodesBySerial.set(identity, nodes = new Set());
       nodes.add(definition.nodeId);
       if (ancestorNodeIds.has(definition.nodeId)) {
-        enqueueStockKey("dep:serial:" + identity);
+        enqueueStockKey(inventorySerialEventKey(identity));
         enqueueSerialParents(identity);
       }
       if (descendantCarrierSerials.has(identity)) enqueueNode(definition.nodeId, true);
@@ -890,7 +910,7 @@ async function readScopedCountEvents({
         waitingParentNodesByNode.delete(nodeId);
         for (const parentNodeId of parents ?? []) enqueueNode(parentNodeId, false);
         for (const identity of embodiedSerialsByNode.get(nodeId) ?? []) {
-          enqueueStockKey("dep:serial:" + identity);
+          enqueueStockKey(inventorySerialEventKey(identity));
           enqueueSerialParents(identity);
         }
       }

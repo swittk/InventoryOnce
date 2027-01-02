@@ -319,6 +319,7 @@ describe("historical repair and event-query scale boundaries", () => {
 
   it("replans a raced indexed correction from a coherent head without repeating authoring", async () => {
     const { storage, inventory, rootEventId } = createHistoricalScaleWarehouse(8, "2");
+    const world = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Raced correction materialized the world."));
     const query = storage.queryInventoryEventsByResourceKeys.bind(storage);
     const intercepted = vi.spyOn(storage, "queryInventoryEventsByResourceKeys").mockImplementationOnce(async input => {
       const page = await query(input);
@@ -340,6 +341,7 @@ describe("historical repair and event-query scale boundaries", () => {
       expect(callbacks).toBe(1);
       expect(await storage.readOperation("reduce")).toBeUndefined();
     } finally {
+      world.mockRestore();
       intercepted.mockRestore();
     }
   });
@@ -385,7 +387,7 @@ describe("historical repair and event-query scale boundaries", () => {
     const originalHas = Set.prototype.has;
     const probe = vi.spyOn(Set.prototype, "has").mockImplementation(
       function (this: Set<unknown>, key: unknown): boolean {
-        if (typeof key === "string" && key.startsWith("dep:")) {
+        if (typeof key === "string" && /^(dep|event|position):/.test(key)) {
           dependencyChecks += 1;
         }
         return originalHas.call(this, key);
@@ -420,8 +422,8 @@ describe("historical repair and event-query scale boundaries", () => {
     } finally {
       probe.mockRestore();
     }
-    expect(affectedEventIds).toHaveLength(eventCount);
-    expect(new Set(affectedEventIds)).toEqual(new Set(events.map((event) => event.eventId)));
+    // Sharing a shelf does not change an earlier receipt whose stock was never short.
+    expect(affectedEventIds).toEqual([correctedRoot.eventId]);
     // Bounded indexed expansion costs O(events × their resource keys), not O(events²).
     expect(dependencyChecks).toBeLessThan(eventCount * 25);
     console.log(JSON.stringify({

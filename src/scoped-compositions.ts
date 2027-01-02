@@ -1,3 +1,4 @@
+import type { InventoryOperationRead } from "./storage.js";
 import type { InventoryCatalogLookup } from "./catalog-lookup.js";
 import { inventoryCatalogBootstrapIsAvailable, prepareInventoryScopedCatalog, inventoryStorageSupportsKeyedCatalog, type InventoryKeyedCatalogStorageCapability } from "./scoped-catalog-context.js";
 import { InventoryCatalogRecordKind, InventoryCatalogRevisionConflictError, type InventoryCatalogKey } from "./keyed-catalog-contract.js";
@@ -49,7 +50,7 @@ export interface PreparedInventoryCompositionOpen extends InventoryCompositionOp
 }
 
 /** Inputs for the shared composition preview and commit planner. */
-export interface PrepareInventoryCompositionOpenInput {
+export interface PrepareInventoryCompositionOpenInput extends InventoryOperationRead {
   /** Durable storage optionally exposing the exact metadata read. */
   readonly storage: InventoryDurableStorage;
   /** Configured catalogue allowed at genesis before any publication. */
@@ -84,6 +85,7 @@ export async function prepareInventoryCompositionOpen(input: PrepareInventoryCom
   }
   for (let attempt = 0; attempt < 8; attempt += 1) {
     const context = await prepareInventoryScopedCatalog({
+      ...(attempt === 0 && input.snapshot && { snapshot: input.snapshot }),
       storage, ...(input.catalog === undefined ? {} : { configuredCatalog: input.catalog }),
       keys: [
         { kind: InventoryCatalogRecordKind.PackagingRevision, id: command.from.packagingRevisionId },

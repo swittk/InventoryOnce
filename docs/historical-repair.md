@@ -39,7 +39,7 @@ if (!plan.valid) {
 }
 ```
 
-A valid plan exposes the exact uncommitted correction event, the published world revision used for planning, affected event identities, affected whereabouts cohorts, and any newly exposed historical deficit intervals. `stock.correct` recalculates the plan against the current published revision before committing.
+A valid plan exposes the exact uncommitted correction event, the published world revision used for planning, affected event identities (the edited facts and movements whose stock coverage changed), affected whereabouts cohorts, and any newly exposed historical deficit intervals. `stock.correct` recalculates the plan against the current published revision before committing.
 
 New correction events retain their full replacement assertion. That lets later historical repair recompute effective history rather than stacking a stale current-state delta. Every retained correction uses the one current format: a complete replacement assertion or explicit `null` for an omitted physical event.
 

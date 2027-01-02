@@ -191,16 +191,8 @@ export function zeroInventoryMeasurements(
 export function inventoryMeasurementsAreZero(
   value: InventoryMeasurementVector,
 ): boolean {
-  if (!quantityEq(
-    value.primary.quantity,
-    zeroQuantity(value.primary.quantity.unit, value.primary.quantity.decimals),
-  )) return false;
-  for (const measured of value.independent) {
-    if (!quantityEq(
-      measured.quantity,
-      zeroQuantity(measured.quantity.unit, measured.quantity.decimals),
-    )) return false;
-  }
+  if (value.primary.quantity.amountMinor !== 0) return false;
+  for (const { quantity } of value.independent) if (quantity.amountMinor !== 0) return false;
   return true;
 }
 

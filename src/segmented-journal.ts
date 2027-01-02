@@ -1,4 +1,13 @@
 import { extendInventoryOccurrenceBound } from "./stock-age.js";
+import {
+  inventoryEventPositionMovements,
+  combinePositionHistoryKeys,
+  inventoryPositionHistoryKeys,
+  type InventoryPositionHistoryEntry,
+  type InventoryPositionHistoryPage,
+  type InventoryPositionHistoryQuery,
+  type InventoryPositionMovement,
+} from "./position-history.js";
 import { inventoryEventWhereaboutsMembership } from "./whereabouts-membership.js";
 import { inventoryIntentFingerprint } from "./canonical.js";
 import { inventorySha256 } from "./digest.js";
@@ -14,6 +23,9 @@ import {
 } from "./sparse-record.js";
 import {
   createInventoryEventPage,
+  inventoryEventTimeKeys,
+  inventoryEventDayKeys,
+  inventoryDisplacedEventKeys,
   inventoryEventDependencyIndexKeys,
   inventoryEventEffectiveKinds,
   inventoryEventMatchesQuery,
@@ -81,6 +93,8 @@ export interface InventorySegmentedEventJournalReader {
 export interface InventorySegmentedEventResourceQuery {
   /** Non-empty domain-separated keys from inventoryEventResourceKeys and inventoryEventDependencyIndexKeys. */
   readonly resourceKeys: readonly string[];
+  /** Entries already delivered to this dependency traversal at the same journal cut. */
+  readonly knownRecordSequences?: ReadonlySet<number>;
   /** Stable pagination cursor. */
   readonly afterRecordSequence?: number;
   /** Maximum events returned; defaults/caps at 1,000. */
@@ -177,6 +191,8 @@ export class InMemoryInventorySegmentedEventJournal
   private readonly sequencesByResourceKey = new Map<string, number[]>();
   /** Top-level/embedded assertion kind -> ordered durable envelope sequences. */
   private readonly sequencesByKind = new Map<InventoryEventKind, number[]>();
+  /** Compact movements of queried events, so an event with many positions is expanded once. */
+  private readonly movementsByEvent = new WeakMap<InventoryCommittedEvent, ReadonlyMap<string, InventoryPositionMovement>>();
   /** Corrected retained root -> every correction sequence. */
   private readonly sequencesByCorrectionRoot = new Map<string, number[]>();
   /** Active embedded assertion -> its public/dependency resource index keys. */
@@ -184,6 +200,10 @@ export class InMemoryInventorySegmentedEventJournal
     string,
     readonly string[]
   >();
+  /** Span of all retained physical times, including embedded facts. */
+  private readonly occurredRange = { first: Infinity, last: -Infinity };
+  /** Span of durable record times, which need not increase on a new writer. */
+  private readonly recordedRange = { first: Infinity, last: -Infinity };
   /** Highest appended sequence. */
   private lastSequence = 0;
   /** Upper physical time bound for each contiguous prefix, including the empty prefix. */
@@ -266,7 +286,16 @@ export class InMemoryInventorySegmentedEventJournal
     }
     /** Each conjunctive filter owns an ordered union of already retained posting lists. */
     const candidateGroups: (readonly number[])[][] = [];
-    for (const resourceKeys of inventoryEventQueryResourceKeyGroups(query)) {
+    const groups = [...inventoryEventQueryResourceKeyGroups(query)];
+    for (const recorded of [false, true]) {
+      const from = recorded ? query.recordedFromEpochMs : query.occurredFromEpochMs;
+      const through = recorded ? query.recordedThroughEpochMs : query.occurredThroughEpochMs;
+      if (from === undefined && through === undefined) continue;
+      const range = recorded ? this.recordedRange : this.occurredRange;
+      const keys = inventoryEventDayKeys(Math.max(range.first, from ?? range.first), Math.min(range.last, through ?? range.last), recorded);
+      groups.push(new Set(keys));
+    }
+    for (const resourceKeys of groups) {
       /** Alternative keys in one public dimension share this candidate group. */
       const postings: (readonly number[])[] = [];
       for (const key of resourceKeys) {
@@ -447,6 +476,7 @@ export class InMemoryInventorySegmentedEventJournal
         step: 1,
       },
     })) {
+      if (input.knownRecordSequences?.has(sequence)) continue;
       ordered.push(sequence);
       if (ordered.length > limit) break;
     }
@@ -470,6 +500,28 @@ export class InMemoryInventorySegmentedEventJournal
               events[events.length - 1]!.recordSequence,
           }
         : {}),
+    };
+  }
+
+  /** Read compact movements from the same posting list as historical replay. */
+  queryPositionHistory({
+    positionId, afterRecordSequence, throughRecordSequence = this.lastSequence,
+  }: InventoryPositionHistoryQuery): InventoryPositionHistoryPage {
+    const page = this.queryEventsByResourceKeys({
+      resourceKeys: inventoryPositionHistoryKeys(positionId), afterRecordSequence,
+    });
+    const entries: InventoryPositionHistoryEntry[] = [];
+    for (const event of page.events) {
+      const { recordSequence } = event;
+      if (recordSequence > throughRecordSequence) return { publishedRecordSequence: this.lastSequence, entries };
+      let movements = this.movementsByEvent.get(event);
+      if (movements === undefined) this.movementsByEvent.set(event, movements = inventoryEventPositionMovements(event));
+      const movement = movements.get(positionId);
+      entries.push(movement === undefined ? { recordSequence, event } : { recordSequence, movement });
+    }
+    return {
+      publishedRecordSequence: this.lastSequence, entries,
+      ...(page.nextAfterRecordSequence === undefined ? {} : { nextAfterRecordSequence: page.nextAfterRecordSequence }),
     };
   }
 
@@ -537,6 +589,13 @@ export class InMemoryInventorySegmentedEventJournal
       this.secondaryRootSum + prepared.leaf.secondary
     );
     this.occurrenceBounds.push(extendInventoryOccurrenceBound(this.occurrenceBounds[this.lastSequence]!, retained));
+    this.occurredRange.last = this.occurrenceBounds[retained.recordSequence]!;
+    this.occurredRange.first = Math.min(this.occurredRange.first, retained.occurredAtEpochMs,
+      retained.correctionReplacement?.occurredAtEpochMs ?? Infinity);
+    for (const assertion of retained.historicalRepair?.assertions ?? [])
+      this.occurredRange.first = Math.min(this.occurredRange.first, assertion.event.occurredAtEpochMs);
+    this.recordedRange.first = Math.min(this.recordedRange.first, retained.recordedAtEpochMs);
+    this.recordedRange.last = Math.max(this.recordedRange.last, retained.recordedAtEpochMs);
     this.lastSequence = retained.recordSequence;
   }
 
@@ -571,6 +630,8 @@ export class InMemoryInventorySegmentedEventJournal
     /** The retained ordinary root also contributes its direct cohort evidence. */
     let correctedRoot: InventoryCommittedEvent | undefined;
     const resourceKeys = new Set([
+      "identity:event:" + retained.eventId,
+      ...inventoryEventTimeKeys(retained.recordedAtEpochMs, true),
       ...inventoryEventResourceKeys(retained),
       ...inventoryEventDependencyIndexKeys(retained),
     ]);
@@ -604,6 +665,10 @@ export class InMemoryInventorySegmentedEventJournal
           `Segmented journal correction must supersede '${currentCorrection}'.`
         );
       }
+      // The superseding edit must also invalidate its predecessor in the old reporting window.
+      const prior = currentCorrection === undefined ? undefined : this.eventsById.get(currentCorrection);
+      if (prior?.correctionReplacement)
+        for (const key of inventoryEventTimeKeys(prior.correctionReplacement.occurredAtEpochMs)) resourceKeys.add(key);
       for (const key of [
         ...inventoryEventResourceKeys(corrected),
         ...inventoryEventDependencyIndexKeys(corrected),
@@ -663,6 +728,14 @@ export class InMemoryInventorySegmentedEventJournal
       }
     }
 
+    for (const key of inventoryDisplacedEventKeys({
+      event: retained, occurrenceBound: this.occurrenceBounds[this.lastSequence]!,
+      ...(correctedRoot === undefined ? {} : {
+        root: { event: correctedRoot, occurrenceBound: this.occurrenceBounds[correctedRoot.recordSequence - 1]! },
+      }),
+    })) resourceKeys.add(key);
+
+    if (retained.correction || retained.historicalRepair) combinePositionHistoryKeys(resourceKeys);
     const kinds = inventoryEventEffectiveKinds(retained);
     return {
       retained,

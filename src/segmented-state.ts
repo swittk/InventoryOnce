@@ -1,3 +1,4 @@
+import type { InventoryOperationRead } from "./storage.js";
 import { readInventoryPublishedSegment } from "./segment-snapshot.js";
 import type { InventoryPlacementGenealogyRole } from "./scoped-transformation-admission.js";
 import type { InMemoryInventorySegmentedPlacementStore } from "./segmented-placement.js";
@@ -13,6 +14,7 @@ import {
   inventoryMeasurementsAreZero,
   inventoryMeasurementsFingerprint,
   nonNegativeInventoryMeasurements,
+  subtractInventoryMeasurements,
   zeroInventoryMeasurements,
 } from "./measurements.js";
 import { InventoryDeficitPolicy } from "./projection.js";
@@ -83,7 +85,7 @@ export interface ApplyInventorySegmentedStockEffectsInput {
 }
 
 /** Inputs for one adapter-native stock or direct-contents event commit. */
-export interface CommitInventorySegmentedStockEventInput {
+export interface CommitInventorySegmentedStockEventInput extends InventoryOperationRead {
   /** Captured versioned catalogue commitment used by the scoped event builder. */
   readonly catalogRoot: string;
   /** Complete configured definitions while both the durable catalogue and event journal remain empty. */
@@ -102,6 +104,15 @@ export interface CommitInventorySegmentedStockEventInput {
   readonly deficitPolicy: InventoryDeficitPolicy;
   /** Domain-validated stock or direct-contents placement event draft. */
   readonly event: InventoryEventDraft;
+  /** Borrowed evidence for optional historical projections. Never part of durable intent. */
+  readonly history?: {
+    /** Connected component, or only the retained edited assertions for a balance comparison. */
+    readonly events: readonly InventoryCommittedEvent[];
+    /** Present for a balance comparison. Load later dependencies from this exclusive lower bound. */
+    readonly afterRecordSequence?: number;
+  };
+  /** Only a retained definition changed. The physical movement is identical. */
+  readonly metadataOnlyCorrection?: true;
   /** Planner-owned genealogy context, independent of application event metadata. */
   readonly placementGenealogyRole?: InventoryPlacementGenealogyRole;
 }
@@ -248,6 +259,8 @@ export interface InventorySegmentedPositionReader {
   positionsByPlacement(
     placementNodeId: string
   ): InventorySegmentedResult<readonly InventoryStockPosition[]>;
+  /** Read live detached and missing rows, optionally by exact last placement. */
+  whereaboutsPositions?(placementNodeIds?: readonly string[]): InventorySegmentedResult<readonly InventoryStockPosition[]>;
   /**
    * Execute one direct-position selector using adapter-native indexes.
    * Return undefined when the selector needs placement ancestry unavailable to this segment.
@@ -404,6 +417,8 @@ export class InMemoryInventorySegmentedPositionStore
     string,
     InventorySegmentedCompactMembership
   >();
+  /** Last direct placement of each live detached or missing position. */
+  private readonly unresolvedByLastPlacement = new Map<string, Set<string>>();
   /** Whereabouts lifecycle -> compact exact position membership. */
   private readonly positionIdsByWhereaboutsId = new Map<
     string,
@@ -514,6 +529,14 @@ export class InMemoryInventorySegmentedPositionStore
     return this.positionsForIds(
       this.positionIdsByPlacementNodeId.get(placementNodeId)
     );
+  }
+
+  /** Union only the last-placement buckets requested by this current whereabouts query. */
+  whereaboutsPositions(placementNodeIds?: readonly string[]): readonly InventoryStockPosition[] {
+    const ids = new Set<string>();
+    for (const node of placementNodeIds ?? this.unresolvedByLastPlacement.keys())
+      for (const id of this.unresolvedByLastPlacement.get(node) ?? []) ids.add(id);
+    return this.positionsForIds(ids);
   }
 
   /** Execute one direct-position selector from the narrowest retained adapter index. */
@@ -868,6 +891,14 @@ export class InMemoryInventorySegmentedPositionStore
         if (previousPrimary <= 0) positiveLayerStarts.set(positionId, input.event.occurredAtEpochMs);
       }
     }
+    // Match the canonical projection when an edit replaces precision without moving stock.
+    for (const row of input.event.historicalImpact?.restatedPositions ?? []) {
+      const id = inventoryStockPositionIdentity(row.key);
+      const current = nextRows.has(id) ? nextRows.get(id) : this.positions.get(id);
+      if (!current || !inventoryMeasurementsAreZero(subtractInventoryMeasurements(current.measurements, row.measurements)))
+        throw new Error("Historical precision differs from physical stock.");
+      nextRows.set(id, row);
+    }
     for (const override of input.event.positiveLayerProvenanceOverrides ?? []) {
       const positionId = inventoryStockPositionIdentity(override.position);
       const position = nextRows.has(positionId) ? nextRows.get(positionId) : this.positions.get(positionId);
@@ -1018,6 +1049,8 @@ export class InMemoryInventorySegmentedPositionStore
       position.key.dispositionAuthorityId,
       positionId
     );
+    if (position.key.whereaboutsId !== undefined)
+      addIndexMembership(this.unresolvedByLastPlacement, position.key.lastPlacementNodeId ?? "", positionId);
     addOptionalCompactIndexMembership(
       this.positionIdsByWhereaboutsId,
       position.key.whereaboutsId,
@@ -1111,6 +1144,8 @@ export class InMemoryInventorySegmentedPositionStore
       position.key.dispositionAuthorityId,
       positionId
     );
+    if (position.key.whereaboutsId !== undefined)
+      removeIndexMembership(this.unresolvedByLastPlacement, position.key.lastPlacementNodeId ?? "", positionId);
     removeOptionalCompactIndexMembership(
       this.positionIdsByWhereaboutsId,
       position.key.whereaboutsId,

@@ -1,12 +1,11 @@
-import type { InventoryCatalog } from "./catalog.js";
+import type { InventoryCatalogLookup } from "./catalog-lookup.js";
 import {
   inventoryIntentFingerprint,
   inventoryMetadataFingerprint,
 } from "./canonical.js";
 import { inventoryEventIdForOperation, type InventoryCommandHeader } from "./commands.js";
-import {
-  createInventoryProjectionDelta,
-} from "./corrections.js";
+import { createInventoryProjectionDelta } from "./corrections.js";
+import { inventoryLotDefinitionFingerprint } from "./historical-balance.js";
 import {
   InventoryEventKind,
   defineInventoryEvent,
@@ -15,13 +14,13 @@ import {
   type InventoryHistoricalEmbodimentRetirement,
 } from "./events.js";
 import {
+  InventoryHistoricalReplayConflictError,
   replayInventoryHistoricalScenario,
-  type InventoryHistoricalReplayResult,
+  type InventoryHistoricalOutcome,
   type InventoryHistoricalSource,
 } from "./historical-replay.js";
 import {
   inventorySerialIdentity,
-  type InventoryLotDefinition,
   type InventoryPlacementNodeDefinition,
 } from "./model.js";
 import { InventoryDeficitPolicy, type InventoryProjectionState } from "./projection.js";
@@ -30,7 +29,7 @@ import { inventorySparseRecordValue } from "./sparse-record.js";
 /** Inputs for one append-only atomic late-history repair envelope. */
 export type CreateInventoryHistoricalRepairInput = InventoryCommandHeader & InventoryHistoricalSource & {
   /** Frozen catalogue used to validate every embedded ordinary assertion. */
-  readonly catalog: InventoryCatalog;
+  readonly catalog: InventoryCatalogLookup;
   /** Durable time this system learns the embedded earlier assertions. */
   readonly recordedAtEpochMs: number;
   /** New ordinary historical assertions with stable identities and optional anchors. */
@@ -39,12 +38,10 @@ export type CreateInventoryHistoricalRepairInput = InventoryCommandHeader & Inve
   readonly omittedAssertionIds?: readonly string[];
 };
 
-/** Complete uncommitted repair event plus the desired replay used to derive it. */
+/** Complete uncommitted repair event. */
 export interface InventoryHistoricalRepairEventPlan {
   /** Exact event draft ready for the ordinary durable coordinator. */
   readonly event: InventoryEventDraft;
-  /** Desired effective projection and typed impact behind the event delta. */
-  readonly replay: InventoryHistoricalReplayResult;
 }
 
 /** Typed planning error for v1 historical assertions that would mutate metadata masters. */
@@ -73,34 +70,9 @@ export function createInventoryHistoricalRepairEvent(
   ) {
     throw new Error("Historical repair must add or omit at least one assertion.");
   }
-  const replay = replayInventoryHistoricalScenario({
-    catalog: input.catalog,
-    deficitPolicy,
-    assertions: input.assertions.map(
-      /** Bind assertion order and the proposed next durable envelope sequence. */
-      (assertion, assertionOrder) => ({
-        assertion,
-        recordedAtEpochMs: input.recordedAtEpochMs,
-        durableOrder: input.projection.lastRecordSequence + 1,
-        assertionOrder,
-      })
-    ),
-    omittedAssertionIds: input.omittedAssertionIds ?? [],
-    ...(input.historyEvents !== undefined
-      ? { projection: input.projection, sourceEvents: input.historyEvents }
-      : { projection: input.projection }),
-  });
-  assertHistoricalRepairMetadataIsAdditive(
-    replay.actualProjection,
-    replay.projection
-  );
-  const delta = createInventoryProjectionDelta(
-    replay.actualProjection,
-    replay.projection,
-    replay.actualTraceability
-  );
-  /** Use the accepted final lifetime owner, which may differ from the signs or net of an assertion. */
-  const embodimentRetirements = historicalRepairEmbodimentRetirements(input.assertions, replay.projection);
+  if (input.replayed instanceof InventoryHistoricalReplayConflictError) throw input.replayed;
+  const { delta, impact, embodimentRetirements } = input.replayed === undefined
+    ? replayHistoricalRepair(input, deficitPolicy) : { ...input.replayed, embodimentRetirements: [] };
   const event = defineInventoryEvent({
     catalog: input.catalog,
     event: {
@@ -131,11 +103,46 @@ export function createInventoryHistoricalRepairEvent(
         omittedAssertionIds: input.omittedAssertionIds ?? [],
         ...(embodimentRetirements.length === 0 ? {} : { embodimentRetirements }),
       },
-      historicalImpact: replay.impact,
+      historicalImpact: delta.restatedPositions.length
+        ? { ...impact, restatedPositions: delta.restatedPositions }
+        : impact,
       ...(input.metadata === undefined ? {} : { metadata: input.metadata }),
     },
   });
-  return { event, replay };
+  return { event };
+}
+
+/** Replay connected history and prove that the repair leaves metadata masters unchanged. */
+function replayHistoricalRepair(
+  input: CreateInventoryHistoricalRepairInput,
+  deficitPolicy: InventoryDeficitPolicy,
+): InventoryHistoricalOutcome & {
+  /** Final lifetime owners, which may differ from the signs or net of an assertion. */
+  readonly embodimentRetirements: readonly InventoryHistoricalEmbodimentRetirement[];
+} {
+  const replay = replayInventoryHistoricalScenario({
+    catalog: input.catalog,
+    deficitPolicy,
+    assertions: input.assertions.map(
+      /** Bind assertion order and the proposed next durable envelope sequence. */
+      (assertion, assertionOrder) => ({
+        assertion,
+        recordedAtEpochMs: input.recordedAtEpochMs,
+        durableOrder: input.projection.lastRecordSequence + 1,
+        assertionOrder,
+      })
+    ),
+    omittedAssertionIds: input.omittedAssertionIds ?? [],
+    ...(input.historyEvents !== undefined
+      ? { projection: input.projection, sourceEvents: input.historyEvents }
+      : { projection: input.projection }),
+  });
+  assertHistoricalRepairMetadataIsAdditive(replay.actualProjection, replay.projection);
+  return {
+    delta: createInventoryProjectionDelta(replay.actualProjection, replay.projection, replay.actualTraceability),
+    impact: replay.impact,
+    embodimentRetirements: historicalRepairEmbodimentRetirements(input.assertions, replay.projection),
+  };
 }
 
 /** Read exact final retirement owners from the already-accepted replay using only authored serial keys. */
@@ -175,7 +182,7 @@ function assertHistoricalRepairMetadataIsAdditive(
     !historicalRepairMetadataRowsMatch(
       actual.lots,
       desired.lots,
-      historicalRepairLotDefinitionFingerprint
+      inventoryLotDefinitionFingerprint
     ) ||
     !historicalRepairMetadataRowsMatch(
       actual.placementNodes,
@@ -217,19 +224,6 @@ function historicalRepairMetadataRowsMatch<
     }
   }
   return true;
-}
-
-/** Stable lot master identity and values, including canonical nested metadata. */
-function historicalRepairLotDefinitionFingerprint(
-  definition: InventoryLotDefinition
-): string {
-  return inventoryIntentFingerprint([
-    definition.itemId,
-    definition.lotId,
-    definition.manufacturedAtEpochMs ?? null,
-    definition.expiresAtEpochMs ?? null,
-    inventoryMetadataFingerprint(definition.metadata),
-  ]);
 }
 
 /** Stable node master identity, policy, embodiment and nested metadata. */

@@ -99,7 +99,10 @@ export class InventoryOnceImmutableStatePlanStore<Row, Roots> {
   async put(
     plan: InventoryOnceStatePlan<Row, Roots>,
     capturePrevious?: CapturePrevious<Row>,
-  ): Promise<InventoryOnceImmutableBlobReference> {
+  ): Promise<InventoryOnceImmutableBlobReference & {
+    /** The exact single page just persisted, for immediate application by its own writer. */
+    readonly inline?: InventoryOnceStatePlan<Row, Roots> & InventoryOnceStatePlanPage<Row>;
+  }> {
     /** Capture input membership before any page writer can yield; row values are immutable. */
     const rows = plan.rows.slice();
     /** Retain the original published roots along with the selected row membership. */
@@ -108,6 +111,8 @@ export class InventoryOnceImmutableStatePlanStore<Row, Roots> {
     let rowCount = 0;
     /** Page references are appended only after their complete immutable writes succeed. */
     const pages: InventoryOnceStatePlanPageReference[] = [];
+    // Never retain a growing list of page bodies or wide before-images for large publications.
+    let single: InventoryOnceStatePlanPage<Row> | undefined;
     for await (const { page, bytes } of inventoryOnceStatePlanPages(rows, INVENTORY_ONCE_STATE_PLAN_PAGE_TARGET_BYTES, capturePrevious)) {
       if (!page.rows.length) continue;
       // Two independently valid wide facts need not fit the serializer together.
@@ -119,6 +124,7 @@ export class InventoryOnceImmutableStatePlanStore<Row, Roots> {
         const { blobId } = await this.blobs.put('published-state-plan-page-v1', page);
         pages.push({ blobId, rowCount: page.rows.length });
       }
+      single = pages.length === 1 && bytes <= INVENTORY_ONCE_STATE_PLAN_PAGE_TARGET_BYTES ? page : undefined;
       rowCount += page.rows.length;
     }
     const manifest: InventoryOnceStatePlanManifest<Roots> = {
@@ -126,7 +132,8 @@ export class InventoryOnceImmutableStatePlanStore<Row, Roots> {
       pages,
       rowCount,
     };
-    return this.blobs.put('published-state-plan-v1', manifest);
+    const reference = await this.blobs.put('published-state-plan-v1', manifest);
+    return single ? { ...reference, inline: { roots, ...single } } : reference;
   }
 
   /** Read roots and the complete ordered page list without loading any repair rows. */

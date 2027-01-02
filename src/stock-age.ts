@@ -106,8 +106,8 @@ export function inventoryConservedArrivalCanSettleDeficit(
 }
 
 /** Decide when a filtered history can retain the conserved route without its source FIFO age. */
-function inventoryReplayCanOmitConservedSourceAge(
-  event: InventoryCommittedEvent,
+export function inventoryReplayCanOmitConservedSourceAge(
+  event: Pick<InventoryCommittedEvent, "kind" | "transferLifecycle">,
   replay: InventoryStockAgeReplay | undefined,
   serialId: string | undefined,
 ): boolean {

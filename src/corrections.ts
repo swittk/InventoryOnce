@@ -1,5 +1,5 @@
 import { compareInventoryIdentityText } from "./ordering.js";
-import type { InventoryCatalog } from "./catalog.js";
+import type { InventoryCatalogLookup } from "./catalog-lookup.js";
 import { inventoryIntentFingerprint } from "./canonical.js";
 import {
   inventoryEventIdForOperation,
@@ -15,6 +15,7 @@ import {
   type InventoryTraceabilityRelationChange,
 } from "./events.js";
 import {
+  addInventoryMeasurements,
   inventoryMeasurementsAreZero,
   inventoryMeasurementsFingerprint,
   subtractInventoryMeasurements,
@@ -38,12 +39,16 @@ import {
   type InventoryTraceabilityState,
 } from "./traceability.js";
 import { inventorySparseRecordValue } from "./sparse-record.js";
-import { replayInventoryHistoricalScenario, type InventoryHistoricalSource } from "./historical-replay.js";
+import {
+  InventoryHistoricalReplayConflictError,
+  replayInventoryHistoricalScenario,
+  type InventoryHistoricalSource,
+} from "./historical-replay.js";
 
 /** Inputs for replacing one retained event assertion without deleting/revising history. */
 export type CreateInventoryCorrectionInput = InventoryCommandHeader & InventoryHistoricalSource & {
   /** Frozen catalogue used to validate original replacement semantics. */
-  readonly catalog: InventoryCatalog;
+  readonly catalog: InventoryCatalogLookup;
   /** Earlier committed event whose current meaning is wrong/incomplete. */
   readonly correctsEventId: string;
   /** Fully declarative replacement event, or omission when the root assertion never happened. */
@@ -145,22 +150,26 @@ export function createInventoryCorrectionEvent(
       "Inventory correction replacement cannot occur after the retained root event was durably recorded."
     );
   }
-  const replay = replayInventoryHistoricalScenario({
-    catalog: input.catalog,
-    deficitPolicy,
-    rootReplacement: {
-      rootEventId: original.eventId,
-      ...(replacement === undefined ? {} : { replacement }),
-    },
-    ...(input.historyEvents !== undefined
-      ? { projection: input.projection, sourceEvents: input.historyEvents }
-      : { projection: input.projection }),
-  });
-  const delta = createInventoryProjectionDelta(
-    replay.actualProjection,
-    replay.projection,
-    replay.actualTraceability
-  );
+  if (input.replayed instanceof InventoryHistoricalReplayConflictError) throw input.replayed;
+  let outcome = input.replayed;
+  if (outcome === undefined) {
+    const replay = replayInventoryHistoricalScenario({
+      catalog: input.catalog,
+      deficitPolicy,
+      rootReplacement: {
+        rootEventId: original.eventId,
+        ...(replacement === undefined ? {} : { replacement }),
+      },
+      ...(input.historyEvents !== undefined
+        ? { projection: input.projection, sourceEvents: input.historyEvents }
+        : { projection: input.projection }),
+    });
+    outcome = {
+      delta: createInventoryProjectionDelta(replay.actualProjection, replay.projection, replay.actualTraceability),
+      impact: replay.impact,
+    };
+  }
+  const { delta, impact } = outcome;
   const sourcePartyId = input.sourcePartyId ?? replacement?.sourcePartyId;
   const destinationPartyId =
     input.destinationPartyId ?? replacement?.destinationPartyId;
@@ -193,7 +202,9 @@ export function createInventoryCorrectionEvent(
           : { supersedesCorrectionEventId: currentCorrectionEventId }),
       },
       correctionReplacement: replacement ?? null,
-      historicalImpact: replay.impact,
+      historicalImpact: delta.restatedPositions.length
+        ? { ...impact, restatedPositions: delta.restatedPositions }
+        : impact,
       metadata: {
         ...(input.metadata ?? {}),
         correctedKind: original.kind,
@@ -212,6 +223,8 @@ export function createInventoryCorrectionEvent(
 
 /** Complete current-projection delta shared by correction and historical-repair envelopes. */
 export interface InventoryProjectionDelta {
+  /** Selected balances whose decimal precision the signed delta cannot reproduce. */
+  readonly restatedPositions: readonly InventoryStockPosition[];
   /** Signed current stock delta from actual to desired projection. */
   readonly stockEffects: readonly InventoryStockEffect[];
   /** Exact FIFO layer provenance replacements for touched current positions. */
@@ -222,18 +235,19 @@ export interface InventoryProjectionDelta {
   readonly traceabilityChanges: readonly InventoryTraceabilityRelationChange[];
 }
 
+/** Current state compared by one historical edit. Selected balances have no topology or graph of their own. */
+export type InventoryProjectionDeltaState = Pick<InventoryProjectionState,
+  "positions" | "positiveLayerStartedAtEpochMsByPositionId" | "placement" | "placementNodes" | "traceability">;
+
 /** Derive one exact current-state delta without mutating either projection. */
 export function createInventoryProjectionDelta(
-  actual: InventoryProjectionState,
-  desired: InventoryProjectionState,
+  actual: InventoryProjectionDeltaState,
+  desired: InventoryProjectionDeltaState,
   /** Published presence and durable creators apply only to edges changed between these replay projections. */
   actualTraceability: InventoryTraceabilityState = actual.traceability
 ): InventoryProjectionDelta {
   return {
-    stockEffects: createCorrectionStockEffects(
-      actual.positions,
-      desired.positions
-    ),
+    ...createCorrectionStockEffects(actual.positions, desired.positions),
     positiveLayerProvenanceOverrides:
       createCorrectionPositiveLayerProvenanceOverrides(actual, desired),
     placementChanges: createCorrectionPlacementChanges(
@@ -254,8 +268,8 @@ export function createInventoryProjectionDelta(
 
 /** Replace FIFO positive-layer provenance so correction equals hypothetical retained-history replay. */
 function createCorrectionPositiveLayerProvenanceOverrides(
-  actual: InventoryProjectionState,
-  desired: InventoryProjectionState
+  actual: InventoryProjectionDeltaState,
+  desired: InventoryProjectionDeltaState
 ): readonly InventoryPositiveLayerProvenanceOverride[] {
   const identities = new Set<string>([
     ...Object.keys(actual.positiveLayerStartedAtEpochMsByPositionId),
@@ -290,7 +304,8 @@ function createCorrectionPositiveLayerProvenanceOverrides(
 function createCorrectionStockEffects(
   actual: Readonly<Record<string, InventoryStockPosition>>,
   desired: Readonly<Record<string, InventoryStockPosition>>
-): readonly InventoryStockEffect[] {
+): Pick<InventoryProjectionDelta, "stockEffects" | "restatedPositions"> {
+  const restatedPositions: InventoryStockPosition[] = [];
   const positionIds = new Set<string>();
   for (const identity of Object.keys(actual)) positionIds.add(identity);
   for (const identity of Object.keys(desired)) positionIds.add(identity);
@@ -311,7 +326,13 @@ function createCorrectionStockEffects(
       desiredMeasurements,
       actualMeasurements
     );
-    if (inventoryMeasurementsAreZero(delta)) continue;
+    const unchanged = inventoryMeasurementsAreZero(delta);
+    const desiredText = inventoryMeasurementsFingerprint(desiredMeasurements);
+    // Adding a signed delta keeps the greater scale and leaves an axis the edit removed at zero.
+    if (actualPosition && desiredPosition && desiredText !== inventoryMeasurementsFingerprint(
+      unchanged ? actualMeasurements : addInventoryMeasurements(actualMeasurements, delta)
+    )) restatedPositions.push(desiredPosition);
+    if (unchanged) continue;
     if (delta.primary.quantity.amountMinor === 0) {
       throw new Error(
         "Inventory correction cannot change independent measurements without changing primary stock."
@@ -325,13 +346,12 @@ function createCorrectionStockEffects(
       measurementsDelta: delta,
       metadata: {
         correctionActual: inventoryMeasurementsFingerprint(actualMeasurements),
-        correctionDesired:
-          inventoryMeasurementsFingerprint(desiredMeasurements),
+        correctionDesired: desiredText,
       },
     });
   }
   effects.sort(compareCorrectionStockEffect);
-  return effects;
+  return { stockEffects: effects, restatedPositions };
 }
 
 /** Create exact direct-parent transitions that make current placement equal hypothetical replay. */

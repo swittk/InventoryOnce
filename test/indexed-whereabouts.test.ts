@@ -208,10 +208,9 @@ describe("indexed item whereabouts reads", () => {
     expect(history[0]?.currentPositions).toHaveLength(itemIds.length);
     expect(history[0]?.resolved).toBe(false);
     expect(world).not.toHaveBeenCalled();
-    expect({ current: currentHydrations.length, history: historyHydrations.length })
-      .toEqual({ current: 1, history: itemIds.length });
-    expect(currentHydrations.map(/** Every current hydration remains restricted to the requested item and actual cohort. */ ([selector]) => selector))
-      .toEqual([{ itemId: targetItemId, whereaboutsIds: [detached.whereaboutsId] }]);
+    // The current result already has its selected rows from discovery.
+    expect(currentHydrations).toHaveLength(0);
+    expect(historyHydrations).toHaveLength(itemIds.length);
     expect(historyHydrations.map(([selector]) => selector)).toEqual(expect.arrayContaining(
       itemIds.map(/** History hydrates exactly this one shared cohort for each retained item, in any call order. */ (itemId) => ({
         itemId, whereaboutsIds: [detached.whereaboutsId],
@@ -770,6 +769,8 @@ describe("indexed item whereabouts reads", () => {
         expect(actual.find((cohort) => cohort.whereaboutsId === whereaboutsId)?.history.map(({ event }) => event.eventId))
           .toContain(corrected.event.eventId);
       }
+      expect(await cold.read.whereabouts()).toEqual(snapshot.whereabouts());
+      expect(await cold.read.whereaboutsHistory()).toEqual(snapshot.whereaboutsHistory());
       const lastPlacement = { itemIds: ["item-a"], lastPlacementNodeIds: ["shelf"] };
       const actual = await cold.read.whereabouts(lastPlacement);
       expect(actual).toEqual(snapshot.whereabouts(lastPlacement));
@@ -864,8 +865,8 @@ describe("indexed item whereabouts reads", () => {
     expect(world).not.toHaveBeenCalled();
   });
 
-  /** Current cross-item placement discovery needs canonical acquisition until a current-position selector exists. */
-  it("declines unsupported current last-placement discovery before scanning retained history",
+  /** Resolved cohorts must stay out of a current last-placement query. */
+  it("discovers current last placements without scanning retained history",
     /** Preserve actual public cohort origins, exact-resource constraints and complete canonical parity. */
     async () => {
     /** Start with one known selected cohort and independently funded stock for the other controls. */
@@ -954,15 +955,14 @@ describe("indexed item whereabouts reads", () => {
       /** Both selected cohorts include retained outcomes as well as their origins. */
       (cohort) => cohort.history.length > 1
     )).toBe(true);
-    /** No retained-history scan can stand in for the absent current last-placement index. */
-    const resources = vi.spyOn(storage, "queryInventoryEventsByResourceKeys")
-      .mockRejectedValue(new Error("Current discovery scanned retained history."));
-    /** The complete-world owner already supplies the correct unsupported-selector semantics. */
+    const resources = vi.spyOn(storage, "queryInventoryEventsByResourceKeys");
     const world = vi.spyOn(storage, "readWorld");
     expect(await cold.read.whereabouts(input)).toEqual(expected);
     expect(await cold.read.whereabouts({ ...input, missingBeforeEpochMs: time2 - 1 })).toEqual([]);
-    expect(resources).not.toHaveBeenCalled();
-    expect(world).toHaveBeenCalled();
+    expect(resources.mock.calls.flatMap(([query]) => query.resourceKeys).sort()).toEqual(
+      [currentA.whereaboutsId, currentB.whereaboutsId].map(id => "whereabouts:" + id).sort()
+    );
+    expect(world).not.toHaveBeenCalled();
   });
 
   it("discovers only selected item cohorts through corrections and omitted history without scanning item stock history", async () => {

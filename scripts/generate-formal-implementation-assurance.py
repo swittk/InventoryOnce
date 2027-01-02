@@ -96,6 +96,60 @@ families['placement-candidates']={
  'rejectionRelation':'Consumes an already normalized selector and conforming complete postings; errors from supplied posting readers propagate. Undefined is the normal item-index fallback, not a rejection. This helper does not validate retained catalogue definitions or apply the full selector.',
 }
 
+# Keep journal evidence while describing position movements instead of index keys.
+families['journal-position-movements']={
+ **families['journal-index-key'],
+ 'inputMapping':'One retained event maps to the stock movements it contributes to its exact positions.',
+ 'resultMapping':'Returns the compact stock movement at each exact position of one ordinary event: occurrence time, signed measurements and conserved age routes. Corrections and repairs return no movements, so position history carries their complete event.',
+ 'retryRelation':'Pure helper; equal inputs return equal movements.',
+}
+
+# Describe a retained receipt lookup instead of an event page.
+families['operation-read']={
+ **families['read-history'],
+ 'inputMapping':'One operation identity maps to its retained durable record.',
+ 'stateProjection':['abstractOperationResult'],
+ 'resultMapping':'Returns the applying, completed or aborted operation with its intent fingerprint and any receipt and event, or undefined when the identity is unused. It does not reissue the command.',
+ 'retryRelation':'Read-only point lookup; it acquires no operation identity. The result can change as that operation advances.',
+ 'rejectionRelation':'An unused identity returns undefined, not a rejection. Missing or contradictory retained evidence rejects.',
+ 'executableEvidence':[M,S,'test/journal-event-body.test.ts'],
+}
+
+# Describe joined association changes instead of an event page.
+families['lot-association-read']={
+ **families['read-history'],
+ 'models':['TraceabilityGraph',*families['read-history']['models']],
+ 'invariants':['AssociationEndpointsRemainKnown',*families['read-history']['invariants']],
+ 'inputMapping':'One item identity maps to the retained association changes leaving its lots, including changes made by corrections and historical repairs.',
+ 'stateProjection':['abstractTraceabilityState'],
+ 'resultMapping':'Returns every matching change newest first with its source event. Only the add that created the live relation is marked current.',
+ 'retryRelation':'Read-only query over one published revision; repeated reads without publication are equal.',
+ 'rejectionRelation':'An item without associations returns an empty list. Missing journal evidence or repeated concurrent publication rejects without a partial list.',
+ 'executableEvidence':[M,'test/journal-event-body.test.ts','test/traceability-corrections.test.ts'],
+}
+
+# Keep the issue planner's evidence while describing a quote that publishes nothing.
+families['stock-policy-preview']={
+ **families['stock-policy-issue'],
+ 'stateProjection':['abstractInventoryState','abstractReservationState'],
+ 'resultMapping':'Returns the allocations, groups and uncommitted event draft the issue planner selects at one reported world revision. It publishes no event and retains no receipt.',
+ 'retryRelation':'Read-only plan that acquires no operation identity. Repeated calls at the same revision and time select the same allocations. Publication of a reviewed quote is fenced separately by atRevision.',
+ 'rejectionRelation':'Reject mode rejects on shortfall. Record mode includes the proposed deficit in the draft. Package ambiguity, expiry and physical allocation constraints reject as they do for the issue.',
+}
+
+# Describe a facade bound to one reviewed revision, not the storage protocol it guards.
+families['reviewed-revision-facade']={
+ **families['facade-construction'],
+ 'models':['PublishedHeadCAS'],
+ 'invariants':['OnePublicationPerOperation','HeadFollowsPublishedAttempts'],
+ 'inputMapping':'One reviewed world revision maps to the base revision that commands from the returned facade must claim.',
+ 'resultMapping':'Returns a facade over the same storage, catalogue, clock and deficit policy. The call publishes nothing and acquires no operation. Reads are unchanged; a new command is admitted only at the reviewed revision.',
+ 'retryRelation':'The call has no durable identity. A command retained earlier still replays through the returned facade after the world advances.',
+ 'rejectionRelation':'A negative or unsafe revision rejects at the call. A new command at another revision rejects at admission with the supplied or default conflict error. An expired hold does not change the revision, so a quoted allocation is not fixed.',
+ 'executableEvidence':['test/journal-event-body.test.ts'],
+ 'gaps':['GAP-DB-IMPLEMENTATION-UNBOUNDED'],
+}
+
 # Map one facade API key to its formal assurance family.
 def facade_family(key):
  group,method=key.split('.',1)
@@ -117,6 +171,9 @@ def facade_family(key):
  if group=='read':
   if method=='snapshot': return 'read-snapshot'
   if method=='events': return 'read-history'
+  if method=='operation': return 'operation-read'
+  if method=='lotAssociations': return 'lot-association-read'
+  if method=='planAllocations': return 'stock-policy-preview'
   return 'read-current'
  if group=='stock':
   if method.startswith('receive'): return 'stock-receipt'
@@ -174,7 +231,8 @@ def storage_export_family(name):
  # Native publication applies the same retained transfer lifecycle reducer.
  if name == 'applyInventoryTransferLifecycleEvent': return 'transfer-lifecycle'
  # Posting helpers only name journal keys; the event query owns page results.
- if name in {'inventoryEventResourceKeys','inventoryEventDependencyIndexKeys','inventoryWhereaboutsItemEventKey','inventoryOutgoingGenealogyEventKey','inventoryOutgoingLotEventKey'}: return 'journal-index-key'
+ if name in {'inventoryEventResourceKeys','inventoryEventDependencyIndexKeys','inventoryDisplacedEventKeys','inventoryWhereaboutsItemEventKey','inventoryOutgoingGenealogyEventKey','inventoryOutgoingLotEventKey','inventoryPositionHistoryKey','inventoryPositionHistoryKeys','inventoryMeasuredPositionKey','combinePositionHistoryKeys'}: return 'journal-index-key'
+ if name == 'inventoryEventPositionMovements': return 'journal-position-movements'
  # Exact query matching and evidence selection are observations at one lifecycle cut.
  if name in {'inventoryReservationMatchesQuery','inventoryReservationExactEvidenceForPool'}: return 'read-current'
  # Consumption admission still owns its exact issue and non-worsening shortage rules.
@@ -226,6 +284,7 @@ def storage_export_family(name):
   'inventoryStorageSupportsSegmentedPositions',
   'inventoryStorageSupportsSegmentedPlacement',
   'inventoryStorageSupportsEventQuery',
+  'inventoryStorageSupportsPositionHistory',
   'inventoryStorageSupportsSegmentedCounts',
   'inventoryStorageSupportsSegmentedReservations',
   'inventoryStorageSupportsSegmentedMetadata',
@@ -424,6 +483,7 @@ for row in surface['classes']:
  key='class.'+row['key']
  if row['className']=='InventoryCatalog': fam='catalog-definition'
  elif row['className']=='InventoryAuthorityControl': fam='authority-control'
+ elif row['key']=='root.InventoryOnce.atRevision': fam='reviewed-revision-facade'
  elif row['className']=='InMemoryInventoryDurableStorage': fam='durable-protocol'
  elif row['className'] in {
   'InMemoryInventorySegmentedEventJournal',
@@ -450,19 +510,18 @@ trace_manifest = json.loads(trace_path.read_text())
 # Preserve these helpers' existing trace memberships when narrowing their checked families.
 # The discovered call-chain evidence is unchanged; this does not add executable witnesses.
 helper_trace_families = {
- 'TRACE-CATALOG-PUBLICATION-REPLAY':'catalog-publication-draft',
- 'TRACE-BOUNDED-FACADE-METAMORPHIC-CORPUS':'placement-candidates',
- 'TRACE-COUNT-ABSOLUTE-OBSERVATION-MOVEMENT':'placement-candidates',
- 'TRACE-HISTORICAL-REPAIR-ATOMIC':'journal-index-key',
- 'TRACE-PROJECTION-INDEX-SCALE-LOCALITY':'placement-candidates',
- 'TRACE-PUBLIC-SURFACE-CALLGRAPH-COMPLETION':'placement-candidates',
- 'TRACE-READ-SNAPSHOT-COHERENCE':'placement-candidates',
- 'TRACE-SCOPED-STOCK-PLANNING':'placement-candidates',
+ 'TRACE-CATALOG-PUBLICATION-REPLAY':('catalog-publication-draft',),
+ 'TRACE-BOUNDED-FACADE-METAMORPHIC-CORPUS':('placement-candidates',),
+ 'TRACE-COUNT-ABSOLUTE-OBSERVATION-MOVEMENT':('placement-candidates',),
+ 'TRACE-HISTORICAL-REPAIR-ATOMIC':('journal-index-key','journal-position-movements'),
+ 'TRACE-PROJECTION-INDEX-SCALE-LOCALITY':('placement-candidates',),
+ 'TRACE-PUBLIC-SURFACE-CALLGRAPH-COMPLETION':('placement-candidates',),
+ 'TRACE-READ-SNAPSHOT-COHERENCE':('placement-candidates',),
+ 'TRACE-SCOPED-STOCK-PLANNING':('placement-candidates',),
 }
 for trace_id, trace in trace_manifest['entries'].items():
- helper_family = helper_trace_families.get(trace_id)
- if helper_family is not None and helper_family not in trace['operationFamilies']:
-  trace['operationFamilies'].append(helper_family)
+ for helper_family in helper_trace_families.get(trace_id, ()):
+  if helper_family not in trace['operationFamilies']: trace['operationFamilies'].append(helper_family)
  trace_families = set(trace['operationFamilies'])
  trace['apiEntries'] = sorted(
   key

@@ -21,7 +21,7 @@ import { inventoryStorageSupportsSegmentedMetadata, type InventorySegmentedMetad
 import { inventoryStockSelectorIdentity, type InventoryStockSelector } from "./selectors.js";
 import { createInventorySparseRecord, setInventorySparseRecordValue } from "./sparse-record.js";
 import { inventoryScopedStockMatches, type InventoryScopedStockPosition } from "./stock-scope.js";
-import type { InventoryDurableStorage } from "./storage.js";
+import type { InventoryDurableStorage, InventoryOperationRead } from "./storage.js";
 import { inventoryEffectiveUseByFromAncestry } from "./usability.js";
 
 /** Native readers needed for the complete selected physical and claim dependency component. */
@@ -34,7 +34,7 @@ export function inventoryStorageSupportsScopedFungibility(storage: InventoryDura
 }
 
 /** Selected fungibility dependencies captured inside an existing publication fence. */
-export interface ReadInventoryScopedFungibilityContextInput extends Pick<PlanInventoryFungibilityAllocationInput,
+export interface ReadInventoryScopedFungibilityContextInput extends InventoryOperationRead, Pick<PlanInventoryFungibilityAllocationInput,
   "fungibilityRevisionId" | "scope" | "atEpochMs" | "reservationAtEpochMs" | "reservationEffect"> {
   /** Native indexed adapter whose reads share the caller's captured head. */
   readonly storage: InventoryScopedFungibilityStorage;
@@ -45,6 +45,8 @@ export interface ReadInventoryScopedFungibilityContextInput extends Pick<PlanInv
 /** Capture the complete relevant pools, possible carrier cargo, and before/after claim competition. */
 export async function readInventoryScopedFungibilityContext(input: ReadInventoryScopedFungibilityContextInput): Promise<InventoryFungibilityContext> {
   const { storage, catalogContext } = input;
+  /** Native metadata, pools and claims share this read cut when available. */
+  const capture = input.snapshot ? { snapshot: input.snapshot } : {};
   const catalog = catalogContext.catalog;
   const scope = normalizeInventoryFungibilityScope(input.scope ?? {});
   /** Reservation evidence is evaluated at this recorded-time cut. */
@@ -65,21 +67,21 @@ export async function readInventoryScopedFungibilityContext(input: ReadInventory
     if (destination !== undefined) initialScopes.push({ itemRevisionId: member.itemRevisionId,
       selector: { itemId: item.itemId, itemRevisionIds: [member.itemRevisionId], placementNodeIds: [destination] } });
   }
-  const first = await readInventoryReservationDependencies({ storage, context: catalogContext, state: {},
+  const first = await readInventoryReservationDependencies({ storage, ...capture, context: catalogContext, state: {},
     atEpochMs: input.atEpochMs, recordedAtEpochMs, needsStock: true, additionalScopes: initialScopes });
   /** Additional carrier dependencies must merge authoritative claim views at the same cut. */
   const claimCaptures = [first];
   /** Broad presence is revision-wide diagnostic evidence, separate from quantitative competition. */
   const broadReservationRevisions = new Set<string>();
   for (const revisionId of memberSelectors.keys()) {
-    const broad = await storage.querySegmentedReservations({ selection: InventoryReservationQuerySelection.BroadRepresentatives,
+    const broad = await storage.querySegmentedReservations({ ...capture, selection: InventoryReservationQuerySelection.BroadRepresentatives,
       itemRevisionId: revisionId, atEpochMs: recordedAtEpochMs });
     if (broad.operations.length > 0) broadReservationRevisions.add(revisionId);
   }
   /** Read selected parent and child relationships without materializing topology. */
-  const placement = await storage.readPlacementSegment();
+  const placement = await (input.snapshot ?? storage).readPlacementSegment();
   /** Read exact cargo positions from the physical segment as carriers are discovered. */
-  const positions = await storage.readPositionSegment();
+  const positions = await (input.snapshot ?? storage).readPositionSegment();
   /** Read each accepted direct-to-root path once, without loading sibling topology. */
   const paths = new Map<string, readonly string[]>();
   /** Parent facts for every captured path, including detached roots. */
@@ -102,7 +104,7 @@ export async function readInventoryScopedFungibilityContext(input: ReadInventory
   async function captureNode(nodeId: string): Promise<void> {
     if (readNodes.has(nodeId)) return;
     readNodes.add(nodeId);
-    const node = await storage.readSegmentedPlacementNode(nodeId);
+    const node = await (input.snapshot?.placementNode ? input.snapshot.placementNode(nodeId) : storage.readSegmentedPlacementNode(nodeId));
     if (node !== undefined) setInventorySparseRecordValue(nodes, nodeId, node);
   }
   /** Retain actual paths and their metadata while keeping reads proportional to selected ancestry. */
@@ -124,7 +126,9 @@ export async function readInventoryScopedFungibilityContext(input: ReadInventory
     if (position.lotId === undefined) return;
     const identity = inventoryLotIdentity(position.itemId, position.lotId);
     if (!lotExpiry.has(identity)) {
-      const lot = await storage.readSegmentedLotDefinition({ itemId: position.itemId, lotId: position.lotId });
+      const lot = await (input.snapshot?.lots
+        ? input.snapshot.lots(position.itemId, [position.lotId]).then(/** One item-qualified lot. */ rows => rows[0])
+        : storage.readSegmentedLotDefinition({ itemId: position.itemId, lotId: position.lotId }));
       lotExpiry.set(identity, lot?.definition.expiresAtEpochMs);
     }
   }
@@ -153,7 +157,10 @@ export async function readInventoryScopedFungibilityContext(input: ReadInventory
     const identity = inventorySerialIdentity(key.itemId, key.serialId);
     let nodeId = bindings.get(identity);
     if (!bindings.has(identity)) {
-      nodeId = await storage.readSegmentedEmbodimentNodeId({ itemId: key.itemId, serialId: key.serialId });
+      const serial = { itemId: key.itemId, serialId: key.serialId };
+      nodeId = row.embodiedPlacementNodeId ?? (input.snapshot?.readSegmentedEmbodimentNodeId
+        ? await input.snapshot.readSegmentedEmbodimentNodeId(serial)
+        : await storage.readSegmentedEmbodimentNodeId(serial));
       bindings.set(identity, nodeId);
     }
     if (nodeId !== undefined) { carrierIds.add(nodeId); await capturePath(nodeId); }
@@ -196,7 +203,7 @@ export async function readInventoryScopedFungibilityContext(input: ReadInventory
   /** Full retained claim history remains distinct from compact stock-pool hold evidence. */
   const book = first.book;
   if (additionalQueries.length > 0) {
-    const extra = await readInventoryReservationDependencies({ storage, context: catalogContext, state: {},
+    const extra = await readInventoryReservationDependencies({ storage, ...capture, context: catalogContext, state: {},
       atEpochMs: input.atEpochMs, recordedAtEpochMs, needsStock: true, initialQueries: additionalQueries });
     for (const row of extra.rows) rows.set(inventoryStockPositionIdentity(row.position.key), row);
     mergeReservationDependencies(book, extra.book);
@@ -277,7 +284,7 @@ function mergeReservationDependencies(target: InventoryReservationBook, source: 
 }
 
 /** Read-only preview inputs whose native dependency capture stays behind the grouped facade. */
-export interface ReadInventoryScopedFungibilityPlanInput extends Omit<PlanInventoryFungibilityAllocationInput, "catalog" | "world" | "atEpochMs"> {
+export interface ReadInventoryScopedFungibilityPlanInput extends InventoryOperationRead, Omit<PlanInventoryFungibilityAllocationInput, "catalog" | "world" | "atEpochMs"> {
   /** Resolve omitted current time after this attempt captures its opening publication head. */
   readonly clock: InventoryClock;
   /** Explicit physical eligibility cut; omitted previews sample the clock on each attempt. */
@@ -294,8 +301,11 @@ export interface ReadInventoryScopedFungibilityPlanInput extends Omit<PlanInvent
 export async function readInventoryScopedFungibilityPlan(input: ReadInventoryScopedFungibilityPlanInput): Promise<InventoryFungibilityAllocationPlan | undefined> {
   const { storage, configuredCatalog, deficitPolicy, clock, ...request } = input;
   if (!inventoryStorageSupportsScopedFungibility(storage)) return undefined;
+  if (!input.snapshot && storage.withInventoryReadSnapshot) return storage.withInventoryReadSnapshot(
+    /** Let the enclosing report verify or retry all member selectors together. */
+    snapshot => readInventoryScopedFungibilityPlan({ ...input, snapshot }));
   for (let attempt = 0; attempt < 8; attempt += 1) {
-    const catalogContext = await prepareInventoryScopedCatalog({ storage,
+    const catalogContext = await prepareInventoryScopedCatalog({ storage, ...(input.snapshot && { snapshot: input.snapshot }),
       ...(configuredCatalog === undefined ? {} : { configuredCatalog }),
       keys: [{ kind: InventoryCatalogRecordKind.FungibilityRevision, id: request.fungibilityRevisionId }] });
     try {
@@ -303,12 +313,12 @@ export async function readInventoryScopedFungibilityPlan(input: ReadInventorySco
       const attemptRequest = { ...request, atEpochMs: request.atEpochMs ?? clock.nowEpochMs() };
       const context = await readInventoryScopedFungibilityContext({ ...attemptRequest, storage, catalogContext });
       const result = planInventoryFungibilityAllocationInContext({ ...attemptRequest, context, catalog: catalogContext.catalog }, deficitPolicy);
-      if (!inventoryPublicationHeadsMatch(catalogContext.head, await storage.readSegmentedStockHead())) continue;
+      if (!input.snapshot && !inventoryPublicationHeadsMatch(catalogContext.head, await storage.readSegmentedStockHead())) continue;
       return result;
     } catch (error) {
       if (error instanceof InventoryCatalogRevisionConflictError) continue;
       try {
-        if (!inventoryPublicationHeadsMatch(catalogContext.head, await storage.readSegmentedStockHead())) continue;
+        if (!input.snapshot && !inventoryPublicationHeadsMatch(catalogContext.head, await storage.readSegmentedStockHead())) continue;
       } catch {
         // A failed diagnostic read cannot establish a conflict or replace the planning failure.
         throw error;

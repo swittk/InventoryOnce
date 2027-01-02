@@ -1,4 +1,5 @@
-import type { InventoryCatalog } from "./catalog.js";
+import type { InventoryOnceReadApi } from "./facade.js";
+import type { InventoryCatalog, InventoryItemDefinitionRevision } from "./catalog.js";
 import { prepareInventoryCatalogLookup, type InventoryCatalogLookup } from "./catalog-lookup.js";
 import { inventoryPositionIsDeficit } from "./deficits.js";
 import { assertInventoryEpochMilliseconds } from "./events.js";
@@ -8,8 +9,19 @@ import { inventoryStockPoolRowsFromProjection } from "./picking.js";
 import { inventoryStockRevisionTotals } from "./read-model.js";
 import { inventoryCatalogBootstrapIsAvailable } from "./scoped-catalog-context.js";
 import type { InventoryStockReportRow } from "./stock-scope.js";
-import type { InventoryOnceItemWork, InventoryOnceReadSnapshot, InventorySegmentedStockHead } from "./storage.js";
+import type { InventoryProjectedPlacementNodeDefinition } from "./projection.js";
+import type { InventoryPlacementNodeListOptions, InventoryOnceItemWork, InventoryOnceReadSnapshot, InventorySegmentedStockHead } from "./storage.js";
 import type { InventoryWorldState } from "./world.js";
+
+/** Match the same predicates when the whole topology is already resident. */
+export function matchesInventoryPlacementNode(
+  { definition, retiredByEventId }: InventoryProjectedPlacementNodeDefinition,
+  { activeHoldersOnly, embodiedBy }: InventoryPlacementNodeListOptions
+): boolean {
+  if (activeHoldersOnly && (retiredByEventId || definition.acceptsPlacement === false || !definition.embodiedBy)) return false;
+  return !embodiedBy || (definition.embodiedBy?.itemId === embodiedBy.itemId &&
+    (embodiedBy.serialId === undefined || embodiedBy.serialId === definition.embodiedBy.serialId));
+}
 
 /** Physical signed stock with inherited expiry, independent of reservation feasibility. */
 export interface InventoryOncePhysicalStock {
@@ -50,14 +62,34 @@ export interface InventoryOnceReports {
   readonly worldRevision: number;
   /** Last journal record included in this publication. */
   readonly recordSequence: number;
+  /** Exact retained item or the active revision when no revision was selected. */
+  itemDefinition(itemId: string, revisionId?: string): Promise<InventoryItemDefinitionRevision>;
+  /** Positions selected from this same cut. */
+  readonly positions: InventoryOnceReadApi["positions"];
+  /** Quantity and reservation evidence from the same selected rows. */
+  readonly summaryAndAvailability: InventoryOnceReadApi["summaryAndAvailability"];
+  /** One placement definition, coalesced with other selected nodes at this revision. */
+  readonly placementNode: InventoryOnceReadApi["placementNode"];
+  /** Child identities in the same tree as the definitions. */
+  readonly placementChildren: InventoryOnceReadApi["placementChildren"];
+  /** This node followed by its parents, sharing ancestors with other paths. */
+  readonly placementAncestry: InventoryOnceReadApi["placementAncestry"];
+  /** Current direct placement links for a selected batch. */
+  readonly placementParents: InventoryOnceReadApi["placementParents"];
+  /** Select all placement masters or only live embodied holders. */
+  readonly placementNodes: InventoryOnceReadApi["placementNodes"];
+  /** Retained lot definitions for a single item. */
+  lots(itemId: string, lotIds?: readonly string[]): ReturnType<InventoryOnceReadApi["lots"]>;
+  /** One count sheet and optional retry evidence. */
+  readonly countState: InventoryOnceReadApi["countState"];
   /** Items to refresh for an unchanged selection and time, or undefined if coverage is incomplete. */
   stockChangesSince(revision: number): ReadonlySet<string> | undefined;
   /** Dated balances only, without revision totals or catalogue hydration. */
   datedPositions(itemIds: readonly string[], atEpochMs?: number): Promise<readonly InventoryOnceDatedPosition[]>;
   /** Physical totals and inherited expiry without reservation or journal replay. */
   stockOverview(itemIds: readonly string[], atEpochMs?: number): Promise<InventoryOnceStockOverview>;
-  /** All retained count sheets and reservations for one item. */
-  itemWork(itemId: string): Promise<InventoryOnceItemWork>;
+  /** All item reservations and the count sheets matching an optional exact source. */
+  itemWork(itemId: string, countSourceReference?: string): Promise<InventoryOnceItemWork>;
 }
 
 /** The effective date includes all placement ancestors. Only physical stock can expire. */

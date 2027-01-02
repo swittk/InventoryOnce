@@ -1,7 +1,8 @@
+import type { InventoryOperationRead } from "./storage.js";
 import type { InventoryWorldState } from "./world.js";
 import { inventoryCatalogExtensionDigest, assertInventoryCatalogRetainsSnapshot, inventoryCatalogFromSnapshot, inventoryCatalogSnapshot, type InventoryCatalog } from "./catalog.js";
 import { createInventoryCatalogDeltaPublicationEvent, type InventoryCommandHeader } from "./commands.js";
-import { commitInventoryOperation, resumeInventoryDurableOperation, type InventoryClock } from "./coordinator.js";
+import { commitInventoryOperation, replayInventoryOperation, resumeInventoryDurableOperation, type InventoryClock } from "./coordinator.js";
 import type { InventoryCommittedEvent, InventoryEventDraft } from "./events.js";
 import { InventoryDeficitPolicy } from "./projection.js";
 import { assertInventoryEpochMilliseconds } from "./events.js";
@@ -17,6 +18,7 @@ import {
 import { prepareInventoryCatalogDelta } from "./keyed-catalog-admission.js";
 import { prepareInventoryCatalogLookup, type InventoryCatalogLookup } from "./catalog-lookup.js";
 import { InMemoryInventoryKeyedCatalogStore } from "./keyed-catalog-store.js";
+import { readAfterInventoryFailure } from "./read-after-failure.js";
 import { inventoryStorageSupportsKeyedCatalog } from "./scoped-catalog-context.js";
 import { inventoryIntentFingerprint, inventoryMetadataFingerprint } from "./canonical.js";
 
@@ -33,7 +35,7 @@ export interface InventoryCatalogPublicationResult {
 }
 
 /** Validated touched publication accepted only at its captured shared fence. */
-export interface CommitInventorySegmentedCatalogOperationInput {
+export interface CommitInventorySegmentedCatalogOperationInput extends InventoryOperationRead {
   /** Touched records and predecessor/result commitments validated by shared keyed admission. */
   readonly catalogDelta: InventoryCatalogDelta;
   /** Stable caller retry identity. */
@@ -196,19 +198,18 @@ export async function commitInventoryCatalogOperation(
   const replay = async (retained: InventoryDurableOperation | undefined): Promise<InventoryReplayedCatalogPublicationResult | undefined> => {
     if (retained === undefined) return undefined;
     if (retained.intentFingerprint !== intentFingerprint) throw new Error("Inventory operationId was retried with changed intent.");
-    const receipt = await resumeInventoryDurableOperation(storage, header.operationId);
-    const completed = await storage.readOperation(header.operationId);
-    const event = completed?.event ?? retained.event;
+    const { receipt, event } = await replayInventoryOperation(storage, retained);
     if (receipt.eventId !== undefined && event === undefined) throw new Error("Inventory catalogue receipt references missing event.");
     return { receipt, ...(event === undefined ? {} : { event }), published: event !== undefined, replayed: true };
   };
   /** Native fences and canonical Begin retries consume the same caller-supplied publication budget. */
   let remainingPublicationAttempts = maxRevisionRetries;
   for (let attempt = 0; attempt < maxRevisionRetries && remainingPublicationAttempts > 0; attempt += 1) {
-    const retained = await replay(await storage.readOperation(header.operationId));
+    const capture: InventoryOperationRead = {};
+    const retained = await replay(await storage.readOperation(header.operationId, capture));
     if (retained !== undefined) return retained;
     const native = inventoryStorageSupportsSegmentedCatalog(storage) ? storage : undefined;
-    // Complete declarations and explicitly canonical adapters use their real complete world.
+    // A complete declaration needs every retained definition, but no movements or balances.
     /** When present, this complete snapshot must match the captured publication head below. */
     let world: InventoryWorldState | undefined;
     let head: InventorySegmentedStockHead;
@@ -216,19 +217,22 @@ export async function commitInventoryCatalogOperation(
       world = await storage.readWorld();
       head = { worldRevision: world.revision, recordSequence: world.projection.lastRecordSequence, catalogRoot: world.catalogCommitment };
     } else {
-      head = await native.readSegmentedStockHead();
-      if (declaration.kind === "complete") world = await storage.readWorld();
+      head = await (capture.snapshot ?? native).readSegmentedStockHead();
+      if (declaration.kind === "complete" && !storage.readInventoryCatalogSnapshot) world = await storage.readWorld();
     }
     if (world !== undefined && (world.revision !== head.worldRevision || world.catalogCommitment !== head.catalogRoot)) continue;
     const canonicalReader = native !== undefined || world === undefined ? undefined : new InMemoryInventoryKeyedCatalogStore({ snapshot: world.catalog, catalogRoot: world.catalogCommitment });
-    const reader = native ?? canonicalReader;
-    if (reader === undefined) throw new Error("Catalogue declaration has no captured reader.");
     /** Once publication starts, a real staged storage failure must remain visible. */
     let publicationAttempted = false;
     try {
+      let reader: InventoryCatalogKeyedReader | undefined = native ? capture.snapshot ?? native : canonicalReader;
+      if (reader === undefined) throw new Error("Catalogue declaration has no captured reader.");
       if (declaration.kind === "complete") {
-        if (world === undefined) throw new Error("Complete catalogue publication requires its explicit complete snapshot.");
-        assertInventoryCatalogRetainsSnapshot(declaration.catalog, world.catalog);
+        const snapshot = world?.catalog ?? await storage.readInventoryCatalogSnapshot?.(head.catalogRoot);
+        if (!snapshot) throw new Error("Complete catalogue publication requires its explicit complete snapshot.");
+        assertInventoryCatalogRetainsSnapshot(declaration.catalog, snapshot);
+        // The complete comparison already paid for every keyed record.
+        reader = canonicalReader ?? new InMemoryInventoryKeyedCatalogStore({ snapshot, catalogRoot: head.catalogRoot });
       }
       const extension = declaration.kind === "extension" ? declaration.extension : inventoryCatalogSnapshot(declaration.catalog);
       if (input.requireAbsentActiveItemId !== undefined) {
@@ -273,6 +277,7 @@ export async function commitInventoryCatalogOperation(
       if (native !== undefined) {
         remainingPublicationAttempts -= 1;
         const result = await native.commitSegmentedCatalogOperation({
+          ...capture,
           catalogDelta, operationId: header.operationId, intentFingerprint, recordedAtEpochMs,
           expectedWorldRevision: head.worldRevision, expectedRecordSequence: head.recordSequence,
           ...(event === undefined ? {} : { event }),
@@ -333,6 +338,9 @@ export async function commitInventoryCatalogOperation(
         }
         const concurrent = await replay(retained);
         if (concurrent !== undefined) return concurrent;
+        // Captured reads can see part of a catalogue that a peer is still writing.
+        if (native !== undefined && await readAfterInventoryFailure(error, /** Check whether a peer published another catalogue. */
+          async () => (await native.readSegmentedStockHead()).catalogRoot !== head.catalogRoot)) continue;
       }
       throw error;
     }

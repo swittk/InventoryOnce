@@ -1,12 +1,14 @@
+import type { InventoryOperationRead } from "./storage.js";
 import type { InventoryCommittedEvent } from "./events.js";
 import { inventoryPlacementAncestry } from "./placement.js";
 import { inventoryAvailabilityReservationsByRevision, inventoryAvailabilityRevisionIds, summarizeInventoryAvailabilityRevisionFromPool, summarizeInventoryAvailability, type InventoryAvailabilitySummary } from "./availability.js";
-import { inventoryScopedStockMatches } from "./stock-scope.js";
+import { inventoryNarrowAvailabilityRevisions } from "./scoped-availability.js";
+import { inventoryScopedStockMatches, inventoryStockRowsByRevision } from "./stock-scope.js";
 import type { InventoryCatalog } from "./catalog.js";
 import type { InventoryCatalogLookup } from "./catalog-lookup.js";
 import { InventoryCatalogRecordKind, InventoryCatalogRevisionConflictError, type InventoryCatalogKey } from "./keyed-catalog-contract.js";
 import { inventoryCatalogForCapturedWorld, inventoryPublicationHeadsMatch, prepareInventoryScopedCatalog, inventoryCatalogKeysForSelector, inventoryCatalogKeysForStockLines, type InventoryScopedCatalogContext } from "./scoped-catalog-context.js";
-import { commitInventoryOperation, resumeInventoryDurableOperation, assertReservationConsumptionMatchesIssue, inventoryReservationConsumptionDoesNotIncreaseShortage, type InventoryClock } from "./coordinator.js";
+import { commitInventoryOperation, replayInventoryOperation, resumeInventoryDurableOperation, assertReservationConsumptionMatchesIssue, inventoryReservationConsumptionDoesNotIncreaseShortage, type InventoryClock } from "./coordinator.js";
 import { assertInventoryEpochMilliseconds, commitInventoryEvent, type InventoryEventDraft } from "./events.js";
 import { createInventoryReservationBookDelta } from "./integrity.js";
 import { inventoryStockPositionIdentity, type InventoryStockPosition, type InventoryStockPositionKey } from "./model.js";
@@ -106,32 +108,31 @@ export async function commitInventoryReservationOperation(input: CommitInventory
     const replay = async (retained: InventoryDurableOperation | undefined): Promise<CommitInventoryReservationOperationResult | undefined> => {
       if (retained === undefined) return undefined;
       if (retained.intentFingerprint !== intentFingerprint) throw new Error("Inventory operationId was retried with changed intent.");
-      const receipt = await resumeInventoryDurableOperation(storage, operationId);
+      const { receipt, event } = await replayInventoryOperation(storage, retained);
       const state = await storage.readSegmentedReservationState({ reservationId, operationId });
       if (state.reservation === undefined) throw new Error("Inventory reservation receipt references missing reservation.");
-      const completed = await storage.readOperation(operationId);
-      const event = completed?.event ?? retained.event;
       return { receipt, reservation: state.reservation, ...(event === undefined ? {} : { event }), replayed: true };
     };
     let attempt = 0;
     for (; attempt < 8; attempt += 1) {
-      const retained = await replay(await storage.readOperation(operationId));
+      const capture: InventoryOperationRead = {};
+      const retained = await replay(await storage.readOperation(operationId, capture));
       if (retained !== undefined) return retained;
-      const head = await storage.readSegmentedStockHead();
+      const head = await (capture.snapshot ?? storage).readSegmentedStockHead();
       /** Storage failures after plan publication stay visible for explicit repair. */
       let publicationAttempted = false;
       try {
-        const state = await storage.readSegmentedReservationState({ reservationId, operationId });
+        const state = await storage.readSegmentedReservationState({ ...capture, reservationId, operationId });
         const keys: InventoryCatalogKey[] = [];
         if (input.itemRevisionId !== undefined) keys.push({ kind: InventoryCatalogRecordKind.ItemRevision, id: input.itemRevisionId });
         if (state.reservation !== undefined) keys.push({ kind: InventoryCatalogRecordKind.ItemRevision, id: state.reservation.itemRevisionId });
-        const context = await prepareInventoryScopedCatalog({ storage, keys,
+        const context = await prepareInventoryScopedCatalog({ ...capture, storage, keys,
           ...(input.catalog === undefined ? {} : { configuredCatalog: input.catalog }) });
         if (!inventoryPublicationHeadsMatch(head, context.head)) continue;
         const recordedAtEpochMs = input.clock.nowEpochMs();
         assertInventoryEpochMilliseconds(recordedAtEpochMs, "inventory durable record time");
         const dependencies = await readInventoryReservationDependencies({
-          storage, context, state, atEpochMs: input.atEpochMs, recordedAtEpochMs,
+          ...capture, storage, context, state, atEpochMs: input.atEpochMs, recordedAtEpochMs,
           ...(input.selector === undefined ? {} : { selector: input.selector }),
           ...(input.itemRevisionId === undefined ? {} : { itemRevisionId: input.itemRevisionId }),
           needsStock: input.needsStock !== false,
@@ -190,10 +191,10 @@ export async function commitInventoryReservationOperation(input: CommitInventory
             ...(state.reservation === undefined ? {} : { previousReservation: state.reservation }),
           });
         }
-        const currentHead = await storage.readSegmentedStockHead();
-        if (!inventoryPublicationHeadsMatch(head, currentHead)) continue;
+        if (!capture.snapshot && !inventoryPublicationHeadsMatch(head, await storage.readSegmentedStockHead())) continue;
         publicationAttempted = true;
         const committed = await storage.commitSegmentedReservationOperation({
+          ...capture,
           operationId, intentFingerprint, recordedAtEpochMs, expectedWorldRevision: head.worldRevision,
           expectedRecordSequence: head.recordSequence, catalogRoot: head.catalogRoot,
           ...(context.initialCatalog === undefined ? {} : { initialCatalog: context.initialCatalog }),
@@ -271,7 +272,7 @@ async function canonicalReservationPlan(input: CommitInventoryReservationOperati
 }
 
 /** Capture the exact claim cuts and complete signed pools used by one dependency closure. */
-export interface ReadInventoryReservationDependenciesInput {
+export interface ReadInventoryReservationDependenciesInput extends InventoryOperationRead {
   /** Native indexed readers sharing one accepted publication fence. */
   readonly storage: InventoryReservationDependencyStorage;
   /** Extensible keyed catalogue context bound to that fence. */
@@ -292,6 +293,8 @@ export interface ReadInventoryReservationDependenciesInput {
   readonly activeOperations?: readonly InventoryReservationOperation[];
   /** Complete physical scopes required by a command or report in addition to active claim dependencies. */
   readonly additionalScopes?: readonly InventoryReservationPoolScope[];
+  /** Complete physical backing captured while discovering the requested item's retained revisions. */
+  readonly discoveredPools?: ReadonlyMap<string, readonly InventoryScopedStockPosition[]>;
   /** Exact pre-event resources whose competing claims remain relevant after physical depletion. */
   readonly initialPositions?: readonly InventoryStockPositionKey[];
   /** Current or prospective paths of physical resources whose affected claims must be captured together. */
@@ -355,7 +358,8 @@ export async function readInventoryReservationDependencies(input: ReadInventoryR
   const nodeUseBy = new Map<string, Promise<number | undefined>>();
   /** Shared lot-only expiry reads retain the item-qualified lot identity. */
   const lotExpiry = new Map<string, Promise<number | undefined>>();
-  const placement = input.needsStock ? await storage.readPlacementSegment() : undefined;
+  const reader = input.snapshot ?? storage;
+  const placement = input.needsStock ? await reader.readPlacementSegment() : undefined;
 
   /** Capture one real ancestry, never an invented detached path. */
   async function ancestry(nodeId: string): Promise<readonly string[]> {
@@ -396,7 +400,7 @@ export async function readInventoryReservationDependencies(input: ReadInventoryR
     for (const nodeId of path) {
       let pending = nodeUseBy.get(nodeId);
       if (pending === undefined) {
-        pending = Promise.resolve(storage.readSegmentedPlacementNode(nodeId)).then(/** Retain this captured node's own cutoff. */ (node) => node?.definition.useByEpochMs);
+        pending = Promise.resolve(input.snapshot?.placementNode ? input.snapshot.placementNode(nodeId) : storage.readSegmentedPlacementNode(nodeId)).then(/** Retain this captured node's own cutoff. */ (node) => node?.definition.useByEpochMs);
         nodeUseBy.set(nodeId, pending);
       }
       const value = await pending;
@@ -407,7 +411,9 @@ export async function readInventoryReservationDependencies(input: ReadInventoryR
       const lotIdentity = JSON.stringify([position.itemId, position.lotId]);
       let pending = lotExpiry.get(lotIdentity);
       if (pending === undefined) {
-        pending = Promise.resolve(storage.readSegmentedLotDefinition({ itemId: position.itemId, lotId: position.lotId })).then(/** Retain the captured lot-only expiry. */ (lot) => lot?.definition.expiresAtEpochMs);
+        pending = Promise.resolve((input.snapshot?.lots
+        ? input.snapshot.lots(position.itemId, [position.lotId]).then(/** One item-qualified lot. */ rows => rows[0])
+        : storage.readSegmentedLotDefinition({ itemId: position.itemId, lotId: position.lotId }))).then(/** Retain the captured lot-only expiry. */ (lot) => lot?.definition.expiresAtEpochMs);
         lotExpiry.set(lotIdentity, pending);
       }
       lotExpires = await pending;
@@ -474,7 +480,7 @@ export async function readInventoryReservationDependencies(input: ReadInventoryR
       // An explicit report already owns every active row at its one requested cut.
       setInventorySparseRecordValue(book.reservations, operation.reservationId, operation.reservationAfter);
       currentClaimIds.add(operation.reservationId);
-    } else if (!currentClaimIds.has(operation.reservationId)) retainState(await storage.readSegmentedReservationState({ reservationId: operation.reservationId }));
+    } else if (!currentClaimIds.has(operation.reservationId)) retainState(await storage.readSegmentedReservationState({ ...(input.snapshot && { snapshot: input.snapshot }), reservationId: operation.reservationId }));
     if (expandedOperations.has(operation.operationId)) return;
     expandedOperations.add(operation.operationId);
     await addClaimScope(operation.reservationAfter);
@@ -548,11 +554,12 @@ export async function readInventoryReservationDependencies(input: ReadInventoryR
       const axis = catalog.measurementAxis(item, item.reservationAxisId);
       let pool = capturedPools.get(scope.poolIdentity);
       if (pool === undefined) {
-        const captured = await storage.readSegmentedStockPool({ selector: scope.selector, itemRevisionId: scope.itemRevisionId,
-          reservationAtEpochMs: input.recordedAtEpochMs, physicalOnly: true });
+        const positions = input.discoveredPools?.get(scope.poolIdentity) ??
+          (await reader.readSegmentedStockPool({ selector: scope.selector, itemRevisionId: scope.itemRevisionId,
+            reservationAtEpochMs: input.recordedAtEpochMs, physicalOnly: true })).positions;
         pool = {
           /** Candidate ownership is private; the physical rows retain their captured values. */
-          rows: new Set(captured.positions),
+          rows: new Set(positions),
         };
         capturedPools.set(scope.poolIdentity, pool);
         for (const row of pool.rows) {
@@ -597,7 +604,7 @@ export async function readInventoryReservationDependencies(input: ReadInventoryR
     for (const identity of frontier.keys()) queried.add(identity);
     frontier.clear();
     for (const atEpochMs of cuts) {
-      const selected = await storage.querySegmentedReservations({ positions, atEpochMs });
+      const selected = await storage.querySegmentedReservations({ ...(input.snapshot && { snapshot: input.snapshot }), positions, atEpochMs });
       for (const operation of selected.operations) await retainActiveOperation(operation, atEpochMs);
     }
   }
@@ -624,7 +631,7 @@ export async function readInventoryReservationDependencies(input: ReadInventoryR
 }
 
 /** Inputs for an explicitly global claim report with selected physical dependencies. */
-export interface ReadInventoryScopedReservationFeasibilityInput {
+export interface ReadInventoryScopedReservationFeasibilityInput extends InventoryOperationRead {
   /** Durable indexed or canonical adapter. */
   readonly storage: InventoryDurableStorage;
   /** Complete catalogue only for deliberate canonical genesis. */
@@ -637,20 +644,26 @@ export interface ReadInventoryScopedReservationFeasibilityInput {
 
 /** Report all active claims while reading only stock, definitions and metadata they actually depend on. */
 export async function readInventoryScopedReservationFeasibility(input: ReadInventoryScopedReservationFeasibilityInput): Promise<InventoryReservationFeasibilityReport> {
-  const { storage } = input;
+  const { storage, snapshot } = input;
+  if (!snapshot && storage.withInventoryReadSnapshot && inventoryStorageSupportsSegmentedReservations(storage) &&
+      inventoryStorageSupportsSegmentedMetadata(storage)) return storage.withInventoryReadSnapshot(
+    /** Select active operations and their backing pools under a single retry boundary. */
+    captured => readInventoryScopedReservationFeasibility({ ...input, snapshot: captured }));
+  const capture = snapshot ? { snapshot } : {};
   if (inventoryStorageSupportsSegmentedReservations(storage) && inventoryStorageSupportsSegmentedMetadata(storage)) {
     for (let attempt = 0; attempt < 8; attempt += 1) {
-      const context = await prepareInventoryScopedCatalog({ storage, keys: [], ...(input.catalog === undefined ? {} : { configuredCatalog: input.catalog }) });
+      const context = await prepareInventoryScopedCatalog({ storage, ...capture, keys: [], ...(input.catalog === undefined ? {} : { configuredCatalog: input.catalog }) });
       const atEpochMs = input.atEpochMs ?? input.clock.nowEpochMs();
       try {
-        const active = await storage.querySegmentedReservations({ atEpochMs });
-        const dependencies = await readInventoryReservationDependencies({ storage, context, state: {}, atEpochMs, recordedAtEpochMs: atEpochMs, needsStock: true, activeOperations: active.operations });
-        if (!inventoryPublicationHeadsMatch(context.head, await storage.readSegmentedStockHead())) continue;
+        const active = await storage.querySegmentedReservations({ ...capture, atEpochMs });
+        const dependencies = await readInventoryReservationDependencies({ storage, ...capture, context, state: {}, atEpochMs, recordedAtEpochMs: atEpochMs, needsStock: true, activeOperations: active.operations });
+        if (!snapshot && !inventoryPublicationHeadsMatch(context.head, await storage.readSegmentedStockHead())) continue;
         return inspectInventoryReservationFeasibility({ catalog: context.catalog, projection: dependencies.stock, book: dependencies.book, atEpochMs });
       } catch (error) {
+        if (snapshot) throw error;
         if (error instanceof InventoryCatalogRevisionConflictError) continue;
         try {
-          if (!inventoryPublicationHeadsMatch(context.head, await storage.readSegmentedStockHead())) continue;
+          if (!snapshot && !inventoryPublicationHeadsMatch(context.head, await storage.readSegmentedStockHead())) continue;
         } catch {
           // A failed diagnostic read cannot establish a conflict or replace the planning failure.
           throw error;
@@ -666,37 +679,56 @@ export async function readInventoryScopedReservationFeasibility(input: ReadInven
   return inspectInventoryReservationFeasibility({ catalog, projection: world.projection, book: world.reservations, atEpochMs: input.atEpochMs ?? input.clock.nowEpochMs() });
 }
 
-/** Rich availability retains its explicitly global feasibility report. */
-export interface ReadInventoryScopedGlobalAvailabilityInput extends ReadInventoryScopedReservationFeasibilityInput {
+/** Item availability includes every active claim on the item, even when its stock has disappeared. */
+export interface ReadInventoryItemAvailabilityInput extends ReadInventoryScopedReservationFeasibilityInput {
   /** Selected physical item/scope whose detailed availability is requested. */
   readonly selector: InventoryStockSelector;
 }
 
-/** Read selected physical availability and every active claim's dependency closure at one fence. */
-export async function readInventoryScopedGlobalAvailability(input: ReadInventoryScopedGlobalAvailabilityInput): Promise<InventoryAvailabilitySummary> {
-  const { storage } = input;
+/** Use the item posting to cover its retained claims and selected stock at one fence. */
+export async function readInventoryItemAvailability(input: ReadInventoryItemAvailabilityInput): Promise<{
+  /** Exact definitions from the same publication as the rows. */
+  readonly catalog: InventoryCatalogLookup;
+  /** Physical and claim facts for the requested selector. */
+  readonly availability: InventoryAvailabilitySummary;
+}> {
+  const { storage, snapshot } = input;
+  if (!snapshot && storage.withInventoryReadSnapshot) return storage.withInventoryReadSnapshot(
+    /** Hold stock, claim and catalogue reads on the same cut. */
+    captured => readInventoryItemAvailability({ ...input, snapshot: captured }));
+
   const selector = normalizeInventoryStockSelector(input.selector);
   if (inventoryStorageSupportsSegmentedReservations(storage) && inventoryStorageSupportsSegmentedMetadata(storage)) {
-    /** Only a genuinely unsupported selective query permits canonical acquisition. */
-    let selectiveQueryUnsupported = false;
     for (let attempt = 0; attempt < 8; attempt += 1) {
-      const context = await prepareInventoryScopedCatalog({ storage, keys: inventoryCatalogKeysForSelector(selector), ...(input.catalog === undefined ? {} : { configuredCatalog: input.catalog }) });
+      const context = await prepareInventoryScopedCatalog({ storage, ...(snapshot && { snapshot }), keys: inventoryCatalogKeysForSelector(selector), ...(input.catalog === undefined ? {} : { configuredCatalog: input.catalog }) });
       const atEpochMs = input.atEpochMs ?? input.clock.nowEpochMs();
       try {
-        const selectedPositions = selector.itemRevisionIds === undefined ? await (await storage.readPositionSegment()).queryPositions(selector) : [];
-        // An adapter without the requested selective position query uses its real canonical context.
-        if (selectedPositions === undefined) {
-          selectiveQueryUnsupported = true;
-          break;
+        // Determine populated revisions and, unless the selector is narrower, capture their complete signed pools in one pass.
+        const discoveredPools = new Map<string, InventoryScopedStockPosition[]>();
+        const poolSelector = inventoryRecordedDeficitPoolSelector(selector);
+        const narrowed = await inventoryNarrowAvailabilityRevisions(snapshot ?? storage, selector, poolSelector);
+        const selectedRevisions = narrowed ?? new Set<string>();
+        if (narrowed === undefined) {
+          const physical = await (snapshot ?? storage).readSegmentedStockPool({
+            selector: poolSelector, reservationAtEpochMs: atEpochMs, physicalOnly: true,
+          });
+          const byRevision = inventoryStockRowsByRevision(physical.positions);
+          for (const row of physical.positions) {
+            const key = row.position.key;
+            if (inventoryScopedStockMatches(key, selector, row.ancestry)) selectedRevisions.add(key.itemRevisionId);
+          }
+          selectedRevisions.add(context.catalog.activeItem(selector.itemId).revisionId);
+          for (const id of selectedRevisions)
+            discoveredPools.set(inventoryStockSelectorIdentity(inventoryRecordedDeficitPoolSelector(selector, id)), byRevision.get(id) ?? []);
         }
-        await context.catalogForKeys(inventoryCatalogKeysForStockLines(selectedPositions.map(/** Include retained revisions actually present in the selected physical rows. */ (position) => ({ position: position.key, itemRevisionId: position.key.itemRevisionId }))));
-        const revisionIds = inventoryAvailabilityRevisionIds(context.catalog, selector, selectedPositions.map(/** Revisions present in exact current selected stock. */ (position) => position.key.itemRevisionId));
-        const active = await storage.querySegmentedReservations({ atEpochMs });
-        const dependencies = await readInventoryReservationDependencies({ storage, context, state: {}, atEpochMs, recordedAtEpochMs: atEpochMs,
+        const revisionIds = inventoryAvailabilityRevisionIds(context.catalog, selector, selectedRevisions);
+        const active = await storage.querySegmentedReservations({ ...(snapshot && { snapshot }), atEpochMs, itemId: selector.itemId });
+        const dependencies = await readInventoryReservationDependencies({ storage, ...(snapshot && { snapshot }), context, state: {}, atEpochMs, recordedAtEpochMs: atEpochMs,
           needsStock: true, activeOperations: active.operations,
+          discoveredPools,
           additionalScopes: revisionIds.map(/** Complete signed pools requested even when no active claim uses this stock. */ (itemRevisionId) => ({ selector, itemRevisionId })),
         });
-        if (!inventoryPublicationHeadsMatch(context.head, await storage.readSegmentedStockHead())) continue;
+        if (!snapshot && !inventoryPublicationHeadsMatch(context.head, await storage.readSegmentedStockHead())) continue;
         const activeReservations = active.operations.map(/** The interval index already selected the latest eligible active row at this cut. */ (operation) => operation.reservationAfter);
         const claimsByRevision = inventoryAvailabilityReservationsByRevision(activeReservations);
         /** Group captured rows once, retaining their order within each requested revision. */
@@ -707,7 +739,7 @@ export async function readInventoryScopedGlobalAvailability(input: ReadInventory
           if (revisionRows === undefined) { revisionRows = []; rowsByRevision.set(revisionId, revisionRows); }
           revisionRows.push(row);
         }
-        return { selector, atEpochMs,
+        return { catalog: context.catalog, availability: { selector, atEpochMs,
           revisions: revisionIds.map(/** Build this revision's availability from its captured signed pool. */ (revisionId) => {
             const poolSelector = inventoryRecordedDeficitPoolSelector(selector, revisionId);
             const signedRows: InventoryScopedStockPosition[] = [];
@@ -720,8 +752,9 @@ export async function readInventoryScopedGlobalAvailability(input: ReadInventory
             return summarizeInventoryAvailabilityRevisionFromPool({ catalog: context.catalog, stock: dependencies.stock, selector, positions, signedRows, activeReservations: claimsByRevision.get(revisionId) ?? [], revisionId, atEpochMs });
           }),
           reservationFeasibility: inspectInventoryReservationFeasibility({ catalog: context.catalog, projection: dependencies.stock, book: dependencies.book, atEpochMs }),
-        };
+        } };
       } catch (error) {
+        if (snapshot) throw error;
         if (error instanceof InventoryCatalogRevisionConflictError) continue;
         try {
           if (!inventoryPublicationHeadsMatch(context.head, await storage.readSegmentedStockHead())) continue;
@@ -732,14 +765,12 @@ export async function readInventoryScopedGlobalAvailability(input: ReadInventory
         throw error;
       }
     }
-    if (!selectiveQueryUnsupported) {
-      throw new Error("Inventory availability could not read one current publication fence.");
-    }
+    throw new Error("Inventory availability could not read one current publication fence.");
   }
   const world = await storage.readWorld();
   /** Resolve definitions from this captured world using the shared explicit-genesis rule. */
   const catalog = inventoryCatalogForCapturedWorld(world, input.catalog);
-  return summarizeInventoryAvailability({ catalog, projection: world.projection, reservations: world.reservations, selector, atEpochMs: input.atEpochMs ?? input.clock.nowEpochMs() });
+  return { catalog, availability: summarizeInventoryAvailability({ catalog, projection: world.projection, reservations: world.reservations, selector, atEpochMs: input.atEpochMs ?? input.clock.nowEpochMs() }) };
 }
 
 /** A balance-only physical event over a captured reservation competition component. */

@@ -1,5 +1,5 @@
 import type { InventoryCommittedEvent } from "./events.js";
-import { inventoryWhereaboutsEventKey, inventoryWhereaboutsItemEventKey, inventoryWhereaboutsLastPlacementEventKey } from "./event-query.js";
+import { inventoryWhereaboutsEventKey, inventoryWhereaboutsItemEventKey } from "./event-query.js";
 import { InventoryStockWhereaboutsState, inventoryStockPositionIdentity, type InventoryStockPosition } from "./model.js";
 import { compareInventoryIdentityText } from "./ordering.js";
 import { inventoryStorageSupportsSegmentedPositions, type InventorySegmentedPositionReader } from "./segmented-state.js";
@@ -10,7 +10,7 @@ import {
   type InventoryDurableStorage,
   type InventoryEventQueryStorageCapability,
 } from "./storage.js";
-import { inventoryEventWhereaboutsItemMembership, inventoryEventWhereaboutsLastPlacementMembership, inventoryEventWhereaboutsMembershipFromItems } from "./whereabouts-membership.js";
+import { inventoryEventWhereaboutsItemMembership, inventoryEventWhereaboutsMembershipFromItems } from "./whereabouts-membership.js";
 import type { InventoryWhereaboutsReadState, InventoryWhereaboutsPositionReadState } from "./whereabouts.js";
 
 /** Selected cohort acquisition for the existing current/history semantic owners. */
@@ -34,11 +34,7 @@ export async function readInventoryScopedWhereabouts<Result>(
   input: ReadInventoryScopedWhereaboutsInput<Result>
 ): Promise<Result | undefined> {
   const { storage } = input;
-  // Current position readers cannot select last-known placement across all items.
-  // Retained postings include resolved cohorts, so they cannot bound current discovery.
-  if (input.currentPositions !== undefined && input.whereaboutsIds === undefined && input.itemIds === undefined) return undefined;
-  if ((input.whereaboutsIds === undefined && input.itemIds === undefined && input.lastPlacementNodeIds === undefined) ||
-      !inventoryStorageSupportsSegmentedStockPlanning(storage) || !inventoryStorageSupportsSegmentedPositions(storage) ||
+  if (!inventoryStorageSupportsSegmentedStockPlanning(storage) || !inventoryStorageSupportsSegmentedPositions(storage) ||
       !inventoryStorageSupportsEventQuery(storage)) return undefined;
   for (let attempt = 0; attempt < 3; attempt += 1) {
     const head = await storage.readSegmentedStockHead();
@@ -50,9 +46,16 @@ export async function readInventoryScopedWhereabouts<Result>(
     const selectedCohorts = new Set(input.whereaboutsIds);
     /** Preserve a native reader's explicit selector decline until the closing publication fence. */
     let unsupportedSelector = false;
+    /** Reuse discovery rows for the final physical view under this same publication. */
+    let discovered: readonly InventoryStockPosition[] | undefined;
+    let retained: readonly InventoryCommittedEvent[] | undefined;
     if (input.whereaboutsIds === undefined) {
-      if (input.currentPositions !== undefined && input.itemIds !== undefined) {
+      if (input.currentPositions !== undefined) {
         const currentPositions: InventoryStockPosition[] = [];
+        if (input.itemIds === undefined) {
+          if (!segment.whereaboutsPositions) return undefined;
+          discovered = await segment.whereaboutsPositions(input.lastPlacementNodeIds);
+        } else discovered = currentPositions;
         for (const itemId of selectedItems) {
           const positions = await segment.queryPositions({
             itemId, whereaboutsStates: [InventoryStockWhereaboutsState.Detached, InventoryStockWhereaboutsState.Missing],
@@ -60,31 +63,30 @@ export async function readInventoryScopedWhereabouts<Result>(
           if (positions === undefined) { unsupportedSelector = true; break; }
           for (const position of positions) currentPositions.push(position);
         }
-        if (!unsupportedSelector) for (const position of input.currentPositions(indexScopedWhereaboutsPositions(currentPositions))) {
+        if (!unsupportedSelector) for (const position of input.currentPositions(indexScopedWhereaboutsPositions(discovered))) {
           if (position.key.whereaboutsId !== undefined) selectedCohorts.add(position.key.whereaboutsId);
         }
       } else {
         // Historical discovery intentionally includes resolved cohorts from retained postings.
-        /** Choose retained placement evidence when no item posting can bound discovery. */
-        const lastPlacementDiscovery = input.itemIds === undefined;
-        /** Exact item or last-placement identities accepted by the same discovery pass. */
-        const selectedIdentities = lastPlacementDiscovery ? new Set(input.lastPlacementNodeIds) : selectedItems;
-        /** Build public resource keys for that one discovery identity domain. */
-        const eventKey = lastPlacementDiscovery ? inventoryWhereaboutsLastPlacementEventKey : inventoryWhereaboutsItemEventKey;
-        /** Interpret the matching identity domain through the shared retained membership owner. */
-        const membership = lastPlacementDiscovery ? inventoryEventWhereaboutsLastPlacementMembership : inventoryEventWhereaboutsItemMembership;
+        const all = input.itemIds === undefined;
         const membershipEvents = await readScopedWhereaboutsEvents(storage,
-          [...selectedIdentities].map(eventKey), head.recordSequence);
+          all ? ["whereabouts-history"] : [...selectedItems].map(inventoryWhereaboutsItemEventKey), head.recordSequence);
         if (membershipEvents === undefined) continue;
+        if (all) {
+          retained = membershipEvents;
+          // Resolved cohorts have no live rows. Avoid one empty query per historical item.
+          if (segment.whereaboutsPositions) discovered = await segment.whereaboutsPositions();
+        }
         /** Correction roots can supply membership even when their correction has no physical effects. */
         const byId = new Map<string, InventoryCommittedEvent>();
         for (const event of membershipEvents) byId.set(event.eventId, event);
         for (const event of membershipEvents) {
           const rootId = event.correction?.correctsEventId;
           const root = rootId === undefined ? undefined : byId.get(rootId);
-          for (const [whereaboutsId, identities] of membership(event, root)) {
+          if (all) for (const id of event.historicalImpact?.whereaboutsIds ?? []) selectedCohorts.add(id);
+          for (const [whereaboutsId, identities] of inventoryEventWhereaboutsItemMembership(event, root)) {
             for (const identity of identities) {
-              if (selectedIdentities.has(identity)) { selectedCohorts.add(whereaboutsId); break; }
+              if (all || selectedItems.has(identity)) { selectedCohorts.add(whereaboutsId); break; }
             }
           }
         }
@@ -96,14 +98,14 @@ export async function readInventoryScopedWhereabouts<Result>(
     for (const whereaboutsId of [...selectedCohorts].sort(compareInventoryIdentityText)) {
       resourceKeys.push(inventoryWhereaboutsEventKey(whereaboutsId));
     }
-    const events = await readScopedWhereaboutsEvents(storage, resourceKeys, head.recordSequence);
+    const events = retained ?? await readScopedWhereaboutsEvents(storage, resourceKeys, head.recordSequence);
     if (events === undefined) continue;
     /** Retain event indexes and their exact hydration pairs without constructing unused current-position indexes. */
     const history = buildIndexedWhereaboutsReadState(events, selectedCohorts);
     /** Current item filters discard unrelated physical rows; history still needs every item's rows to determine resolution. */
     const currentItemIds = input.currentPositions !== undefined && input.itemIds !== undefined ? selectedItems : undefined;
     /** Keep complete event membership while hydrating only the current query's needed physical pairs. */
-    const positions = unsupportedSelector ? undefined : await readScopedWhereaboutsPositions(segment, history.cohortsByItemId, selectedCohorts, currentItemIds);
+    const positions = unsupportedSelector ? undefined : discovered ?? await readScopedWhereaboutsPositions(segment, history.cohortsByItemId, selectedCohorts, currentItemIds);
     const afterRevision = await segment.revision();
     const latestRevision = await (await storage.readPositionSegment()).revision();
     const after = await storage.readSegmentedStockHead();

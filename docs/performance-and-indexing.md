@@ -1,14 +1,16 @@
 # Performance and indexing contract
 
+The [storage cost checklist](storage-costs.md) maps the public operations to the document reads, conditional writes and retained fields that support them.
+
 InventoryOnce is intended for very large retained ledgers and warehouses. Historical repair is opt-in; applications that never use it must not pay history-replay cost on ordinary current reads or writes.
 
 ## Hard contracts
 
 1. Current `positions`, `summary`, `availability`, placement, reservation, and ordinary movement paths never replay historical repair.
 2. Normal operation cost must not grow with the number of unrelated historical repairs or unrelated retained events.
-3. Exact cohort and item-filtered whereabouts reads visit their selected cohorts, current positions and relevant retained lifecycle facts. Last-placement-only current discovery is outside the current-position selector capability and uses the canonical read.
+3. Current whereabouts queries discover unresolved positions by item, cohort or last placement. History queries use retained lifecycle postings.
 4. Indexed event queries scale with matching index rows plus page size. A deliberately broad unfiltered history query may scan its requested durable sequence range.
-5. Correction/historical-repair planning loads a transitive **resource dependency component**, not the complete ledger, when the adapter exposes the optional event-query capability.
+5. Correction/historical-repair planning compares the edited balances when that is sufficient, and otherwise loads a transitive **resource dependency component**, not the complete ledger, when the adapter exposes the optional read capabilities.
 6. A state-dependent plan is fenced by exact published world revision and event-journal head before adapter-native publication.
 7. Unsupported indexed shapes retain the canonical coordinator. Stale indexed plans retry against the current head; neither route weakens validation.
 
@@ -38,29 +40,45 @@ An adapter may additionally expose:
 - reservation and count lifecycle reads/publication, plus exact current revision-dependency reads; and
 - `InventoryEventQueryStorageCapability` for indexed public event pages and internal resource-key pages.
 
-Synchronous correction and repair callbacks require complete definitions for the current catalogue root. A keyed adapter with event queries can supply those through `readInventoryCatalogSnapshot(catalogRoot)`. Definitions are reused for later stock revisions with the same catalogue root. A newly activated revision invalidates that selection. Capturing the root and dependency component separately avoids a complete journal read to resolve the callback.
+Correction and repair callbacks return typed declarations. Resolve the selected plan against the keyed catalogue before the next assertion can refer to it. Capture the dependency component at that head, extend the same lookup with exact retained definitions and retry on a publication race. Recheck active choices before accepting a new root. A callback can select an item absent from the original movement. An explicit catalogue export remains a separate operation.
+
+A dependency walk keeps the sequences already decoded at this cut. When further postings overlap, only unseen payloads are loaded. A resource page uses the next scalar posting as its continuation witness. An ordinary root and its corrections share dependency memberships, so expanding an already selected event does not need a second lookup for its own identity. Explicit anchors and correction targets still follow their dependency edges.
 
 Without the event-query capability, pure/kernel planning uses the complete retained-history fallback. A production adapter claiming giant-scale historical planning should implement the optional capability and pass the same conformance and scale tests.
 
+## Plain quantity edits
+
+Most corrections and late entries only change fungible quantities. Another balance can depend on such an edit only through conserved stock age, placement admission or an explicit anchor. The planner therefore compares the old and new history of the edited balances first.
+
+An exact position posting carries its event's signed change, time and age routes. The planner starts from the published balance and reads only movements after the longest journal prefix that occurred before the edit. Correcting the newest receipt reads no other receipts. An older edit reads one compact row for each later movement of the same balance, because any of them could have become short. Only the edited event and later corrections or repairs of that balance load their complete bodies.
+
+For a native journal, write the posting with `inventoryPositionHistoryKey(positionId, movement.measurementsDelta, movement.kind)`, and query the union returned by `inventoryPositionHistoryKeys(positionId)`. Merge original and replacement keys with `combinePositionHistoryKeys` before writing a correction or repair. Rebuild the position postings if upgrading a pre-release journal that used a different position key layout. The document and reference adapters implement these rules directly.
+
+Ordinary movements already recorded at the same time as the edit can stay in the opening balance. If there is a shortage at that time, the earlier peak can matter. A movement keeps one position posting. Its key distinguishes ordinary whole receipts, quantities with extra digits or axes, and all other movements. When only whole receipts precede the edit, the first one gives the stock age. Rewinding the later movements gives the opening quantity. A single indexed probe can rule out earlier precision changes without walking every receipt. When the opening cannot settle scale, age or shortage evidence, the planner searches earlier movements in growing, non-overlapping ranges. For a single position, an empty balance before a strictly later sequence of ordinary movements clears all three. Transfers between selected balances can carry stock age across a local empty point. A correction crossing the boundary can require the position's earlier history. It uses the dependency closure below when an edit has serials, transfers, topology, traceability or anchors, changes a lot master, uses a closed or embodied placement, or changes an age that moved elsewhere. Late entries also use it when the balance has out-of-order movements, including late entries about other balances.
+
+A late entry puts connected facts in physical order, which can also change another lot, another item in the same placement, or the placement itself. Only a fact recorded after a physically later one can change place. The journal posts those facts under their own resource keys, so planning a late entry, or correcting a fact recorded before a later repair, reads only the out-of-order facts sharing its stock, lot or placement. It uses the closure when it finds one within the affected time. The number of other receipts on the shelf does not matter.
+
+The closure also loads every fact using a reached placement or lot when an ordinary fact there was recorded out of order, because any later fact can decide how far a late entry moves it. A correction that changes its time, placement or lot counts as such a fact once the journal contains a late entry. Each closure step makes one posting lookup to check all the placements and lots it reached.
+
+`affectedEventIds` names the edited facts and movements whose stock coverage changed. A receipt which merely shares a shelf is not affected.
+
 ## Dependency closure
 
-The planner starts from the corrected root/replacement or new/omitted historical assertions. It asks the adapter for events sharing narrow dependency keys, then expands until no newly loaded event contributes a new key.
+For every other edit the planner starts from the corrected root/replacement or new/omitted historical assertions. It asks the adapter for events sharing narrow dependency keys, then expands until no newly loaded event contributes a new key.
 
 The key design deliberately avoids item-wide coupling for serialized stock. Fungible stock is coupled at the item-revision/direct-placement/whereabouts pool because those events can affect deficit and quantity feasibility. Metadata/topology providers are joined separately so a serial at a busy location does not pull every co-located stock event.
 
-The event-journal head returned by every indexed page must equal the projection head used by the planner. A mismatch causes canonical fallback/replanning instead of a stale repair.
+The event-journal head returned by every indexed page must equal the projection head used by the planner. An indexed planner that loses this fence retries at the new head.
 
 ## Segmented publication
 
-The reference adapter can publish eligible correction/repair envelopes without cloning the canonical world when all of these hold:
+The reference and atomic document adapters publish corrections and repairs under the same world revision and journal sequence fences. The planner checks history under the configured deficit policy. Publication applies the resulting changes to the selected balances, FIFO starts, metadata, placement edges, serial bindings and traceability relations. An open count retains its observation. Reconciliation uses the corrected history at the observation time.
 
-- deficit policy is `Reject`;
-- exact world revision and journal-head fences match;
-- current delta is stock-only (or zero-delta audit evidence);
-- effects are non-serialized;
-- no metadata, topology, traceability, transfer lifecycle, catalogue, reservation/count, or FIFO-provenance replacement is involved.
+For `lots.correct` and `placement.correct`, `readSegmentedMetadataRoot` finds the original owner even after omission. The newest correction under that owner supplies the current assertion. An expiry or label edit preserves earlier quantity and sibling edits. Changes to placement admission or embodiment require the connected history. A removed physical receipt must be restored explicitly before editing its dates.
 
-The atomic document adapter can publish a stock-only correction or late entry at the same two fences. It loads the original event and any superseded correction to check for metadata ownership even when the replacement drops those fields. The indexed position reducer includes any FIFO start changes whose balances stayed the same. Metadata, topology, serialized stock, transfer lifecycle, omitted historical assertions and host extensions with a complete world projector keep the canonical publisher.
+A historical assertion can move related predecessors that were already recorded when the repair was made. It cannot pull a subsequent ordinary command back across that repair. This keeps live placement and FIFO order reproducible during a rebuild.
+
+An application that supplies `projectWorld` can opt into `projectsMetadataCorrections` when its `projectEvent` maintains the same host facts for a definition edit. For stock edits, set `projectsHistory: true` only when `projectEvent` can maintain the same results as `projectWorld`. Its fifth argument contains borrowed events under the same revision and sequence fences. When `afterRecordSequence` is present, these are the edited envelopes only. Read additional affected movements after that exclusive boundary. Otherwise the events cover the connected history used for stock validation. The evidence is never stored. Return `undefined` when the complete projector is needed.
 
 Both routes retain the accepted event and receipt for exact retries. A lost publication fence requires a new plan at the winning head.
 
@@ -81,15 +99,27 @@ The current reference run at implementation time observed approximately:
 - correction planning: ~0.5 ms with a one-event dependency component at both scales; and
 - 10,000-event first correction publication: ~1.4 ms through segmented publication.
 
+`test/historical-balance.test.ts` compares selected-balance results with complete replay across mixed histories. It also bounds the bodies and postings read when the newest or oldest of many shared receipts is corrected.
+
 These numbers are diagnostic, not universal production promises. Structural no-scan/no-coordinator assertions are the primary regression guards; wall-clock ratios catch accidental algorithmic regressions.
 
 ## Broad work remains explicit
 
-A full unfiltered warehouse audit, export, or canonical rebuild is allowed to be proportional to requested history. `read.world()` and `read.snapshot()` deliberately materialize a complete published world; complete catalogue publication and unfiltered master/history reports likewise retain their requested global scope. Native `read.reservationFeasibility()` and the feasibility component of `read.availability()` read all active claims and their actual dependencies, even when the physical availability selector names one item. These are broader result contracts than `read.scoped()`. Broad materialization must remain explicit.
+A full unfiltered warehouse audit, export, or canonical rebuild is allowed to be proportional to requested history. `read.world()` and `read.snapshot()` deliberately materialize a complete published world; complete catalogue publication and unfiltered master/history reports likewise retain their requested global scope. `read.reservationFeasibility()` checks every active claim and its dependencies. For an item, `read.availability()` and `read.summaryAndAvailability()` use the item posting on the reservation interval index. A physical filter limits the displayed stock. Feasibility still includes all active claims on that item, including unbacked ones on older revisions. Use `read.scoped()` for physical positions and exact holds alone.
 
 ## Stable retained-event pagination
 
 `read.events` continuations are opaque stable-snapshot cursors. The first page freezes the visible journal head; later appends do not enter that traversal. A cursor is bound to the normalized filters and ascending/descending direction, while page size may change. Indexed adapters should stream broad pages in the requested direction and intersect the smallest indexed candidate sets for scoped pages rather than materializing every durable sequence.
+
+### Indexed movement windows and selected identities
+
+The document journal stores the minimum occurrence, maximum occurrence, minimum recording time and maximum recording time through each immutable sequence. The fields are `occurrenceStart`, `occurrenceBound`, `recordedStart` and `recordedEnd`. Register those numeric fields together. Both journals index UTC days and complete 1,024-day blocks for each clock. The document reader intersects posting sequences for independent filters before fetching payloads. The exact predicate resolves partial boundary days. A wide window can still include all events. Keep the posting index ordered by namespace, key and durable sequence. Direct reads and dependency replay share one posting when they need the same events. An exact position, event, serial, transfer, assertion, relation or trace node is therefore posted once. The remaining `dep:` keys select a different set of events.
+
+A replacement is indexed at the original and superseded occurrence days as well as its own. An omission inherits its earlier assertion's days. `read.effectiveStockMovements(from, through)` returns surviving physical assertions inside that inclusive time interval using the authored dates, with the original event identity for a corrected root. It excludes the compensating envelope. Opening balances and historical valuation require separate calculations.
+
+`read.placementParents(nodeIds)` accepts a list of displayed places and returns only their direct parent edges. The document adapter reads the selected keys in bounded batches. Roots are absent from the map.
+
+`read.eventsById` uses exact immutable event identities. `read.lots(itemId, lotIds)` uses exact item-qualified master keys. An allowed lot selection on positions is also sent to the adapter as qualified lot identities. The underlying adapter must index that column. `read.scoped` can discover populated revisions and their exact holds in the same physical pass. `read.summaryAndAvailability` derives selected totals from the signed rows captured for availability. Only the explicit warehouse feasibility report needs every active claim and its stock.
 
 ## Same-time historical assertions
 
@@ -121,6 +151,18 @@ An exact authorized correction can restore a retired parent and its embodied chi
 The segmented position-store seed may retain positive stock with unknown age. A receipt or conserved arrival that tops up that stock cannot infer its earlier origin. Conserved sources still require known age; an empty destination receives the source age, and a destination with a known age retains the older source or destination start.
 
 
+## Document reads during a command
+
+The document adapter looks up the operation receipt after reading the published head. On a miss, planners can reuse that revision, its catalogue lookup, placement paths and selected stock rows until this attempt ends. A position returned by a page can satisfy a later exact lookup. The adapter keeps at most one page of row observations, including absent keys. It does not serve these rows to the next command.
+
+A receipt miss is valid only for the same adapter, operation ID, revision and fence epoch. Even an abort that leaves the stock revision unchanged advances the epoch. Before writing, the adapter checks the current head. Conditional writes still check the durable claim or row revision. A lost race reloads the winner's evidence. A preview closes its read window without writing.
+
+The journal event row holds the full copy of an accepted event. Only a raced sequence can keep more than one. An inline publication stores that body before its delta. A staged one stores it during journal repair. The world delta and the retry receipt name it by sequence and digest. Bodies beyond the published sequence are never read. A writer that stops before publishing can leave its body at the next sequence. The writer that does publish there keeps its own body under a separate identity first, and journal repair then replaces the row. That separate row stays, so each raced sequence can cost one extra body per competing writer. Ordinary reads never use it after repair. The document port must therefore allow a conditional update on `journal-event` rows. An exact retry reads its receipt and one event row. An aborted operation keeps its event in the receipt because the journal never received it.
+
+Stock, count, reservation, lot and transformation commands publish with one head update when their changed rows fit one inline page of about 125 KiB. The delta carries those rows, and count or reservation facts are read back from them. An operation without an event writes its receipt before any current row changes. Catalogue changes, first-use definitions and larger plans use the staged publisher.
+
+A successful atomic create establishes the bytes for a new receipt or delta. On collision the writer reads and checks the retained row. In the staged publisher the claiming writer advances the stage flags from its own immutable plan. It can apply a single bounded state page directly when the published manifest matches, including any before-images required by the host. Larger plans use ordered pages. An interrupted command can still be finished from durable records by another process.
+
 ## Indexed counts and lot receipts
 
 Adapters may implement `InventorySegmentedCountStorageCapability` behind the existing count facade. `readSegmentedCountState` reads one retained count and lifecycle operation. `commitSegmentedCountOperation` freezes a count delta, optional discrepancy event and eventless or event-bearing receipt under the shared world-revision and event-sequence fence. The reference adapter retains `InventorySegmentedOperationPlan` through the existing stage, publication and repair protocol. Publication exposes count state and stock together; an interruption after publication preserves the same replay receipt.
@@ -129,19 +171,17 @@ A direct count needs the physical balance at observation time. The reference and
 
 When the bound fits the observation time, the planner reads just the selected signed positions. Absolute counts read one exact bucket. If the bound fit only when the observation was saved, the planner checks for historical edits and selects the subsequent movements of that revision. It can undo later independent movements while preserving earlier ones learned late. The reverse calculation requires whole scalar units and enough room to rule out zero crossings and loss of decimal precision in any ordering. The final revision and sequence checks still cover every read and publication.
 
-Stored positions keep the decimal digits of facts that were later corrected or repaired. Replay takes digits from the replacements. One `dep:rewritten-revision` lookup tells the planner whether the counted revision has such edits, and any match uses replay. Edits to other revisions do not affect the shortcut.
+A correction or repair publishes the replayed measurement scale alongside its signed delta only where that delta would leave different precision. This includes a zero delta with a changed scale. Both publication paths check that the resulting physical quantity is unchanged by a precision restatement. Ordinary movements keep a row's finest scale until they empty it in recorded order. After a late entry, that can differ from physical order and leave `7` where a full replay spells `7.0`. The quantity is the same, and later edits keep the published spelling or replace it with the replayed one. A current count after an edit can use the signed rows directly. Edits across an older observation still require evidence at that cut.
 
-Subtree counts, uncertain cuts, historical edits across the cut, dependent movements and suffixes beyond one page use occurrence-time replay. The indexed reader follows real serial, transfer, placement and funding dependencies. Relevant correction or repair envelopes and unsupported dependencies can require canonical replay. Repeated head races retry the indexed plan and eventually report contention.
+A subtree count whose entire journal has occurred by the observation uses current subtree rows and validates the ancestry of each observed location, including empty locations. For an uncertain cut the reader follows serial, transfer, placement and funding dependencies. A rewritten history also needs the revision's current and superseded postings. Repeated head races retry the indexed plan and eventually report contention.
 
-An optional pure `prepareSegmentedCountStart` hook receives the exact absolute-count preflight discrepancy and accepted head before the first durable stage. It can reject missing valuation input or return derived metadata to freeze in the start row. Original caller declarations remain the command intent.
+An immediate `counts.replaceAbsolute` has one operation ID and one publication. It selects the exact bucket, validates the observation and computes the discrepancy at one captured revision. The optional pure `prepareSegmentedCountStart` hook may reject missing valuation or add metadata for that discrepancy. The completed count, any stock adjustment and the retry receipt all publish together. A match still advances the world revision once and leaves the journal sequence unchanged. A competing write before the claim forces a fresh plan. Repair and exact retry use the frozen result.
 
-When the hook returns defined metadata, the core binds it to event presence and every exact signed discrepancy effect, including the item revision, full stock-position identity and primary and independent measurement deltas. Shared reconciliation checks this retained discrepancy before publishing count completion or stock changes. A different discrepancy rejects, including a change between eventless and event-bearing reconciliation. Completion and record times, event identity, record sequence and metadata are excluded from that comparison. Retained starts reuse their metadata without repricing, and completed exact retries replay the retained result. Returning `undefined` keeps ordinary movement-safe reconciliation without a derived-metadata discrepancy binding. Matching observations still publish lifecycle receipts without a physical event.
-
-Ordinary receive, issue, transfer and scrap facts remain independently publishable while a count is open. Reconciliation accounts for their occurrence times. The reference adapter uses canonical coordination for historical corrections intersecting open counts. The document adapter may publish stock-only changes while the count is open. It keeps the observation unchanged. Reconciliation then uses corrected history at the observation time.
+Ordinary receive, issue, transfer and scrap facts remain independently publishable while a count is open. Reconciliation accounts for their occurrence times. Both adapters preserve the observation while a correction is published.
 
 `counts.planReconciliation` returns the observed sheet, publication revision and any proposed adjustment. Committing uses the same planner at a fresh publication. Both paths share immutable event and position values. In-memory writes take ownership once and replace whole rows. Document reads use their decoded event values directly.
 
-Receipt batches carrying lot metadata also use the staged indexed publisher, including ordinary serialized and embodied stock. `applyInventoryLotDefinitionAssertion` is the shared semantic owner for canonical and indexed assertions: first ownership is retained, identical assertions preserve it, conflicting definitions reject, and ordinary receipts cannot restore metadata removed by an authorized correction. Adapters must retain the original root even while the current definition is absent. Validate every touched lot and stock delta before freezing, then publish the event, lot facts, positions, receipt and application-owned cost facts under one shared head. Indexed expiry reads observe the newly published lot immediately. Ordinary embodiment and derived topology changes use the shared scoped lifetime owner described below; historical metadata and lifetime reconstruction retain their canonical owner.
+Receipt batches carrying lot metadata also use the indexed publisher, including ordinary serialized and embodied stock. `applyInventoryLotDefinitionAssertion` is the shared semantic owner for canonical and indexed assertions: first ownership is retained, identical assertions preserve it, conflicting definitions reject, and ordinary receipts cannot restore metadata removed by an authorized correction. Adapters must retain the original root even while the current definition is absent. Validate every touched lot and stock delta before freezing, then publish the event, lot facts, positions, receipt and application-owned cost facts under one shared head. Indexed expiry reads observe the newly published lot immediately. The same scoped lifetime rules apply to the physical changes produced by historical replay.
 
 `test/indexed-counts.test.ts` and `test/indexed-lot-receipts.test.ts` exercise exact retries, eventless completion, observation-time discrepancies, head contention, repeated lot assertions, multi-line rejection and interruption around publication with complete-world reads forbidden. Their structural assertions complement the existing canonical count, lot-correction and storage-conformance suites.
 
@@ -157,7 +197,7 @@ The original append/activation declaration, header and metadata define retry int
 
 Routine stock, count, composition, transformation and metadata paths load selected definitions and preserve the catalogue root at publication. Commands whose postings depend on stock also fence world revision and journal sequence. Exact definition-only commands rely on the publisher's current stock validation and need only the catalogue fence before publication. An Applying peer is resumed through the existing operation owner. A genuine unsupported native shape uses canonical coordination; ordinary contention retries remain indexed.
 
-Complete catalogue materialization belongs to explicit bootstrap, complete catalogue administration, import/export, proof, historical and unsupported canonical operations. A configured complete catalogue can establish genesis; it is not consulted to reinterpret later published definitions. `catalog.publish` and `publishInventoryCatalogIfChanged` remain deliberate complete-catalogue declarations. `publishInventoryCatalogExtension` is the standalone counterpart of the grouped extension command. Neither extension result includes a complete world.
+Complete catalogue materialization belongs to explicit bootstrap, complete catalogue administration, import/export, proof and unsupported canonical operations. A configured complete catalogue can establish genesis; it is not consulted to reinterpret later published definitions. `catalog.publish` and `publishInventoryCatalogIfChanged` remain deliberate complete-catalogue declarations. `publishInventoryCatalogExtension` is the standalone counterpart of the grouped extension command. Neither extension result includes a complete world.
 
 `test/indexed-catalog.test.ts` and `test/keyed-catalog-admission.test.ts` cover selected keys, immutable ownership, activation, original-intent replay, no-op receipts, rebasing, publication repair and canonical equivalence. Routine tests forbid `readWorld()`. Definition bytes scale with the touched closure or explicitly selected relationship bucket, not unrelated definitions. Database cold/warm query counts, returned rows, bytes and query plans remain an adapter qualification obligation; absence of `readWorld()` alone is not a catalogue-size bound.
 
@@ -192,13 +232,13 @@ Receipt, issue, transfer and return of an ordinary serialized device use the exi
 
 ## Indexed metadata, packages and transfer stages
 
-Standalone lot definitions, placement-node definitions, traceability association changes, `stock.pack` and `stock.unpack` use the existing staged stock publisher. Metadata-only events can have no stock effects. The same lot, graph, package and lifetime owners validate their selected dependencies before stock, metadata, relation changes and receipts become visible under one shared head. Traceability graph admission preserves the actual event kind: a genealogy assertion does not consume its source placement, while a physical transformation retains the detached, childless-input requirement. Historical metadata correction and nested graph reconstruction remain explicit canonical work.
+Standalone lot definitions, placement-node definitions, traceability association changes, `stock.pack` and `stock.unpack` use the existing indexed stock publisher. Metadata-only events can have no stock effects. The same lot, graph, package and lifetime owners validate their selected dependencies before stock, metadata, relation changes and receipts become visible under one shared head. Traceability graph admission preserves the actual event kind: a genealogy assertion does not consume its source placement, while a physical transformation retains the detached, childless-input requirement. After a correction or omission, graph traversal resolves each reached edge against its current relation row.
 
 `transfers.prepare`, `dispatch`, `receive` and `release` read the exact lifecycle row and retained line definitions. Preparation verifies physical source capacity and full post-event feasibility for the complete pre-event claim component reached from its source stock. An unrelated shortage does not veto that preparation. Later stages retain exact line partitions and use the shared lifecycle owner. Stock and transfer state publish atomically, and retained retries or repair use the original frozen event. Native head contention retries within the bounded loop and then fails explicitly.
 
 ## Indexed whereabouts reads
 
-Current `read.whereabouts` queries filtered by item discover candidate cohorts from indexed detached/missing positions. Exact cohort queries select their current item/cohort rows directly. Both routes apply the existing current state, time and identity filters before hydrating complete lifecycle facts. A current query naming only `lastPlacementNodeIds` uses the canonical read: the current-position selector has no cross-item last-placement index, and retained membership postings can include arbitrarily many resolved cohorts. This is an explicit capability limit, not a bounded native acquisition claim. Supplied cohort, item and last-placement filters intersect; last-placement remains a current-read filter. Item-filtered `read.whereaboutsHistory` discovers retained cohorts through the shared item-to-cohort event resource posting, including resolved and invalidated histories. Exact cohort reads use the same reducer and filters. Corrections and omissions retain inherited resource memberships, so discovering one item's lifecycle does not scan every stock event for that item or expand into unrelated cohort histories merely because they share a wide event.
+Current `read.whereabouts` discovers detached and missing positions in a live index. Each unresolved row carries its item and last placement, and leaves that index on resolution. Item and last-placement discovery can reuse the same rows for the final view. Exact cohort and time filters still apply. Unfiltered current reads enumerate only unresolved positions. `read.whereaboutsHistory` uses retained item, cohort or lifecycle postings, including resolved and invalidated histories. Corrections and omissions inherit the affected memberships.
 
 The selected positions and retained event pages must share one published head. Three failed capture attempts report contention instead of switching to a complete-world read. Unfiltered whereabouts reports remain global, and adapters without the required native capabilities retain canonical coordination.
 

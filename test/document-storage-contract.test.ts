@@ -221,7 +221,7 @@ it('requires all advertised reads on the individually fenced fallback', async ()
   // An adapter can legitimately implement the base writes and selected indexed reads only.
   const partial: InventoryDurableStorage = new Proxy(full, {
     get(target, key) {
-      if (key === 'readPlacementSegment') return undefined;
+      if (key === 'readPlacementSegment' || key === 'withInventoryReadSnapshot') return undefined;
       const value: unknown = Reflect.get(target, key);
       return typeof value === 'function' ? value.bind(target) : value;
     },

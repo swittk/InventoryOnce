@@ -585,6 +585,8 @@ describe("native selected summary acquisition and read contention", () => {
       get(target, property, receiver) {
         if (property === "readWorld") return world;
         if (property === "readInventoryCatalogRecords") return catalogReads;
+        // The snapshot must use this same instrumented reader to race the real publication.
+        if (property === "withInventoryReadSnapshot") return target.withInventoryReadSnapshot;
         if (property === "readPositionSegment") return () => {
           const segment = target.readPositionSegment();
           return { ...segment,
@@ -653,6 +655,8 @@ describe("native selected summary acquisition and read contention", () => {
     const reader = new Proxy(backing, {
       /** Return ordinary readers whose selected value races one genuine publication. */
       get(target, property, receiver) {
+        // Exercise the individual segment retry owner, including its three-attempt limit.
+        if (property === "withInventoryReadSnapshot") return undefined;
         if (property === "readWorld") return world;
         if (property === "readPositionSegment") return () => {
           const segment = target.readPositionSegment();
@@ -776,8 +780,8 @@ describe("native selected summary acquisition and read contention", () => {
       }));
       expect(world).not.toHaveBeenCalled();
     } else {
-      expect(pool).not.toHaveBeenCalled();
-      expect(world).toHaveBeenCalledTimes(1);
+      expect(pool).toHaveBeenCalledTimes(1);
+      expect(world).not.toHaveBeenCalled();
     }
   });
 

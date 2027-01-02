@@ -43,6 +43,7 @@ import {
   assertInventoryMeasurementsFollowPrimarySign,
   inventoryMeasurementsAreZero,
   nonNegativeInventoryMeasurements,
+  subtractInventoryMeasurements,
   zeroInventoryMeasurements,
 } from "./measurements.js";
 import {
@@ -539,6 +540,7 @@ function applyInventoryCommittedEventInternal(
   /** Whether any current stock/index/FIFO/serial value can change. */
   const stockProjectionChanges =
     stockEvent.stockEffects.length > 0 ||
+    !!stockEvent.historicalImpact?.restatedPositions?.length ||
     (stockEvent.positiveLayerProvenanceOverrides?.length ?? 0) > 0;
   const correctionEventIdByCorrectedEventId: Record<string, string> =
     mutateProjection
@@ -702,51 +704,18 @@ function applyInventoryCommittedEventInternal(
       : (state.lotRootEventIdByIdentity as Record<string, string>);
   // The topology prepass has no complete lot-owner history; main replay projects lot truth.
   if (countScope?.topologyOnly !== true) {
-    const correctedRootEventId = normalizedEvent.correction?.correctsEventId;
-    const replacementLotIdentities = new Set<string>();
-    for (const definition of normalizedEvent.lotDefinitions ?? []) {
-      replacementLotIdentities.add(
-        inventoryLotIdentity(definition.itemId, definition.lotId)
-      );
-    }
-    if (correctedRootEventId !== undefined) {
-      const previouslyOwnedLotIdentities = new Set<string>();
-      for (const sourceEvent of correctedMetadataSources) {
-        for (const definition of sourceEvent.lotDefinitions ?? []) {
-          previouslyOwnedLotIdentities.add(
-            inventoryLotIdentity(definition.itemId, definition.lotId)
-          );
-        }
+    const changes = planInventoryLotDefinitions(normalizedEvent, correctedMetadataSources,
+      /** Read each touched lot before applying any part of this event. */
+      (id) => inventorySparseRecordValue(lots, id),
+      /** An omitted definition still belongs to the same root. */
+      (id) => inventorySparseRecordValue(lotRootEventIdByIdentity, id));
+    for (const { identity, itemId, rootEventId, lot } of changes) {
+      if (lot === undefined) deleteInventorySparseRecordValue(lots, identity);
+      else {
+        setInventorySparseRecordValue(lotRootEventIdByIdentity, identity, rootEventId);
+        setInventorySparseRecordValue(lots, identity, lot);
       }
-      for (const identity of previouslyOwnedLotIdentities) {
-        const projected = inventorySparseRecordValue(lots, identity);
-        if (
-          projected?.rootEventId === correctedRootEventId &&
-          !replacementLotIdentities.has(identity)
-        ) {
-          deleteInventorySparseRecordValue(lots, identity);
-          recordIndexedIdentityMutation(
-            lotIndexMutations,
-            projected.definition.itemId,
-            identity,
-            false
-          );
-        }
-      }
-    }
-    for (const definition of normalizedEvent.lotDefinitions ?? []) {
-      const identity = inventoryLotIdentity(definition.itemId, definition.lotId);
-      const current = inventorySparseRecordValue(lots, identity);
-      const projected = applyInventoryLotDefinitionAssertion({
-        definition, eventId: normalizedEvent.eventId,
-        ...(current === undefined ? {} : { current }),
-        ...(lotRootEventIdByIdentity[identity] === undefined ? {} : { retainedRootEventId: lotRootEventIdByIdentity[identity] }),
-        ...(correctedRootEventId === undefined ? {} : { correctedRootEventId }),
-      });
-      if (projected === current) continue;
-      setInventorySparseRecordValue(lotRootEventIdByIdentity, identity, projected.rootEventId);
-      setInventorySparseRecordValue(lots, identity, projected);
-      recordIndexedIdentityMutation(lotIndexMutations, definition.itemId, identity, true);
+      recordIndexedIdentityMutation(lotIndexMutations, itemId, identity, lot !== undefined);
     }
     applyIndexedIdentityMutations(lotIdentitiesByItemId, lotIndexMutations);
   }
@@ -963,6 +932,14 @@ function applyInventoryCommittedEventInternal(
       effect.position,
       identity
     );
+  }
+  // A historical edit can change digits but cannot use a restatement to move stock.
+  for (const row of stockEvent.historicalImpact?.restatedPositions ?? []) {
+    const id = inventoryStockPositionIdentity(row.key);
+    const current = positions[id];
+    if (!current || !inventoryMeasurementsAreZero(subtractInventoryMeasurements(current.measurements, row.measurements)))
+      throw new Error("Historical precision differs from physical stock.");
+    setInventorySparseRecordValue(positions, id, row);
   }
   applyIndexedIdentityMutations(positionIdsByItemId, itemIndexMutations);
   applyIndexedIdentityMutations(
@@ -1294,6 +1271,50 @@ export function applyInventoryLotDefinitionAssertion({
     return current;
   }
   return { definition, rootEventId: retainedRootEventId, assertedByEventId: eventId };
+}
+
+/** The current definition can disappear while its first owner stays reserved. */
+export interface InventoryLotChange {
+  /** Item used for the current lot list. */
+  readonly itemId: string;
+  /** Item-qualified lot key. */
+  readonly identity: string;
+  /** Original owner, including after a removal. */
+  readonly rootEventId: string;
+  /** Omitted for a removed definition. */
+  readonly lot?: InventoryProjectedLotDefinition;
+}
+
+/** Project only definitions supplied by this event or withdrawn from its previous meaning. */
+export function planInventoryLotDefinitions(
+  event: InventoryCommittedEvent,
+  sources: Iterable<InventoryCommittedEvent>,
+  currentLot: (identity: string) => InventoryProjectedLotDefinition | undefined,
+  root: (identity: string) => string | undefined,
+): readonly InventoryLotChange[] {
+  const correctedRootEventId = event.correction?.correctsEventId;
+  if (!correctedRootEventId && !event.lotDefinitions?.length) return [];
+  const changes = new Map<string, InventoryLotChange>();
+  for (const definition of event.lotDefinitions ?? []) {
+    const identity = inventoryLotIdentity(definition.itemId, definition.lotId);
+    const current = changes.get(identity)?.lot ?? currentLot(identity);
+    const retainedRootEventId = current?.rootEventId ?? root(identity);
+    const lot = applyInventoryLotDefinitionAssertion({
+      definition, eventId: event.eventId,
+      ...(current === undefined ? {} : { current }),
+      ...(retainedRootEventId === undefined ? {} : { retainedRootEventId }),
+      ...(correctedRootEventId === undefined ? {} : { correctedRootEventId }),
+    });
+    if (lot !== current) changes.set(identity, { identity, itemId: definition.itemId, rootEventId: lot.rootEventId, lot });
+  }
+  if (correctedRootEventId !== undefined) {
+    for (const source of sources) for (const { itemId, lotId } of source.lotDefinitions ?? []) {
+      const identity = inventoryLotIdentity(itemId, lotId);
+      if (!changes.has(identity) && currentLot(identity)?.rootEventId === correctedRootEventId)
+        changes.set(identity, { identity, itemId, rootEventId: correctedRootEventId });
+    }
+  }
+  return [...changes.values()];
 }
 
 /** Stable current-lot comparison including JSON-safe metadata. */

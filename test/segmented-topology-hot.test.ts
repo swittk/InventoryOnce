@@ -254,6 +254,7 @@ describe("adapter-native standalone topology events", () => {
       expect(first.replayed).toBe(false);
       expect(storage.readPositionSegment().revision()).toBe(beforeRevision + 1);
       expect(await inventory.read.placementParent("TRAY")).toBe("ROOM");
+      expect(await inventory.read.placementParents(["TRAY", "ROOM"])).toEqual(new Map([["TRAY", "ROOM"]]));
       expect(await inventory.read.placementChildren("ROOM")).toEqual(["TRAY"]);
       expect(await inventory.read.placementAncestry("TRAY")).toEqual([
         "TRAY", "ROOM",
@@ -316,8 +317,8 @@ describe("adapter-native standalone topology events", () => {
     expect(segment.parentNodeId("unknown-node")).toBeUndefined();
   });
 
-  /** A metadata-root correction must be committed through the canonical world. */
-  it("publishes a metadata-root correction through canonical storage", async () => {
+  /** Removing a placement definition publishes through the indexed route, without a canonical begin. */
+  it("publishes a metadata-root correction through indexed storage", async () => {
     const storage = createInMemoryInventoryDurableStorage();
     const inventory = createTestInventory(storage);
     await inventory.placement.define({
@@ -345,12 +346,7 @@ describe("adapter-native standalone topology events", () => {
     expect(correction.event.placementChanges).toEqual([]);
     expect(correction.event.placementNodeDefinitions).toEqual([]);
     expect(native).toHaveBeenCalledTimes(1);
-    const attempted = native.mock.results[0];
-    if (attempted === undefined || attempted.type !== "return") {
-      throw new Error("Native correction admission was not attempted.");
-    }
-    expect(await attempted.value).toBeUndefined();
-    expect(canonical).toHaveBeenCalled();
+    expect(canonical).not.toHaveBeenCalled();
     native.mockRestore();
     canonical.mockRestore();
     const world = await inventory.read.world();
@@ -358,8 +354,8 @@ describe("adapter-native standalone topology events", () => {
     expect(world.projection.lastRecordSequence).toBe(correction.event.recordSequence);
   });
 
-  /** A lot-master omission has no stock delta but still requires canonical publication. */
-  it("declines segmented stock publication when a correction removes a lot metadata root", async () => {
+  /** Removing a lot definition uses the same indexed route, without a canonical begin. */
+  it("removes a lot metadata root through indexed storage", async () => {
     const storage = createInMemoryInventoryDurableStorage();
     const inventory = createTestInventory(storage);
     const defined = await inventory.lots.define({
@@ -381,12 +377,8 @@ describe("adapter-native standalone topology events", () => {
     });
     expect(correction.event.stockEffects).toEqual([]);
     expect(correction.event.lotDefinitions).toEqual([]);
-    const attempted = native.mock.results[0];
-    if (attempted === undefined || attempted.type !== "return") {
-      throw new Error("Expected native stock publication admission to be attempted.");
-    }
-    expect(await attempted.value).toBeUndefined();
-    expect(canonical).toHaveBeenCalled();
+    expect(native).toHaveBeenCalledTimes(1);
+    expect(canonical).not.toHaveBeenCalled();
     native.mockRestore();
     canonical.mockRestore();
     const world = await inventory.read.world();
@@ -570,6 +562,8 @@ describe("adapter-native standalone topology events", () => {
       revision: () => capturedReader.revision(),
       contentRoot: () => capturedReader.contentRoot(),
       parentNodeId: (nodeId) => capturedReader.parentNodeId(nodeId),
+      /** Batched parent lookups use the same captured placement reader. */
+      parentNodeIds: (nodeIds) => capturedReader.parentNodeIds(nodeIds),
       childNodeIds: (nodeId) => capturedReader.childNodeIds(nodeId),
       subtreeNodeIds: (nodeId) => capturedReader.subtreeNodeIds(nodeId),
       materialize: () => capturedReader.materialize(),

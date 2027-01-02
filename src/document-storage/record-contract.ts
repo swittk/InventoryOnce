@@ -8,6 +8,8 @@ export const INVENTORY_ONCE_STATE_RECORD_FAMILY = 'state';
 export enum InventoryOnceStateRecordKind {
   /** One exact current stock position. */
   Position = "position",
+  /** Live detached/missing rows by last direct placement, separate from on-shelf positions. */
+  WhereaboutsPosition = "whereabouts-position",
   /** One direct placement edge. */
   Placement = "placement",
   /** One current placement node definition. */
@@ -115,11 +117,12 @@ export const InventoryOnceStateRecordFields: InventoryOnceAtomicClassFields = {
   serialId: "String",
   positionId: "String",
   genealogyFromNodeIdentity: "String",
-  catalogIndexBucket: "String",
   // Secondary columns only. They are derived when writing the current index,
   // never serialized into an immutable plan or used to compute a stock root.
   lotIdentity: "String",
+  countSourceKey: "String",
   hasUseBy: "Boolean",
+  activeHolder: "Boolean",
   activeFrom: "Number",
   activeThrough: "Number",
   payloadJson: "String",
@@ -134,12 +137,8 @@ export const InventoryOnceWorldDeltaFields: InventoryOnceAtomicClassFields = {
   baseRevision: "Number",
   nextRevision: "Number",
   recordedAtEpochMs: "Number",
-  eventJson: "String",
+  recordSequence: "Number",
   eventSha256: "String",
-  countDeltaJson: "String",
-  countDeltaSha256: "String",
-  reservationDeltaJson: "String",
-  reservationDeltaSha256: "String",
   stateChangesJson: "String",
   stateChangesSha256: "String",
 };
@@ -170,8 +169,6 @@ export type InventoryOnceStateRecordType = {
   readonly positionId: string;
   /** Exact core source-node identity for genealogy; empty for other facts. */
   readonly genealogyFromNodeIdentity: string;
-  /** Exact catalogue relationship bucket; empty for other facts. */
-  readonly catalogIndexBucket: string;
   /** Inclusive lower claim activity bound for database filtering. */
   readonly activeFrom: number;
   /** Exclusive upper claim activity bound for database filtering. */
@@ -186,7 +183,7 @@ export type InventoryOnceWorldDeltaType = {
   readonly namespaceId: string;
   /** Exact caller retry identity. */
   readonly operationId: string;
-  /** Original command intent retained independently of current stock. */
+  /** Eventless intent. A journal event carries its own replay intent. */
   readonly intentFingerprint: string;
   /** Previous published operation used only for explicit whole-world reconstruction. */
   readonly previousDeltaId: string;
@@ -196,19 +193,14 @@ export type InventoryOnceWorldDeltaType = {
   readonly nextRevision: number;
   /** Durable clock instant frozen before the first write. */
   readonly recordedAtEpochMs: number;
-  /** Exact committed core event, or JSON null for an eventless operation. */
-  readonly eventJson: string;
-  /** Digest of the exact optional event bytes. */
+  /** Sequence of the event this operation published, or zero without one. */
+  readonly recordSequence: number;
+  /** Digest naming the event body at that sequence, or an empty string without an event. */
   readonly eventSha256: string;
-  /** Core-owned count row and lifecycle operation, or JSON null. */
-  readonly countDeltaJson: string;
-  /** Digest of the count lifecycle facts. */
-  readonly countDeltaSha256: string;
-  /** Core-owned reservation row and immutable lifecycle evidence, or JSON null. */
-  readonly reservationDeltaJson: string;
-  /** Digest of the reservation facts. */
-  readonly reservationDeltaSha256: string;
-  /** Exact changed current rows, frozen before publication for crash repair. */
+  /**
+   * Changed current rows frozen before publication. An inline publication repairs from them.
+   * A staged one has its own paged plan and keeps only the count and reservation rows that replay needs.
+   */
   readonly stateChangesJson: string;
   /** Digest of every changed row in the repair plan. */
   readonly stateChangesSha256: string;
@@ -256,16 +248,15 @@ export function decodeInventoryOnceStateRecord(
     recordKey: readStoredString(raw, "recordKey"),
     revision: readRevision(raw, "revision"),
     present: readStoredBoolean(raw, "present"),
-    itemId: readStoredString(raw, "itemId"),
-    itemRevisionId: readStoredString(raw, "itemRevisionId"),
-    placementNodeId: readStoredString(raw, "placementNodeId"),
-    parentNodeId: readStoredString(raw, "parentNodeId"),
-    serialId: readStoredString(raw, "serialId"),
-    positionId: readStoredString(raw, "positionId"),
-    genealogyFromNodeIdentity: readStoredString(raw, "genealogyFromNodeIdentity"),
-    catalogIndexBucket: readStoredString(raw, "catalogIndexBucket"),
-    activeFrom: readStoredNumber(raw, "activeFrom"),
-    activeThrough: readStoredNumber(raw, "activeThrough"),
+    itemId: raw.itemId === undefined ? '' : readStoredString(raw, "itemId"),
+    itemRevisionId: raw.itemRevisionId === undefined ? '' : readStoredString(raw, "itemRevisionId"),
+    placementNodeId: raw.placementNodeId === undefined ? '' : readStoredString(raw, "placementNodeId"),
+    parentNodeId: raw.parentNodeId === undefined ? '' : readStoredString(raw, "parentNodeId"),
+    serialId: raw.serialId === undefined ? '' : readStoredString(raw, "serialId"),
+    positionId: raw.positionId === undefined ? '' : readStoredString(raw, "positionId"),
+    genealogyFromNodeIdentity: raw.genealogyFromNodeIdentity === undefined ? '' : readStoredString(raw, "genealogyFromNodeIdentity"),
+    activeFrom: raw.activeFrom === undefined ? 0 : readStoredNumber(raw, "activeFrom"),
+    activeThrough: raw.activeThrough === undefined ? Number.MAX_SAFE_INTEGER : readStoredNumber(raw, "activeThrough"),
     payloadJson: readStoredString(raw, "payloadJson"),
   };
 }
@@ -283,12 +274,8 @@ export function decodeInventoryOnceWorldDelta(
     baseRevision: readRevision(raw, "baseRevision"),
     nextRevision: readRevision(raw, "nextRevision"),
     recordedAtEpochMs: readStoredNumber(raw, "recordedAtEpochMs"),
-    eventJson: readStoredString(raw, "eventJson"),
+    recordSequence: readRevision(raw, "recordSequence"),
     eventSha256: readStoredString(raw, "eventSha256"),
-    countDeltaJson: readStoredString(raw, "countDeltaJson"),
-    countDeltaSha256: readStoredString(raw, "countDeltaSha256"),
-    reservationDeltaJson: readStoredString(raw, "reservationDeltaJson"),
-    reservationDeltaSha256: readStoredString(raw, "reservationDeltaSha256"),
     stateChangesJson: readStoredString(raw, "stateChangesJson"),
     stateChangesSha256: readStoredString(raw, "stateChangesSha256"),
   };

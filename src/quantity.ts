@@ -349,7 +349,8 @@ export function integerAtDecimals(
   if (targetDecimals < value.decimals) {
     throw new Error("Target decimals cannot remove exact quantity digits.");
   }
-  return BigInt(value.amountMinor) * powerOfTen(targetDecimals - value.decimals);
+  const amount = BigInt(value.amountMinor);
+  return targetDecimals === value.decimals ? amount : amount * powerOfTen(targetDecimals - value.decimals);
 }
 
 /** Return a non-negative bigint without converting through floating point. */

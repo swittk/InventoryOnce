@@ -161,7 +161,9 @@ export class InventoryOncePublicationDocuments<Head extends InventoryOnceDocumen
       namespaceId: this.namespaceId, kind, entityId, intent, state,
       payload: payloadText, payloadDigest: inventoryOnceDurableDigest(payloadText),
     };
-    await this.documents.create(INVENTORY_ONCE_HISTORY_CLASS, objectId, document);
+    // An atomic create proves these exact bytes won. Only a collision needs comparison.
+    if (await this.documents.create(INVENTORY_ONCE_HISTORY_CLASS, objectId, document) === 'created')
+      return { [retainedReceipt]: this, kind, entityId, intent, state, payload };
     const existing = await this.documents.read(INVENTORY_ONCE_HISTORY_CLASS, objectId);
     if (existing === undefined)
       throw new Error('InventoryOnce terminal history disappeared after creation.');

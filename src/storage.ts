@@ -1,11 +1,12 @@
+import { readAfterInventoryFailure } from "./read-after-failure.js";
 import { InMemoryInventoryReservationIndex } from "./reservation-index.js";
 import { retainedInventoryOperation } from "./operation-replay.js";
 import type { CommitInventoryReservationOperationResult, CommitInventorySegmentedReservationOperationInput, InventorySegmentedReservationStorageCapability, ReadInventorySegmentedReservationStateInput, InventorySegmentedReservationState, QueryInventorySegmentedReservationsInput, InventorySegmentedReservationQueryResult } from "./reservation-storage.js";
 import { InventoryReservationStatus, type InventoryReservation, type InventoryReservationOperation } from "./reservations.js";
+import { matchesInventoryPlacementNode } from "./inventory-reports.js";
 import type { InventoryProjectedPlacementNodeDefinition } from "./projection.js";
 import { applyInventoryTransferLifecycleEvent, type InventoryTransfer } from "./transfers.js";
 import { planInventorySegmentedEmbodiment, type InventorySegmentedEmbodimentPlan, type InventorySegmentedEmbodiedSerial } from "./segmented-embodiment.js";
-import { inventoryHistoricalReplacementRetirementSerials } from "./scoped-embodiment.js";
 import { inventoryReservationRevisionDependencyKeys, inventoryCountRevisionDependencyKeys, inventoryTransferRevisionDependencyKeys, type InventoryRevisionDependencies, type InventorySegmentedMetadataStorageCapability } from "./segmented-metadata.js";
 import { prepareInventoryCatalogLookup, type InventoryCatalogLookup } from "./catalog-lookup.js";
 import { inventoryCatalogBootstrapIsAvailable, inventoryCatalogKeysForEvent, inventoryStorageSupportsKeyedCatalog } from "./scoped-catalog-context.js";
@@ -21,7 +22,7 @@ import type { CommitInventorySegmentedCatalogOperationInput, InventoryCatalogPub
 import { resumeInventoryDurableOperation } from "./coordinator.js";
 import type { CommitInventoryCountOperationResult, CommitInventorySegmentedCountOperationInput, InventorySegmentedCountState, ReadInventorySegmentedCountStateInput } from "./scoped-counts.js";
 import { stampInventoryOperationReplay } from "./operation-replay.js";
-import { inventoryStockPoolRowReader, type InventoryScopedStockPool, type InventoryScopedStockPosition, type InventoryStockReportRow } from "./stock-scope.js";
+import { inventoryStockPoolRowReader, inventoryStockRowsByRevision, type InventoryScopedReservationEvidence, type InventoryScopedStockPool, type InventoryScopedStockPosition, type InventoryStockReportRow } from "./stock-scope.js";
 import { assertInventoryStockPlacementAcceptsStock } from "./placement-contents.js";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { compareInventoryIdentityText } from "./ordering.js";
@@ -38,6 +39,7 @@ import {
   inventoryCatalogFromSnapshot,
   inventoryCatalogSnapshot,
   type InventoryCatalogSnapshot,
+  type InventoryTransformationDefinitionRevision,
 } from "./catalog.js";
 import {
   applyInventoryCountBookDelta,
@@ -50,7 +52,8 @@ import {
   type InventoryWorldContentRoots,
 } from "./integrity.js";
 import {
-  applyInventoryLotDefinitionAssertion,
+  planInventoryLotDefinitions,
+  type InventoryLotChange,
   type InventoryProjectedLotDefinition,
   applyInventoryCommittedEvent,
   applyInventoryCommittedEvents,
@@ -83,12 +86,17 @@ import {
   type InventorySegmentedPlacementReader,
   type InventorySegmentedPlacementResult,
 } from "./segmented-placement.js";
+import type {
+  InventoryPositionHistoryPage,
+  InventoryPositionHistoryQuery,
+  InventoryPositionHistoryStorageCapability,
+} from "./position-history.js";
 import { inventoryPlacementDestinationWithinSource } from "./segmented-placement-admission.js";
 import { createInventoryPlacementEvent, type InventoryCommandHeader } from "./commands.js";
 import { inventoryLotIdentity, inventorySerialIdentity, inventoryStockPositionIdentity, type InventoryStockPosition } from "./model.js";
 import type { InventoryPlacementChange } from "./placement.js";
 import type { InventoryStockSelector } from "./selectors.js";
-import { InventoryCountStatus, type InventoryCount, type InventoryCountOperation } from "./counts.js";
+import { inventoryCountSourceKey, type InventoryCount, type InventoryCountOperation } from "./counts.js";
 import { inventoryOutgoingGenealogyEventKey, type InventoryEventPage, type InventoryEventQuery } from "./event-query.js";
 import {
   cloneInventorySparseRecord,
@@ -101,9 +109,6 @@ import {
   snapshotInventoryOwnedValue,
 } from "./sparse-record.js";
 
-/** Decline related historical graph reconstruction before any native operation is frozen. */
-class InventorySegmentedTraceabilityScopeUnavailableError extends Error {}
-
 /** Synchronous reference-adapter read capability with no segment mutation methods. */
 type InMemoryInventoryPublishedPositionReader = Pick<
   InMemoryInventorySegmentedPositionStore,
@@ -114,6 +119,7 @@ type InMemoryInventoryPublishedPositionReader = Pick<
   | "positionsByItem"
   | "positionsByItemRevision"
   | "positionsByPlacement"
+  | "whereaboutsPositions"
   | "queryPositions"
   | "materialize"
 >;
@@ -463,30 +469,88 @@ export interface InventoryOnceItemWork {
   readonly reservations: readonly InventoryReservation[];
 }
 
+/** Select a single embodied item, one of its serials or all available stock holders. */
+export interface InventoryPlacementNodeListOptions {
+  /** Restrict to live embodied nodes that accept stock. */
+  readonly activeHoldersOnly?: boolean;
+  /** Restrict to definitions backed by this physical item. */
+  readonly embodiedBy?: {
+    /** Owner of the serial namespace. */
+    readonly itemId: string;
+    /** One unit when resolving a physical label. */
+    readonly serialId?: string;
+  };
+}
+
 /** Read-only stock capabilities fenced by one native publication, with optional report indexes. */
 export type InventoryOnceReadSnapshot = Pick<InventoryDurableStorage, "guarantee"> &
   Omit<InventorySegmentedStockPlanningCapability, "commitSegmentedStockEvent"> & {
+  /** One exact node definition at the same cut as the placement topology. */
+  placementNode?(nodeId: string): Promise<InventoryProjectedPlacementNodeDefinition | undefined>;
+  /** Current placement masters at this cut, optionally restricted to available embodied holders. */
+  placementNodes?(options?: InventoryPlacementNodeListOptions): Promise<readonly InventoryProjectedPlacementNodeDefinition[]>;
+  /** Lot masters from the same cut as physical balances. */
+  lots?(itemId: string, lotIds?: readonly string[]): Promise<readonly InventoryProjectedLotDefinition[]>;
+  /** Query immutable postings through this snapshot's already captured journal prefix. */
+  queryInventoryEventsByResourceKeys?: InventoryEventQueryStorageCapability['queryInventoryEventsByResourceKeys'];
+  /** Exact outer event, prior metadata assertion and latest correction at the captured sequence. */
+  readSegmentedEvent?: InventorySegmentedMetadataStorageCapability['readSegmentedEvent'];
+  /** Retained serial binding at this cut, including a retired holder. */
+  readSegmentedEmbodimentNodeId?: InventorySegmentedMetadataStorageCapability['readSegmentedEmbodimentNodeId'];
+  /** Lifetime owner of a lot or placement definition. */
+  readSegmentedMetadataRoot?: InventorySegmentedMetadataStorageCapability['readSegmentedMetadataRoot'];
+  /** Exact transfer in this attempt, before any lifecycle change is published. */
+  readSegmentedTransfer?: InventorySegmentedMetadataStorageCapability['readSegmentedTransfer'];
+  /** No second head read for a history page already bounded by this attempt. */
+  queryInventoryEvents?: InventoryEventQueryStorageCapability['queryInventoryEvents'];
+  /** Current edge origins, preserving absent and removed relations. */
+  relationOrigins?(ids: readonly string[]): Promise<readonly (string | undefined)[]>;
   /** A complete superset of changed item ids since this revision, or undefined for a full refresh. */
   stockChangesSince?(revision: number): ReadonlySet<string> | undefined;
   /** Signed balances excluding claims. A dated query may omit rows with no inherited expiry. */
   readStockOverviewRows?(itemIds: ReadonlySet<string>, datedOnly?: boolean): Promise<readonly InventoryStockReportRow[]>;
-  /** Complete lifecycle rows selected by item identity. */
-  readItemWork?(itemId: string): Promise<InventoryOnceItemWork>;
+  /** Select one item's work, optionally restricting only the count sheets to an exact source. */
+  readItemWork?(itemId: string, countSourceReference?: string): Promise<InventoryOnceItemWork>;
 };
+
+/**
+ * One fresh command attempt. On a receipt miss an indexed adapter may supply
+ * speculative readers. The caller must check the head on failure, preview or
+ * publication. Never carry the readers into recovery or another attempt.
+ */
+export interface InventoryOperationRead {
+  /** Shares exact facts and the opening revision with this attempt's planner. */
+  snapshot?: InventoryOnceReadSnapshot;
+}
 
 /** Generic durable adapter contract; inventory semantics stay outside the adapter. */
 export interface InventoryDurableStorage {
+  /** Page active catalogue pointers without hydrating unrelated definitions. */
+  readActiveTransformationPage?(input: {
+    /** Published root that owns the requested cursor. */
+    readonly catalogRoot: string;
+    /** Last pointer returned on the previous page. */
+    readonly afterKey?: string;
+    /** Requested page size. */
+    readonly limit: number;
+  }): Promise<{
+    /** Definitions in active pointer order. */
+    readonly definitions: readonly InventoryTransformationDefinitionRevision[];
+    /** Resume after this pointer while the root is unchanged. */
+    readonly nextAfterKey?: string;
+  }>;
   /** Retry the callback if the publication changes before its reads finish. */
   withInventoryReadSnapshot?<T>(read: (snapshot: InventoryOnceReadSnapshot) => Promise<T>): Promise<T>;
   /** Adapter's real transaction/publication guarantee. */
   readonly guarantee: InventoryStorageGuarantee;
   /** Read the latest fully published world; staged plans are invisible. */
   readWorld(): Promise<InventoryWorldState>;
-  /** Read complete definitions for synchronous historical callbacks without projecting the journal. */
+  /** Export an explicitly requested catalogue snapshot at one root without projecting the journal. */
   readInventoryCatalogSnapshot?(catalogRoot: string): InventorySegmentedResult<InventoryCatalogSnapshot>;
   /** Read one durable operation row for replay/repair. */
   readOperation(
-    operationId: string
+    operationId: string,
+    capture?: InventoryOperationRead
   ): Promise<InventoryDurableOperation | undefined>;
   /** List applying plans so a generic worker can finish them. */
   listApplyingOperations(
@@ -614,11 +678,13 @@ interface StoredInventoryOperation {
 }
 
 /** Exact standalone topology command accepted by an optional native placement adapter. */
-export interface CommitInventorySegmentedPlacementInput extends InventoryCommandHeader {
+export interface CommitInventorySegmentedPlacementInput extends InventoryCommandHeader, InventoryOperationRead {
   /** Stable semantic intent fingerprint generated by the façade before current-world resolution. */
   readonly intentFingerprint: string;
   /** Captured versioned catalogue commitment; a pure parent move needs no definition rows. */
   readonly catalogRoot: string;
+  /** Reviewed publication required by the caller; omission accepts the current one. */
+  readonly expectedWorldRevision?: number;
   /** Wall-clock commit time selected by the façade clock. */
   readonly recordedAtEpochMs: number;
   /** Existing independent placement node moving between known direct parents. */
@@ -660,19 +726,32 @@ export interface InventorySegmentedStockHead {
   readonly catalogRoot: string;
 }
 
-/** An indexed read of one exact revision's complete requested physical pools. */
-export interface ReadInventorySegmentedStockPoolInput {
-  /** Broadened selector for every signed row in the pools of the one itemRevisionId. */
+/** Physical discovery and exact holds can span revisions. Broad claims require a named revision. */
+export type ReadInventorySegmentedStockPoolInput = {
+  /** Complete signed backing selector. */
   readonly selector: InventoryStockSelector;
-  /** Exact retained item revision addressed by the pool selector. */
-  readonly itemRevisionId: string;
-  /** Return the same captured physical rows with no claim evidence; omitted or false retains claims. */
-  readonly physicalOnly?: boolean;
-  /** Set for physical availability, which needs holds only on the returned positions; ignored for physicalOnly. */
+  /** Set for physical availability, which needs only the holds on returned positions. */
   readonly exactHoldsOnly?: boolean;
   /** Authority time at which claim evidence is resolved. */
   readonly reservationAtEpochMs: number;
-}
+} & ({
+  /** Select physical evidence without loading any claims. */
+  readonly physicalOnly: true;
+  /** Omission permits physical revision discovery for an item. */
+  readonly itemRevisionId?: string;
+} | {
+  /** Discover populated revisions and only their position-bound evidence. */
+  readonly exactHoldsOnly: true;
+  /** Exact evidence always follows the revision declared on each stock row. */
+  readonly itemRevisionId?: string;
+  /** Exact holds accompany physical rows by default. */
+  readonly physicalOnly?: false;
+} | {
+  /** Return claims as well as physical rows. */
+  readonly physicalOnly?: false;
+  /** Exact retained item revision addressed by the claim index. */
+  readonly itemRevisionId: string;
+});
 
 /** Indexed facts needed to plan the existing direct-contents move. */
 export interface InventorySegmentedDirectContents {
@@ -769,6 +848,8 @@ function inventoryReadonlyPlacementReader(
     contentRoot: () => segment.contentRoot(),
     /** Read one exact direct-parent edge. */
     parentNodeId: (nodeId: string) => segment.parentNodeId(nodeId),
+    /** Keep the requested direct edges on this same generation. */
+    parentNodeIds: (nodeIds: readonly string[]) => segment.parentNodeIds(nodeIds),
     /** Read children without exposing the mutable inverse-parent index. */
     childNodeIds: (nodeId: string) => segment.childNodeIds(nodeId),
     /** Walk exact direct ancestors inside this segment generation. */
@@ -857,6 +938,7 @@ export class InMemoryInventoryDurableStorage
     InventorySegmentedStockPlanningCapability,
     InventorySegmentedMetadataStorageCapability,
     InventorySegmentedReservationStorageCapability,
+    InventoryPositionHistoryStorageCapability,
     InventoryEventQueryStorageCapability
 {
   /** Advertised publication guarantee. */
@@ -893,14 +975,18 @@ export class InMemoryInventoryDurableStorage
   private reservationIndex: InMemoryInventoryReservationIndex;
   /** Current claim rows addressed directly for lifecycle planning and exact retry results. */
   private readonly reservationRows = new Map<string, InventoryReservation>();
+  /** Item reports include closed work, unlike active reservation and open count indexes. */
+  private readonly reservationsByItem = new Map<string, Map<string, InventoryReservation>>();
+  /** Each lifecycle publication replaces the same count reference under its immutable item. */
+  private readonly countsByItem = new Map<string, Map<string, InventoryCount>>();
+  /** Counts without a source never enter the source-specific index. */
+  private readonly countsBySource = new Map<string, Map<string, InventoryCount>>();
   /** Raw Active claim dependencies remain indexed even after their wall-clock expiry. */
   private readonly reservationRevisionDependencies = new InventoryRevisionDependencyPostings<InventoryReservation>();
   /** Retained lifecycle operation identities addressed without book enumeration. */
   private readonly reservationOperations = new Map<string, InventoryReservationOperation>();
   /** Published lifecycle deltas waiting only for explicit canonical materialization. */
   private readonly pendingReservationDeltas: InventoryReservationBookDelta[] = [];
-  /** Number of started or observed physical counts per item, independent of terminal history. */
-  private openCountCountsByItemId = new Map<string, number>();
   /** Current count rows addressed without materializing the canonical book. */
   private readonly countRows = new Map<string, InventoryCount>();
   /** Started and Observed count rows indexed by their frozen item revision. */
@@ -910,7 +996,7 @@ export class InMemoryInventoryDurableStorage
   /** Published count changes waiting for explicit canonical materialization. */
   private readonly pendingCountDeltas: InventoryCountBookDelta[] = [];
   /** Published lot assertions waiting for explicit canonical materialization. */
-  private readonly pendingLots = new Map<string, InventoryProjectedLotDefinition>();
+  private readonly pendingLots = new Map<string, InventoryLotChange>();
   /** Pending lot identities by item for selected metadata listing. */
   private readonly pendingLotIdentitiesByItem = new Map<string, Set<string>>();
   /** Current indexed node assertions, including retired metadata. */
@@ -972,6 +1058,8 @@ export class InMemoryInventoryDurableStorage
       /** Query one indexed direct-position selector. */
       queryPositions: (selector: InventoryStockSelector) =>
         this.positionSegment.queryPositions(selector, this.placementSegment),
+      /** Capture only unresolved stock at the selected last placements. */
+      whereaboutsPositions: (nodes?: readonly string[]) => this.positionSegment.whereaboutsPositions(nodes),
       /** Materialize the complete index with the same published positions. */
       materialize: () => this.positionSegment.materialize(),
     });
@@ -1027,6 +1115,58 @@ export class InMemoryInventoryDurableStorage
       recordSequence: this.eventJournal.lastRecordSequence(),
       catalogRoot: this.catalogStore.root(),
     };
+  }
+
+  /** Fence selected report rows and definitions without flushing the pending journal into a world. */
+  async withInventoryReadSnapshot<T>(read: (snapshot: InventoryOnceReadSnapshot) => Promise<T>): Promise<T> {
+    const snapshot: InventoryOnceReadSnapshot = {
+      guarantee: this.guarantee,
+      readSegmentedStockHead: this.readSegmentedStockHead.bind(this),
+      readPositionSegment: this.readPositionSegment.bind(this),
+      readPlacementSegment: this.readPlacementSegment.bind(this),
+      readInventoryCatalogRecords: this.readInventoryCatalogRecords.bind(this),
+      queryInventoryCatalogRecords: this.queryInventoryCatalogRecords.bind(this),
+      readSegmentedStockPool: this.readSegmentedStockPool.bind(this),
+      readSegmentedDirectContents: this.readSegmentedDirectContents.bind(this),
+      /** Read one exact node from the current metadata overlay. */
+      placementNode: async (id) => this.readSegmentedPlacementNode(id),
+      /** Select only live embodied holders when requested. */
+      placementNodes: async options => this.listSegmentedPlacementNodes().filter(
+        /** Preserve all masters for an unfiltered request. */ node => !options || matchesInventoryPlacementNode(node, options)),
+      /** Resolve one item's retained lots. */
+      lots: async (id, ids) => this.listSegmentedLots(id, ids),
+      /** Resolve graph edges from the pending overlay and base. */
+      relationOrigins: async (ids) => ids.map(/** Preserve each requested slot. */ id => this.segmentedTraceabilityRelation(id)?.createdByEventId),
+      /** Select only the requested items. The report never reads claim evidence. */
+      readStockOverviewRows: async (itemIds, datedOnly) => {
+        const rows: InventoryStockReportRow[] = [];
+        for (const itemId of itemIds) {
+          const pool = this.readSegmentedStockPool({ selector: { itemId }, reservationAtEpochMs: 0, physicalOnly: true });
+          for (const row of pool.positions)
+            if (!datedOnly || row.effectiveUseByEpochMs !== undefined) rows.push(row);
+        }
+        return rows;
+      },
+      /** Current and terminal work for this item, without reading its operation history. */
+      readItemWork: async (itemId, countSourceReference) => ({
+        counts: [...(countSourceReference === undefined
+          ? this.countsByItem.get(itemId)
+          : this.countsBySource.get(inventoryCountSourceKey(itemId, countSourceReference)))?.values() ?? []],
+        reservations: [...this.reservationsByItem.get(itemId)?.values() ?? []],
+      }),
+    };
+    for (let attempt = 0; attempt < 8; attempt++) {
+      const revision = this.positionSegment.revision();
+      try {
+        const result = await read(snapshot);
+        if (this.positionSegment.revision() === revision) return result;
+      } catch (error) {
+        const head = await readAfterInventoryFailure(error, /** Recheck without replacing the original failure. */
+          async () => this.readSegmentedStockHead());
+        if (head.worldRevision === revision) throw error;
+      }
+    }
+    throw new Error("Inventory reads could not capture a stable publication.");
   }
 
   /** Gather only the rows and immediate edges participating in one composite move. */
@@ -1161,10 +1301,23 @@ export class InMemoryInventoryDurableStorage
     return true;
   }
 
+  /** Retain the first assertion even when a correction removes the current lot or node. */
+  readSegmentedMetadataRoot(kind: "lot" | "placement", identity: string): string | undefined {
+    if (kind === "placement") return inventorySparseRecordValue(this.placementNodeRootEventIds, identity);
+    return this.pendingLots.get(identity)?.rootEventId ??
+      inventorySparseRecordValue(this.world.projection.lotRootEventIdByIdentity, identity);
+  }
+
+  /** A pending omission hides the last materialized definition. */
+  private currentLot(identity: string): InventoryProjectedLotDefinition | undefined {
+    const change = this.pendingLots.get(identity);
+    return change ? change.lot : inventorySparseRecordValue(this.world.projection.lots, identity);
+  }
+
   /** Read one exact currently published lot assertion without materializing pending stock events. */
   readSegmentedLotDefinition(input: ReadInventorySegmentedLotDefinitionInput): InventoryProjectedLotDefinition | undefined {
     const identity = inventoryLotIdentity(input.itemId, input.lotId);
-    return this.pendingLots.get(identity) ?? inventorySparseRecordValue(this.world.projection.lots, identity);
+    return this.currentLot(identity);
   }
 
   /** Read one current placement metadata row without materializing physical stock. */
@@ -1185,13 +1338,23 @@ export class InMemoryInventoryDurableStorage
   }
 
   /** Enumerate one item's indexed lot masters, or the explicitly requested global metadata list. */
-  listSegmentedLots(itemId?: string): readonly InventoryProjectedLotDefinition[] {
+  listSegmentedLots(itemId?: string, lotIds?: readonly string[]): readonly InventoryProjectedLotDefinition[] {
+    if (itemId !== undefined && lotIds) {
+      const selected: InventoryProjectedLotDefinition[] = [];
+      for (const lotId of new Set(lotIds)) {
+        const lot = this.readSegmentedLotDefinition({ itemId, lotId });
+        if (lot) selected.push(lot);
+      }
+      return selected.sort(/** Preserve deterministic lot order. */ (a, b) => compareInventoryIdentityText(a.definition.lotId, b.definition.lotId));
+    }
     const identities = new Set(itemId === undefined ? Object.keys(this.world.projection.lots) :
       inventorySparseRecordValue(this.world.projection.lotIdentitiesByItemId, itemId) ?? []);
     for (const identity of itemId === undefined ? this.pendingLots.keys() : this.pendingLotIdentitiesByItem.get(itemId) ?? []) identities.add(identity);
     const result: InventoryProjectedLotDefinition[] = [];
-    // Each indexed identity has a pending or published lot row; pending rows take precedence over their published masters.
-    for (const identity of identities) result.push(this.pendingLots.get(identity) ?? this.world.projection.lots[identity]!);
+    for (const identity of identities) {
+      const lot = this.currentLot(identity);
+      if (lot) result.push(lot);
+    }
     result.sort(
       /** Preserve stable item/lot metadata order. */
       (left, right) => compareInventoryIdentityText(left.definition.itemId, right.definition.itemId) ||
@@ -1228,15 +1391,26 @@ export class InMemoryInventoryDurableStorage
       /** Capture the direct links at the same published fence as the rows. */
       (nodeId) => this.placementSegment.parentNodeId(nodeId),
       /** Read lot evidence at the same published fence without canonical catch-up. */
-      (identity) => this.pendingLots.get(identity) ?? inventorySparseRecordValue(this.world.projection.lots, identity),
+      (identity) => this.currentLot(identity),
     );
     for (const position of positions) {
       const layerStartedAtEpochMs = this.positionSegment.positiveLayerStart(inventoryStockPositionIdentity(position.key));
       rows.push(readRow(position, layerStartedAtEpochMs));
     }
+    if (input.physicalOnly) return { positions: rows, reservations: [] };
+    if (input.itemRevisionId === undefined) {
+      const reservations: InventoryScopedReservationEvidence[] = [];
+      for (const [revisionId, group] of inventoryStockRowsByRevision(rows)) {
+        reservations.push(...this.reservationIndex.forPool({
+          revisionId, atEpochMs: input.reservationAtEpochMs, exactHoldsOnly: true,
+          positions: group.map(/** Each exact allocation belongs to this physical revision. */ row => row.position),
+        }));
+      }
+      return { positions: rows, reservations };
+    }
     return {
       positions: rows,
-      reservations: input.physicalOnly ? [] : this.reservationIndex.forPool({
+      reservations: this.reservationIndex.forPool({
         revisionId: input.itemRevisionId,
         positions,
         atEpochMs: input.reservationAtEpochMs,
@@ -1323,10 +1497,6 @@ export class InMemoryInventoryDurableStorage
       ...(event === undefined ? {} : {
         /** Optional committed event follows baseRecordSequence by one. */
         event,
-      }),
-      ...(input.preflightEvent === undefined ? {} : {
-        /** Preserve the accepted count preflight used to validate repair. */
-        preflightEvent: input.preflightEvent,
       }),
       ...(embodiment === undefined ? {} : {
         /** Keep derived embodied placement changes with their stock event. */
@@ -1487,40 +1657,30 @@ export class InMemoryInventoryDurableStorage
       defineInventoryEvent({ catalog, event: stampInventoryOperationReplay(input.event, input.intentFingerprint, receipt) }),
       input.recordedAtEpochMs, baseRecordSequence + 1,
     );
-    /** Touched definitions retain their first owner even when this receipt repeats an assertion. */
-    const lots = new Map<string, InventoryProjectedLotDefinition>();
-    for (const definition of event.lotDefinitions ?? []) {
-      const identity = inventoryLotIdentity(definition.itemId, definition.lotId);
-      const current = lots.get(identity) ?? this.pendingLots.get(identity) ??
-        inventorySparseRecordValue(this.world.projection.lots, identity);
-      const retainedRootEventId = current?.rootEventId ??
-        inventorySparseRecordValue(this.world.projection.lotRootEventIdByIdentity, identity);
-      lots.set(identity, applyInventoryLotDefinitionAssertion({
-        definition, eventId: event.eventId,
-        ...(current === undefined ? {} : { current }),
-        ...(retainedRootEventId === undefined ? {} : { retainedRootEventId }),
-      }));
-    }
-    /** Freeze only the changed graph facts returned by the shared traceability owner. */
-    let traceability: readonly InventoryScopedTransformationRelationDelta[] | undefined;
-    if (event.traceabilityChanges.length > 0) {
-      try {
-        traceability = await assertInventoryScopedTransformationAdmission({
-          event,
-          ...(input.placementGenealogyRole === undefined ? {} : { placementGenealogyRole: input.placementGenealogyRole }),
-          reader: {
-            placement: this.placementSegment,
-            /** Effective facts include earlier native publications without canonical catch-up. */
-            relation: (identity) => this.segmentedTraceabilityRelation(identity),
-            /** Follow only retained paths capable of closing a proposed genealogy cycle. */
-            outgoingGenealogy: (node) => this.segmentedOutgoingGenealogy(node),
-          },
-        });
-      } catch (error) {
-        if (error instanceof InventorySegmentedTraceabilityScopeUnavailableError) return undefined;
-        throw error;
+    const sources: InventoryCommittedEvent[] = [];
+    if (event.correction) {
+      for (const id of [event.correction.correctsEventId, event.correction.supersedesCorrectionEventId]) {
+        if (id !== undefined) sources.push(this.eventJournal.event(id)!);
       }
     }
+    const lots = planInventoryLotDefinitions(event, sources,
+      /** Include earlier native publications without materializing their stock. */
+      (identity) => this.currentLot(identity),
+      /** Removed definitions retain their owner. */
+      (identity) => this.readSegmentedMetadataRoot("lot", identity));
+    /** Freeze only the changed graph facts returned by the shared traceability owner. */
+    const traceability = event.traceabilityChanges.length === 0 ? undefined :
+      await assertInventoryScopedTransformationAdmission({
+        event,
+        ...(input.placementGenealogyRole === undefined ? {} : { placementGenealogyRole: input.placementGenealogyRole }),
+        reader: {
+          placement: this.placementSegment,
+          /** Effective facts include earlier native publications without materialization. */
+          relation: (identity) => this.segmentedTraceabilityRelation(identity),
+          /** Follow only retained paths capable of closing a proposed genealogy cycle. */
+          outgoingGenealogy: (node) => this.segmentedOutgoingGenealogy(node),
+        },
+      });
     const transfer = this.planSegmentedTransfer(event);
     const embodiment = await this.planSegmentedStockEvent({
       /** Validate this already-stamped ordinary stock event. */
@@ -1548,7 +1708,7 @@ export class InMemoryInventoryDurableStorage
       /** Repair preserves the stock-deficit policy used during admission. */
       deficitPolicy: input.deficitPolicy,
       /** Accepted lot masters publish with the stock facts that use them. */
-      lots: [...lots.values()],
+      lots,
       /** Committed event carries baseRecordSequence plus one. */
       event,
       /** Replay returns the receipt reserved for this accepted head. */
@@ -1596,9 +1756,8 @@ export class InMemoryInventoryDurableStorage
         ...(afterRecordSequence === undefined ? {} : { afterRecordSequence }), limit: 1_000,
       });
       for (const event of page.events) {
-        // Historical envelopes can replace nested assertion identities. Their graph reconstruction
-        // stays with the canonical owner; ordinary append-only genealogy uses the indexed path.
-        if (event.correction !== undefined || event.historicalRepair !== undefined) throw new InventorySegmentedTraceabilityScopeUnavailableError();
+        // The envelope carries the final relation delta. Resolve its current row even
+        // when a later correction invalidated the original assertion.
         for (const change of event.traceabilityChanges) {
           if (change.kind !== InventoryTraceabilityRelationKind.Genealogy ||
               inventoryTraceabilityNodeIdentity(change.from) !== nodeIdentity) continue;
@@ -1644,6 +1803,10 @@ export class InMemoryInventoryDurableStorage
         if (owner !== undefined) includePosition(inventoryStockPositionIdentity(owner.key));
       }
     }
+    // Redating an unchanged positive layer can also leave the physical delta empty.
+    for (const { position } of event.positiveLayerProvenanceOverrides ?? []) includePosition(inventoryStockPositionIdentity(position));
+    // An edit can replace the digits of a row without moving stock.
+    for (const { key } of event.historicalImpact?.restatedPositions ?? []) includePosition(inventoryStockPositionIdentity(key));
     const trial = createInMemoryInventorySegmentedPositionStore({ positions, positiveLayerStarts: starts, revision: baseRevision });
     trial.applyStockEffects({ expectedRevision: baseRevision, nextRevision, event, deficitPolicy,
       /** Conserved serial arrivals retain the same binding authority as canonical admission. */
@@ -1739,15 +1902,14 @@ export class InMemoryInventoryDurableStorage
         this.pendingReservationDeltas.push(plan.reservationDelta);
       }
       if (plan.countDelta !== undefined) {
-        const previous = this.countRows.get(plan.countDelta.count.countId);
-        this.publishCountIndexDelta(plan.countDelta, previous);
+        this.publishCountIndexDelta(plan.countDelta);
         this.pendingCountDeltas.push(plan.countDelta);
       }
-      for (const lot of plan.lots ?? []) {
-        const identity = inventoryLotIdentity(lot.definition.itemId, lot.definition.lotId);
-        this.pendingLots.set(identity, lot);
-        const ids = this.pendingLotIdentitiesByItem.get(lot.definition.itemId);
-        if (ids === undefined) this.pendingLotIdentitiesByItem.set(lot.definition.itemId, new Set([identity]));
+      for (const change of plan.lots ?? []) {
+        const { identity, itemId } = change;
+        this.pendingLots.set(identity, change);
+        const ids = this.pendingLotIdentitiesByItem.get(itemId);
+        if (ids === undefined) this.pendingLotIdentitiesByItem.set(itemId, new Set([identity]));
         else ids.add(identity);
       }
       for (const delta of plan.traceability ?? []) this.pendingTraceability.set(delta.identity, delta.relation);
@@ -1764,14 +1926,9 @@ export class InMemoryInventoryDurableStorage
     return plan.receipt;
   }
 
-  /** Publish one count's current row, operation and open-scope membership without scanning other counts. */
-  private publishCountIndexDelta(delta: InventoryCountBookDelta, previous: InventoryCount | undefined): void {
+  /** Publish one count and its revision membership without scanning other counts. */
+  private publishCountIndexDelta(delta: InventoryCountBookDelta): void {
     const current = delta.count;
-    this.updateActiveItemCount(
-      this.openCountCountsByItemId,
-      previous?.status === InventoryCountStatus.Started || previous?.status === InventoryCountStatus.Observed ? previous.selector.itemId : undefined,
-      current.status === InventoryCountStatus.Started || current.status === InventoryCountStatus.Observed ? current.selector.itemId : undefined,
-    );
     this.countRows.set(current.countId, current);
     this.publishCountRevisionDependency(current);
     this.countOperations.set(delta.operation.operationId, delta.operation);
@@ -1834,6 +1991,11 @@ export class InMemoryInventoryDurableStorage
     return this.eventJournal.queryEventsByResourceKeys(input);
   }
 
+  /** Read one exact balance's movements without scanning other positions. */
+  queryInventoryPositionHistory(input: InventoryPositionHistoryQuery): InventoryPositionHistoryPage {
+    return this.eventJournal.queryPositionHistory(input);
+  }
+
   /** Read the latest deeply immutable published world, materializing deferred segmented commits on demand. */
   async readWorld(): Promise<InventoryWorldState> {
     this.materializePendingSegmentedEvents();
@@ -1842,7 +2004,8 @@ export class InMemoryInventoryDurableStorage
 
   /** Read a detached immutable operation row without copying its retained plan again. */
   async readOperation(
-    operationId: string
+    operationId: string,
+    _capture?: InventoryOperationRead
   ): Promise<InventoryDurableOperation | undefined> {
     const stored = this.operations.get(operationId);
     if (stored?.value.event !== undefined) return stored.value;
@@ -2506,8 +2669,7 @@ export class InMemoryInventoryDurableStorage
       }
       // Canonical and native publication share the same touched-row index updates.
       if (plan.countDelta !== undefined) {
-        this.publishCountIndexDelta(plan.countDelta,
-          inventorySparseRecordValue(baseWorld.counts.counts, plan.countDelta.count.countId));
+        this.publishCountIndexDelta(plan.countDelta);
       }
       const transferId = plan.event?.transferLifecycle?.transferId;
       const publishedTransfer = transferId === undefined ? undefined :
@@ -2561,6 +2723,8 @@ export class InMemoryInventoryDurableStorage
     for (const effect of event?.stockEffects ?? []) {
       touchedPositionIds.add(inventoryStockPositionIdentity(effect.position));
     }
+    for (const row of event?.historicalImpact?.restatedPositions ?? [])
+      touchedPositionIds.add(inventoryStockPositionIdentity(row.key));
     for (const override of event?.positiveLayerProvenanceOverrides ?? []) {
       touchedPositionIds.add(inventoryStockPositionIdentity(override.position));
     }
@@ -2644,6 +2808,8 @@ export class InMemoryInventoryDurableStorage
       }
     }
     if (this.failpoint !== undefined || this.applyingMigrationManifests.size !== 0) return undefined;
+    if (input.expectedWorldRevision !== undefined && input.expectedWorldRevision !== this.positionSegment.revision())
+      return undefined;
 
     // A pure parent move leaves stock identities and count rows unchanged. Counts that
     // depend on changing ancestry still reconstruct the retained topology at observation time.
@@ -3026,38 +3192,10 @@ export class InMemoryInventoryDurableStorage
     if (!historicalEnvelope && !compositeContents && event.kind !== InventoryEventKind.PlacementNodeMetadata &&
         event.kind !== InventoryEventKind.LotMetadata && event.kind !== InventoryEventKind.Traceability &&
         event.kind !== InventoryEventKind.Placement && event.stockEffects.length === 0) return false;
-    // Exceptional historical serialized reconstruction keeps its existing canonical owner.
-    if (historicalEnvelope && event.stockEffects.some(
-      /** Historical serial lifetimes can depend on occurrence-cut reconstruction. */
-      (effect) => effect.position.serialId !== undefined,
-    )) return false;
-    // Historical metadata still requires its explicit reconstruction owner.
-    if (historicalEnvelope && ((event.lotDefinitions?.length ?? 0) !== 0 || event.traceabilityChanges.length !== 0)) return false;
     if (lotReceipt && (event.positiveLayerProvenanceTransfers?.length ?? 0) !== 0) return false;
-    if (
-      (event.positiveLayerProvenanceOverrides?.length ?? 0) !== 0
-    ) return false;
+    if (!historicalEnvelope && event.positiveLayerProvenanceOverrides?.length) return false;
     if (event.transferLifecycle !== undefined &&
         (input.expectedWorldRevision === undefined || input.expectedRecordSequence === undefined)) return false;
-    if (event.correction !== undefined) {
-      // An omitted metadata/topology root has no explicit stock or placement delta.
-      // Publication must update the canonical placement/lot masters before native reads.
-      // Native metadata can precede world materialization; the immutable journal owns every retained source.
-      const correctedRoot = this.eventJournal.event(event.correction.correctsEventId);
-      const supersededCorrection =
-        event.correction.supersedesCorrectionEventId === undefined
-          ? undefined
-          : this.eventJournal.event(event.correction.supersedesCorrectionEventId);
-      for (const source of [correctedRoot, supersededCorrection]) {
-        if (
-          (source?.lotDefinitions?.length ?? 0) !== 0 ||
-          (source?.placementNodeDefinitions?.length ?? 0) !== 0 ||
-          (source?.placementChanges?.length ?? 0) !== 0
-        ) {
-          return false;
-        }
-      }
-    }
     if (!historicalEnvelope && event.correction !== undefined) return false;
     if (
       event.kind === InventoryEventKind.Correction &&
@@ -3070,29 +3208,8 @@ export class InMemoryInventoryDurableStorage
     if (event.catalogDigest !== undefined || event.catalogSnapshot !== undefined || event.catalogDelta !== undefined) {
       return false;
     }
-    // Ordinary movements remain independent facts while a count is open. The indexed
-    // count planner reconciles them at observation time, including later-recorded facts.
-    if (historicalEnvelope) {
-      // Exceptional historical reconstruction retains its existing count interaction owner.
-      for (const effect of event.stockEffects) {
-        if (this.openCountCountsByItemId.has(effect.position.itemId)) return false;
-      }
-    }
-    if (historicalEnvelope) {
-      // Historical plans may legitimately improve an existing recorded deficit.
-      // Route those rare signed rows through the canonical correction publisher.
-      for (const effect of event.stockEffects) {
-        const current = this.positionSegment.position(
-          inventoryStockPositionIdentity(effect.position)
-        );
-        if (
-          current !== undefined &&
-          current.measurements.primary.quantity.amountMinor < 0
-        ) {
-          return false;
-        }
-      }
-    }
+    // Counts reconcile from the frozen observation cut. The signed stock reducer
+    // checks current deficits and historical repairs against the same accepted head.
     return true;
   }
 
@@ -3127,6 +3244,7 @@ export class InMemoryInventoryDurableStorage
   /** Rebuild exact claim rows only during explicit initialization or whole-world migration. */
   private refreshReservationRows(world: InventoryWorldState): void {
     this.reservationRows.clear();
+    this.reservationsByItem.clear();
     this.reservationRevisionDependencies.clear();
     this.reservationOperations.clear();
     this.pendingReservationDeltas.length = 0;
@@ -3161,6 +3279,8 @@ export class InMemoryInventoryDurableStorage
   /** Index open counts on initialization and whole-world migration. */
   private refreshOpenCountScopes(world: InventoryWorldState): void {
     this.countRows.clear();
+    this.countsByItem.clear();
+    this.countsBySource.clear();
     this.countRevisionDependencies.clear();
     this.countOperations.clear();
     this.pendingCountDeltas.length = 0;
@@ -3169,20 +3289,14 @@ export class InMemoryInventoryDurableStorage
       this.publishCountRevisionDependency(count);
     }
     for (const operation of Object.values(world.counts.operations)) this.countOperations.set(operation.operationId, operation);
-    const counts = new Map<string, number>();
-    for (const count of Object.values(world.counts.counts)) {
-      if (
-        count.status !== InventoryCountStatus.Started &&
-        count.status !== InventoryCountStatus.Observed
-      ) continue;
-      const itemId = count.selector.itemId;
-      counts.set(itemId, (counts.get(itemId) ?? 0) + 1);
-    }
-    this.openCountCountsByItemId = counts;
   }
 
   /** Publish raw current claim memberships through the shared adapter contract. */
   private publishReservationRevisionDependency(reservation: InventoryReservation): void {
+    const itemId = reservation.selector.itemId;
+    let rows = this.reservationsByItem.get(itemId);
+    if (!rows) this.reservationsByItem.set(itemId, rows = new Map());
+    rows.set(reservation.reservationId, reservation);
     this.reservationRevisionDependencies.publish({
       itemRevisionIds: inventoryReservationRevisionDependencyKeys(reservation),
       rowId: reservation.reservationId, row: reservation,
@@ -3191,6 +3305,16 @@ export class InMemoryInventoryDurableStorage
 
   /** Publish open count memberships through the shared adapter contract. */
   private publishCountRevisionDependency(count: InventoryCount): void {
+    const itemId = count.selector.itemId;
+    let rows = this.countsByItem.get(itemId);
+    if (!rows) this.countsByItem.set(itemId, rows = new Map());
+    rows.set(count.countId, count);
+    if (count.sourceReference !== undefined) {
+      const key = inventoryCountSourceKey(itemId, count.sourceReference);
+      let sheets = this.countsBySource.get(key);
+      if (!sheets) this.countsBySource.set(key, sheets = new Map());
+      sheets.set(count.countId, count);
+    }
     this.countRevisionDependencies.publish({
       itemRevisionIds: inventoryCountRevisionDependencyKeys(count),
       rowId: count.countId, row: count,
@@ -3209,29 +3333,6 @@ export class InMemoryInventoryDurableStorage
   private refreshTransferRevisionDependencies(world: InventoryWorldState): void {
     this.transferRevisionDependencies.clear();
     for (const transfer of Object.values(world.projection.transfers)) this.publishTransferRevisionDependency(transfer);
-  }
-
-  /** Replace one active-row item membership without confusing siblings sharing an item. */
-  private updateActiveItemCount(
-    countsByItemId: Map<string, number>,
-    previousItemId: string | undefined,
-    currentItemId: string | undefined
-  ): void {
-    if (previousItemId === currentItemId) return;
-    if (previousItemId !== undefined) {
-      const previousCount = countsByItemId.get(previousItemId);
-      if (previousCount === undefined || previousCount < 1) {
-        throw new Error("Inventory protected item scope counter disagrees with its published lifecycle.");
-      }
-      if (previousCount === 1) countsByItemId.delete(previousItemId);
-      else countsByItemId.set(previousItemId, previousCount - 1);
-    }
-    if (currentItemId !== undefined) {
-      countsByItemId.set(
-        currentItemId,
-        (countsByItemId.get(currentItemId) ?? 0) + 1
-      );
-    }
   }
 
   /** Catch the canonical proof/export world up to already-published segmented events. */
@@ -4001,11 +4102,10 @@ function assertPositiveSafeInteger(value: number, label: string): void {
 
 /** Metadata, package, revision, topology, serial and lifecycle changes share the frozen staged publisher. */
 function inventoryStockEventNeedsStagedPublication(event: InventoryEventDraft): boolean {
-  return event.kind === InventoryEventKind.Transformation || event.kind === InventoryEventKind.Pack ||
+  return event.correction !== undefined || event.historicalRepair !== undefined ||
+    event.kind === InventoryEventKind.Transformation || event.kind === InventoryEventKind.Pack ||
     event.kind === InventoryEventKind.Unpack || event.kind === InventoryEventKind.RevisionTransition ||
     event.transferLifecycle !== undefined ||
-    // A zero-net historical replacement still publishes the selected serial retirement owner.
-    inventoryHistoricalReplacementRetirementSerials(event).size > 0 ||
     (event.placementNodeDefinitions?.length ?? 0) > 0 || (event.placementChanges?.length ?? 0) > 0 ||
     event.stockEffects.some(
       /** Serial movement can change retained embodiment lifetime and derived topology. */

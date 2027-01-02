@@ -2193,15 +2193,26 @@ describe("indexed stock planning and availability", () => {
     });
     const readWorld = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("whole world"));
     const before = storage.readSegmentedStockHead();
-    /** Submit these ordered amounts against the same signed deficit row. */
-    const issue = (operationId: string, values: readonly string[]) => inventory.stock.issueManyByPolicy({
-      operationId, occurredAtEpochMs: time1,
+    /** Build one batch that the quote and the issue both receive. */
+    const request = (operationId: string, values: readonly string[]) => ({
+      /** Name the attempt; a quote does not reserve it. */
+      operationId,
+      /** Issue after the opening deficit was recorded. */
+      occurredAtEpochMs: time1,
+      /** One request per amount, in order, against the same signed deficit row. */
       requests: values.map((value) => ({ ...baseRequest, requestId: value, amount: stockAmount(value, "kg") })),
     });
-    await expect(issue("unstorable-final-deficit", ["0.1"])).rejects.toThrow("safe integer storage range");
+    /** Publish the batch that was quoted. */
+    const issue = (operationId: string, values: readonly string[]) => inventory.stock.issueManyByPolicy(request(operationId, values));
+    for (const values of [["0.1"], ["0.1", "0.8"]]) {
+      await expect(inventory.read.planAllocations(request("unstorable-final-deficit", values))).rejects.toThrow("safe integer storage range");
+      await expect(issue("unstorable-final-deficit", values)).rejects.toThrow("safe integer storage range");
+    }
     expect(storage.readSegmentedStockHead()).toEqual(before);
     expect(await storage.readOperation("unstorable-final-deficit")).toBeUndefined();
+    const quote = await inventory.read.planAllocations(request("storable-final-deficit", ["0.1", "0.9"]));
     const result = await issue("storable-final-deficit", ["0.1", "0.9"]);
+    expect(quote.allocations).toEqual(result.allocations);
     expect(result.allocations.map((allocation) => allocation.deficit?.primary))
       .toEqual(["0.1", "0.9"].map((value) => parseQuantity(value, "kg")));
     expect(await inventory.read.positions(baseRequest.selector)).toMatchObject([{
@@ -5933,13 +5944,13 @@ describe("indexed stock planning and availability", () => {
     const partialPools = vi.spyOn(partial, "readSegmentedStockPool");
     try {
       expect(await partialInventory.read.scoped({
-        /** Without a position reader, this request needs canonical revision discovery. */
+        /** The physical pool itself supplies all populated revisions. */
         selector: unrestricted,
         /** Retain the same expiry cut as the canonical oracle. */
         atEpochMs: time2,
       })).toEqual(canonicalUnrestricted);
-      expect(partialWorld).toHaveBeenCalledTimes(1);
-      expect(partialPools).not.toHaveBeenCalled();
+      expect(partialWorld).not.toHaveBeenCalled();
+      expect(partialPools).toHaveBeenCalledTimes(1);
       partialWorld.mockClear();
       partialWorld.mockRejectedValue(new Error("Exact-revision partial adapter requested the whole world."));
       expect(await partialInventory.read.scoped({

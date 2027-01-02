@@ -17,7 +17,7 @@
 - Late-discovered historical facts are opt-in. `stock.planHistorical(...)` / `stock.recordHistorical(...)` atomically replay existing physical verbs at their occurrence time while retaining one append-only repair envelope at the durable record time. Applications that never call these methods keep the same normal API and hot path.
 - `read.events(...)` provides indexed, paginated retained-event history. Embedded historical assertions participate in resource/kind/time matching without becoming independent durable records.
 - Broad reservations are checked together. Divisible rows use exact max-flow; a merged row containing many equal intact packages/serial pieces stays one integer-capacity group instead of one search node per piece. Allocation may bind a claim to exact positions later, but it cannot bind part of one intact package or serial row.
-- Count work is snapshot → observation → reconcile. One count is frozen to one item revision and record sequence. Reconciliation applies only the discrepancy that existed at observation time, so later legitimate movement stays intact. `counts.replaceAbsolute(...)` is the one-call exact-bucket convenience built on the same lifecycle. A transfer-bound position accepts an unchanged observation but rejects a nonzero discrepancy, since only the structured transfer lifecycle can change transfer-bound stock.
+- Count work is snapshot → observation → reconcile. One count is frozen to one item revision and record sequence. Reconciliation applies only the discrepancy that existed at observation time, so later legitimate movement stays intact. `counts.replaceAbsolute(...)` publishes the completed count and any adjustment in one revision under the supplied operation ID. No open count is visible between selection and completion. A transfer-bound position accepts an unchanged observation but rejects a nonzero discrepancy, since only the structured transfer lifecycle can change transfer-bound stock.
 
 There is no `Substock` type and no second container/location authority. A place is a standalone placement node; an inventoried physical holder is one placement node explicitly embodied by one live serial resource. Stock, package, lot, status, owner, custodian, disposition authority, and configured extra dimensions remain independent facts, while embodiment is the enforced bridge between unique stock identity and topology.
 
@@ -213,15 +213,17 @@ On indexed storage, moving direct contents reads the source's exact rows and imm
 
 `stock.detach(...)` removes an exact quantity from its known direct placement while keeping it in current inventory. `stock.markMissing(...)` records that the unresolved cohort is genuinely missing. `stock.place(...)` gives detached/missing stock a new known direct placement. InventoryOnce derives and preserves the lifecycle identity; callers do not invent graph edges or cohort IDs.
 
-`read.whereabouts()` returns current unresolved lifecycles with origin provenance. `read.whereaboutsHistory()` also returns resolved lifecycles, including later placement, issue, scrap, count adjustment, correction, or historical-repair events. Exact cohort and item-filtered reads use indexed cohort discovery and retained membership postings. A last-placement filter stays indexed when an item or cohort also bounds current discovery. Last-placement-only current queries use the canonical read because the current-position capability cannot express that cross-item selector; retained history is not a bounded substitute. Item history does not scan every stock event for that item. An unfiltered request remains a deliberate global report. Broad on-hand reporting includes unresolved stock as accounted truth, while ordinary usable availability, reservations, and FIFO/FEFO picking exclude it until placement is known again.
+`read.whereabouts()` returns current unresolved lifecycles with origin provenance. `read.whereaboutsHistory()` also returns resolved lifecycles, including later placement, issue, scrap, count adjustment, correction, or historical-repair events. The current view can use live unresolved positions by item or last placement. The history view uses retained cohort postings, including resolved and invalidated lifecycles. An unfiltered report reads the corresponding whereabouts index. Broad on-hand reporting includes unresolved stock as accounted truth, while ordinary usable availability, reservations, and FIFO/FEFO picking exclude it until placement is known again.
 
 ### Corrections and late historical evidence
 
 Normal applications keep using the existing verbs. Historical capabilities are additive and do not run on ordinary current reads/writes.
 
-On an indexed adapter, previews and eligible native writes read the events connected to the proposed changes. That includes earlier corrections, dependent assertions and graph evidence. Synchronous authoring callbacks can choose any item, so their first use at a new catalogue root may load all definitions. The stock journal remains scoped. A heavily connected history can still require substantial replay.
+On an indexed adapter, previews and eligible native writes read the events connected to the proposed changes, including earlier corrections, dependent assertions and graph evidence. A typed authoring callback selects a declaration. The library reads its exact definitions before constructing the event. Each assertion in a bundle can still reference earlier inputs and outputs. Replay extends the captured lookup with the definitions from the connected events. A heavily connected history can still require substantial replay.
 
-An adapter can implement `readInventoryCatalogSnapshot(catalogRoot)` alongside the keyed catalogue, published head and resource event readers. Return the complete definitions for that root or signal a catalogue revision conflict. The planner can use a complete published world when capabilities are missing or a concurrent publication changes the captured head. An eligible native write checks the world revision and journal sequence again at publication.
+Indexed readers retry a racing publication at a fresh head. They recheck selected revisions before publication. Explicit catalogue exports and adapters without the required capabilities can still use complete snapshots.
+
+For a report of effective physical activity, use `inventory.read.effectiveStockMovements(from, through)` with inclusive UTC epoch milliseconds. This resolves corrections and omitted assertions by authored occurrence time. Use `read.events` for the retained audit trail. Use `read.eventsById(ids)` and `read.lots(itemId, lotIds)` to resolve a batch of source facts or lot masters. `read.summaryAndAvailability(selector, atEpochMs)` gives both views at the same publication.
 
 ```ts
 const correction = await inventory.stock.planCorrection({
@@ -268,7 +270,7 @@ await inventory.stock.recordHistorical({
 
 Fungible under-accounting may become a typed recorded-deficit interval only under `InventoryDeficitPolicy.Record`; serialized negative identity is always rejected. Present-time physical truth remains the existing count lifecycle. See [`docs/historical-repair.md`](docs/historical-repair.md) and [`docs/performance-and-indexing.md`](docs/performance-and-indexing.md).
 
-Retained history is paged with `read.events(...)`. Use its opaque `nextCursor` for a stable traversal that excludes concurrent appends; set `direction: InventoryEventQueryDirection.Descending` for newest-first investigation. Equal-time assertions inside one repair retain caller priority subject to explicit `afterEventId` prerequisites.
+Retained history is paged with `read.events(...)`. Use its opaque `nextCursor` for a stable traversal that excludes concurrent appends; set `direction: InventoryEventQueryDirection.Descending` for newest-first investigation. Use `movedPlacementNodeIds` to page direct parent changes of specific nodes without reading all receipts at those nodes. It selects top-level placement changes in the retained journal. Equal-time assertions inside one repair retain caller priority subject to explicit `afterEventId` prerequisites.
 
 ## Package and measurement truth
 
@@ -466,12 +468,12 @@ it does not rewind physical stock.
 
 The `/storage` helper `readInventoryScopedStockAvailability` remains the one-revision adapter-facing
 reader over the same pool and reducer. Existing scoped scale measurements cover that helper.
-`inventory.read.availability(selector, at)` reports broad and unbacked claims plus global reservation
-feasibility. On native storage, it captures the selected physical pools and every active claim's actual
-dependencies. Its global result can therefore require work beyond the selected item, even without a
-complete-world read. `read.reservationFeasibility(at)` has the same global claim scope. Use these reports
-when those claim semantics are needed; scoped physical availability does not claim that all reservations
-can be fulfilled.
+`inventory.read.availability(selector, at)` and `read.summaryAndAvailability(selector, at)` report
+the selected physical positions and feasibility for all reservations on that item. The item index
+includes claims on retired revisions that have run out of stock. A location filter narrows the
+positions while preserving shortages elsewhere on the same item.
+Use `read.reservationFeasibility(at)` to check every item in the warehouse. Use `read.scoped`
+for physical stock and exact holds without solving broad reservations.
 
 
 Correctness does not require hot reads to replay or scan the complete journal. The projection rebuilds
@@ -492,7 +494,10 @@ Use `inventory.read.stockOverview(itemIds, atEpochMs)` for signed `revisionTotal
 positions with expiry by item, including items with no balance. For physical and
 deficit totals and groupings by location, lot, owner and other dimensions, use
 `inventory.read.summary(selector)`. Use `inventory.read.itemWork(itemId)` for retained counts and
-reservations, including closed work. For expiry alone, `inventory.read.datedPositions(itemIds, atEpochMs)`
+reservations, including closed work. Pass a second argument such as
+`inventory.read.itemWork(itemId, "cycle")` to select counts by exact source reference
+while keeping the item's reservations. Document ports index `countSourceKey` with the
+namespace, record kind, presence and record key. For expiry alone, `inventory.read.datedPositions(itemIds, atEpochMs)`
 returns keys with their effective use-by and expired flag, without calculating totals.
 All three are available on a frozen snapshot. The document
 adapter reads current rows and keyed definitions. Storage without those indexes uses the published world.

@@ -1,5 +1,7 @@
 /** Retained-event resource and dependency postings shared by native journals and scoped readers. */
-export { inventoryEventResourceKeys, inventoryEventDependencyIndexKeys, inventoryWhereaboutsItemEventKey, inventoryOutgoingGenealogyEventKey, inventoryOutgoingLotEventKey } from "./event-query.js";
+export { inventoryEventResourceKeys, inventoryEventDependencyIndexKeys, inventoryDisplacedEventKeys, type InventoryDisplacedEventKeysInput, inventoryWhereaboutsItemEventKey, inventoryOutgoingGenealogyEventKey, inventoryOutgoingLotEventKey } from "./event-query.js";
+/** Compact movements of one exact balance, persisted with its existing journal posting. */
+export * from "./position-history.js";
 export * from "./keyed-catalog-contract.js";
 export {
   prepareInventoryCatalogDelta, inventoryCatalogRecordDigest, inventoryCatalogKeyIdentity,
@@ -26,7 +28,14 @@ export * from "./segmented-placement.js";
 /** Durable storage contracts, guarantees, failpoints, and reference memory adapter. */
 export * from "./storage.js";
 /** Generic durable operation coordinator used by storage adapters/conformance tests. */
-export * from "./coordinator.js";
+export {
+  commitInventoryOperation, resumeInventoryDurableOperation, repairInventoryDurableOperations,
+  InventoryReservationProtection, assertReservationConsumptionMatchesIssue,
+  inventoryReservationConsumptionDoesNotIncreaseShortage,
+  type InventoryClock, type InventoryOperationPlanningContext, type InventoryOperationPlan,
+  type CommitInventoryOperationResult, type CommitInventoryOperationInput,
+  type RepairInventoryDurableOperationsInput,
+} from "./coordinator.js";
 /** Compact-plan deltas and exact content roots adapters/conformance tests must preserve. */
 export * from "./integrity.js";
 /** Published world shape persisted by a durable adapter. */

@@ -1,3 +1,4 @@
+import type { InventoryPlacementNodeListOptions } from "../storage.js";
 import { InventoryOnceStateRecordKind as Kind } from './record-contract.js';
 import { createInventorySparseRecord } from '../sparse-record.js';
 import type { InventoryStockPosition, InventoryStockSelector } from '../index.js';
@@ -41,7 +42,7 @@ import {
 } from './indexed-state.js';
 import type { InventoryOnceStateRecordQuery } from './document-port.js';
 import { InventoryOnceIndexedReservations } from './indexed-reservations.js';
-import { inventoryStockPoolRowReader, type InventoryStockReportRow } from '../stock-scope.js';
+import { inventoryStockPoolRowReader, inventoryStockRowsByRevision, type InventoryStockReportRow } from '../stock-scope.js';
 
 /** One revision-bound indexed reader; public planners recheck its revision after reading. */
 export class InventoryOnceIndexedReaders {
@@ -88,8 +89,13 @@ export class InventoryOnceIndexedReaders {
   }
 
   /** Enumerate placement masters without loading stock, catalogue records, or journal history. */
-  async placementNodes(): Promise<readonly InventoryProjectedPlacementNodeDefinition[]> {
-    const rows = await this.state.facts({ recordKind: Kind.PlacementDefinition });
+  async placementNodes({ activeHoldersOnly, embodiedBy }: InventoryPlacementNodeListOptions = {}): Promise<readonly InventoryProjectedPlacementNodeDefinition[]> {
+    const rows = await this.state.facts({
+      recordKind: Kind.PlacementDefinition,
+      ...(activeHoldersOnly && { activeHolder: true }),
+      ...(embodiedBy && { itemId: embodiedBy.itemId }),
+      ...(embodiedBy?.serialId !== undefined && { serialIds: [embodiedBy.serialId] }),
+    });
     const nodes: InventoryProjectedPlacementNodeDefinition[] = [];
     for (const row of rows) nodes.push(JSON.parse(row.payloadJson) as InventoryProjectedPlacementNodeDefinition);
     return nodes.sort(
@@ -100,13 +106,18 @@ export class InventoryOnceIndexedReaders {
   }
 
   /** Enumerate the requested item lot masters, or all masters only when the caller omits the item. */
-  async lots(itemId?: string): Promise<readonly InventoryProjectedLotDefinition[]> {
-    const rows = await this.state.facts({
+  async lots(itemId?: string, lotIds?: readonly string[]): Promise<readonly InventoryProjectedLotDefinition[]> {
+    const rows = itemId !== undefined && lotIds
+      ? await this.state.factsByKeys(Kind.Lot, [...new Set(lotIds)].map(
+          /** Qualify each requested lot with its owning item. */
+          id => inventoryLotIdentity(itemId, id)
+        ))
+      : await this.state.facts({
       recordKind: Kind.Lot,
       ...(itemId === undefined ? {} : { itemId }),
     });
     const lots: InventoryProjectedLotDefinition[] = [];
-    for (const row of rows) lots.push(JSON.parse(row.payloadJson) as InventoryProjectedLotDefinition);
+    for (const row of rows) if (row) lots.push(JSON.parse(row.payloadJson) as InventoryProjectedLotDefinition);
     return lots.sort(
       /** Keep lots in stable item and lot identity order. */
       (left, right) => {
@@ -290,6 +301,19 @@ export class InventoryOnceIndexedReaders {
         /** Resolve just the parent's key from the indexed edge. */
         async () => (await this.relation(id))?.parentNodeId
       ),
+      /** Fetch direct edges in key batches without walking ancestors or enumerating the tree. */
+      parentNodeIds: (ids) => this.readCaptured(
+        /** Unplaced nodes and roots have no live relation. */
+        async () => {
+          const parents = new Map<string, string>();
+          for (const row of await this.state.factsByKeys(Kind.Placement, ids)) {
+            if (!row) continue;
+            const relation: InventoryPlacementRelation = JSON.parse(row.payloadJson);
+            parents.set(row.recordKey, relation.parentNodeId);
+          }
+          return parents;
+        }
+      ),
       /** Read the captured direct children for this node. */
       childNodeIds: (id) => this.readCaptured(
         /** Read one parent-index range. */
@@ -321,43 +345,44 @@ export class InventoryOnceIndexedReaders {
     );
   }
 
-  /** Read one positive serialized position from its item-qualified serial index. */
-  async positiveSerial(
-    itemId: string,
-    serialId: string
-  ): Promise<InventoryStockPosition | undefined> {
-    const rows = this.positions(
-      await this.state.facts({ recordKind: Kind.Position, itemId, serialId })
-    );
-    return rows.find(
-      /** Find the first matching position for this bounded operation. */
-      (position) =>
-        compareQuantity(
-          position.measurements.primary.quantity,
-          zeroQuantity(position.measurements.primary.quantity.unit)
-        ) > 0
-    );
+  /** Select positive serial owners once per item. Serial names can repeat across different items. */
+  async positiveSerials(
+    keys: readonly Pick<InventoryStockPosition['key'], 'itemId' | 'serialId'>[]
+  ): Promise<Map<string, InventoryStockPosition>> {
+    const groups = new Map<string, Set<string>>();
+    for (const { itemId, serialId } of keys) {
+      if (serialId === undefined) continue;
+      let ids = groups.get(itemId);
+      if (!ids) groups.set(itemId, ids = new Set());
+      ids.add(serialId);
+    }
+    const owners = new Map<string, InventoryStockPosition>();
+    for (const [itemId, ids] of groups) {
+      const rows = await this.state.facts({ recordKind: Kind.Position, itemId, serialIds: [...ids] });
+      for (const position of this.positions(rows)) {
+        const quantity = position.measurements.primary.quantity;
+        if (compareQuantity(quantity, zeroQuantity(quantity.unit)) > 0)
+          owners.set(inventorySerialIdentity(itemId, position.key.serialId!), position);
+      }
+    }
+    return owners;
   }
 
   /** For item/subtree queries, fetch stock pages one at a time so a smaller subtree can stop this read. */
   private async *readPositionCandidatePages(
-    query: Omit<InventoryOnceStateRecordQuery, 'namespaceId' | 'limit' | 'afterKey'>,
-    serialIds: readonly string[] | undefined
+    query: Omit<InventoryOnceStateRecordQuery, 'namespaceId' | 'limit' | 'afterKey'>
   ): AsyncGenerator<readonly InventoryOnceStateFact[], void, void> {
-    for (const serialId of serialIds ?? [undefined]) {
-      /** Each allowed serial has its own record-key cursor; an empty page finishes only that serial. */
-      let afterKey: string | undefined;
-      while (true) {
-        const page = await this.state.page({
-          ...query,
-          ...(serialId === undefined ? {} : { serialId }),
-          ...(afterKey === undefined ? {} : { afterKey }),
-          limit: 128,
-        });
-        if (!page.length) break;
-        yield page;
-        afterKey = page[page.length - 1]!.recordKey;
-      }
+    let afterKey: string | undefined;
+    while (true) {
+      const page = await this.state.page({
+        ...query,
+        ...(afterKey === undefined ? {} : { afterKey }),
+        limit: 128,
+      });
+      if (!page.length) break;
+      yield page;
+      if (this.state.pageEnded(page.length, 128)) break;
+      afterKey = page[page.length - 1]!.recordKey;
     }
   }
 
@@ -395,6 +420,7 @@ export class InventoryOnceIndexedReaders {
             children.push(child);
           }
           if (children.length > 0) yield children;
+          if (this.state.pageEnded(page.length, 128)) break;
           afterKey = page[page.length - 1]!.recordKey;
         }
       }
@@ -432,16 +458,22 @@ export class InventoryOnceIndexedReaders {
     raw: InventoryStockSelector
   ): Promise<readonly InventoryOnceIndexedPosition[]> {
     const selector = normalizeInventoryStockSelector(raw);
+    // Qualify lots before reading any candidate page. A lot number alone can name many items.
+    const lotIdentities = selector.lot?.kind === InventoryOptionalIdentityConstraintKind.Allowed
+      ? selector.lot.valueIds?.map(/** Use the same identity as the position writer. */ id => inventoryLotIdentity(selector.itemId, id))
+      : undefined;
+    const unresolved = selector.whereaboutsStates || selector.whereabouts?.kind === InventoryOptionalIdentityConstraintKind.Allowed;
+    // Last-known placement is never a current placement or a member of a current subtree.
+    if (unresolved && (selector.withinPlacementNodeIds || selector.placement?.kind === InventoryOptionalIdentityConstraintKind.Allowed)) return [];
     const query = {
-      recordKind: Kind.Position,
+      recordKind: unresolved ? Kind.WhereaboutsPosition : Kind.Position,
       itemId: selector.itemId,
+      ...(lotIdentities ? { lotIdentities } : {}),
+      // Serial selectors include negative balances as well as unique positive owners.
+      ...(selector.serial?.kind === InventoryOptionalIdentityConstraintKind.Allowed && selector.serial.valueIds
+        ? { serialIds: selector.serial.valueIds } : {}),
       ...(selector.itemRevisionIds ? { itemRevisionIds: selector.itemRevisionIds } : {}),
     };
-    // Serial selectors include negative stock rows; positiveSerial is only for unique live embodiments.
-    const serialIds =
-      selector.serial?.kind === InventoryOptionalIdentityConstraintKind.Allowed
-        ? selector.serial.valueIds
-        : undefined;
     let direct =
       selector.placement?.kind === InventoryOptionalIdentityConstraintKind.Allowed
         ? selector.placement.valueIds
@@ -451,7 +483,7 @@ export class InventoryOnceIndexedReaders {
     let selectedFromItemPages = false;
     let selectedFromSubtreePages = false;
     if (selector.withinPlacementNodeIds && direct === undefined) {
-      const itemPages = this.readPositionCandidatePages(query, serialIds);
+      const itemPages = this.readPositionCandidatePages(query);
       const subtreePages = this.readSubtreeCandidatePages(selector.withinPlacementNodeIds);
       /** Retain bounded item pages until either the item stream or the subtree finishes. */
       const itemRows: InventoryOnceStateFact[] = [];
@@ -483,24 +515,14 @@ export class InventoryOnceIndexedReaders {
     // Direct+within selectors keep their direct query. The candidate ancestry and native predicate
     // below enforce the intersection without walking unrelated descendants.
     if (!selectedFromItemPages) {
-      for (const serialId of serialIds ?? [undefined]) {
-        const selectedQuery = { ...query, ...(serialId === undefined ? {} : { serialId }) };
-        if (direct !== undefined) {
-          for (let offset = 0; offset < direct.length; offset += 128) {
-            for (const position of this.indexedPositions(
-              await this.state.facts({
-                ...selectedQuery,
-                placementNodeIds: direct.slice(offset, offset + 128),
-              })
-            )) {
-              found.set(inventoryStockPositionIdentity(position.position.key), position);
-            }
-          }
-        } else {
-          for (const position of this.indexedPositions(await this.state.facts(selectedQuery))) {
-            found.set(inventoryStockPositionIdentity(position.position.key), position);
-          }
-        }
+      // Without a placement constraint, read the item posting once.
+      for (let offset = 0; offset < (direct?.length ?? 1); offset += 128) {
+        const rows = await this.state.facts({
+          ...query,
+          ...(direct === undefined ? {} : { placementNodeIds: direct.slice(offset, offset + 128) }),
+        });
+        for (const position of this.indexedPositions(rows))
+          found.set(inventoryStockPositionIdentity(position.position.key), position);
       }
     }
     // Descendant-index candidates already match the subtree. For direct and item-index
@@ -550,7 +572,7 @@ export class InventoryOnceIndexedReaders {
       positivePositionBySerial: (itemId, serialId) =>
         this.readCaptured(
           /** Apply the positive-stock check to the exact serial index. */
-          () => this.positiveSerial(itemId, serialId)
+          async () => (await this.positiveSerials([{ itemId, serialId }])).get(inventorySerialIdentity(itemId, serialId))
         ),
       /** Read positions on the requested item. */
       positionsByItem: (itemId) => this.readCaptured(
@@ -570,6 +592,17 @@ export class InventoryOnceIndexedReaders {
         async () => this.positions(
           await this.state.facts({ recordKind: Kind.Position, placementNodeIds: [placementNodeId] })
         )
+      ),
+      /** Only unresolved positions carry this last-placement membership. */
+      whereaboutsPositions: (placementNodeIds) => this.readCaptured(
+        /** Restrict membership to unresolved cohorts in the captured publication. */
+        async () => {
+          const rows = await this.state.facts({
+            recordKind: Kind.WhereaboutsPosition,
+            ...(placementNodeIds ? { placementNodeIds } : {}),
+          });
+          return this.positions(rows);
+        }
       ),
       /** Read positions using the native selector and this publication's ancestry. */
       queryPositions: (selector) => this.readCaptured(
@@ -594,6 +627,12 @@ export class InventoryOnceIndexedReaders {
   ): Promise<readonly InventoryScopedReservationEvidence[]> {
     // Dependency planners that need only physical rows must not touch claim postings or retained history.
     if (input.physicalOnly) return [];
+    if (input.itemRevisionId === undefined) {
+      const reservations: InventoryScopedReservationEvidence[] = [];
+      for (const [itemRevisionId, rows] of inventoryStockRowsByRevision(positions))
+        reservations.push(...await this.claims({ ...input, itemRevisionId }, rows));
+      return reservations;
+    }
     const index = new InventoryOnceIndexedReservations(this.state);
     const exact = await index.queryExactEvidence({
       itemRevisionId: input.itemRevisionId,
@@ -796,24 +835,26 @@ export class InventoryOnceIndexedReaders {
       /** Recognized serials retain the original item-scoped embodiment identity. */
       placementNodeIdByEmbodiedSerialIdentity,
     }, /** Resolve the previously captured direct link without another document read. */ (id) => ancestors.get(id)?.parentNodeId);
-    for (const { position, layerStartedAtEpochMs } of rows) {
-      const key = position.key;
-      if (includeEmbodiments && key.serialId) {
-        const row = (await this.state.page({
-          recordKind: Kind.PlacementDefinition,
-          itemId: key.itemId,
-          serialId: key.serialId,
-          limit: 1,
-        }))[0];
-        if (row) {
-          const definition = JSON.parse(row.payloadJson) as InventoryProjectedPlacementNodeDefinition;
-          const nodeId = definition.definition.nodeId;
-          placementNodes[nodeId] ??= definition;
-          placementNodeIdByEmbodiedSerialIdentity[inventorySerialIdentity(key.itemId, key.serialId)] = nodeId;
-        }
+    if (includeEmbodiments) {
+      const serials = new Set<string>();
+      for (const { position: { key } } of rows)
+        if (key.serialId) serials.add(inventorySerialIdentity(key.itemId, key.serialId));
+      const identities = [...serials];
+      const bindings = await this.state.factsByKeys(Kind.PlacementEmbodimentBinding, identities);
+      const ids = new Set<string>();
+      for (let i = 0; i < bindings.length; i++) {
+        const binding = bindings[i];
+        if (!binding) continue;
+        ids.add(binding.placementNodeId);
+        placementNodeIdByEmbodiedSerialIdentity[identities[i]!] = binding.placementNodeId;
       }
-      positions.push(readRow(position, layerStartedAtEpochMs));
+      await Promise.all([...ids].map(/** Share definitions with the captured ancestry. */ async id => {
+        const definition = await this.node(id);
+        if (definition) placementNodes[id] = definition;
+      }));
     }
+    for (const { position, layerStartedAtEpochMs } of rows)
+      positions.push(readRow(position, layerStartedAtEpochMs));
     return positions;
   }
 
@@ -823,12 +864,14 @@ export class InventoryOnceIndexedReaders {
   ): Promise<InventorySegmentedDirectContents> {
     const positions = await this.positionReader().positionsByPlacement(input.sourceNodeId);
     const children: InventorySegmentedDirectContents['children'][number][] = [];
-    for (const nodeId of await this.children(input.sourceNodeId)) {
-      const definition = await this.node(nodeId);
-      const embodied = definition?.definition.embodiedBy;
-      const position = embodied
-        ? await this.positiveSerial(embodied.itemId, embodied.serialId)
-        : undefined;
+    const nodeIds = await this.children(input.sourceNodeId);
+    const definitions = await Promise.all(nodeIds.map(/** Load all direct children at this cut. */ id => this.node(id)));
+    const keys = [];
+    for (const row of definitions) if (row?.definition.embodiedBy) keys.push(row.definition.embodiedBy);
+    const owners = await this.positiveSerials(keys);
+    for (const [i, nodeId] of nodeIds.entries()) {
+      const embodied = definitions[i]?.definition.embodiedBy;
+      const position = embodied && owners.get(inventorySerialIdentity(embodied.itemId, embodied.serialId));
       children.push({ nodeId, ...(position ? { embodiedPosition: position } : {}) });
     }
     return {

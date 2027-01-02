@@ -50,12 +50,18 @@ import {
 } from "./projection.js";
 import {
   assertPositionInsideSelector,
+  type InventoryPlacementScope,
   inventoryStockPositionMatchesNormalizedSelector,
   inventoryStockSelectorIdentity,
   normalizeInventoryStockSelector,
   type InventoryStockSelector,
 } from "./selectors.js";
 import { replayCountScope, replayEffectiveStockAge } from "./stock-age.js";
+
+/** Keep the same source reference on different items in separate count postings. */
+export function inventoryCountSourceKey(itemId: string, sourceReference: string): string {
+  return JSON.stringify([itemId, sourceReference]);
+}
 
 /** Durable lifecycle of one physical/cycle count. */
 export enum InventoryCountStatus {
@@ -111,8 +117,6 @@ export interface InventoryCount {
   readonly sourceReference?: string;
   /** Extra application facts that do not change count math. */
   readonly metadata?: InventoryMetadata;
-  /** Kernel-frozen discrepancy described by adapter-prepared start metadata, when preparation occurred. */
-  readonly preparedDiscrepancyFingerprint?: string;
 }
 
 /** Kind of immutable count lifecycle operation. */
@@ -121,6 +125,8 @@ export enum InventoryCountOperationKind {
   Start = "start",
   /** Record one complete physical observation. */
   Observe = "observe",
+  /** Record one immediate observation and its reconciliation together. */
+  Absolute = "absolute",
   /** Finalize reconciliation. */
   Complete = "complete",
   /** Abandon without stock adjustment. */
@@ -181,8 +187,6 @@ export interface StartInventoryCountInput {
   readonly itemRevisionId?: string;
   /** Complete scope that staff promise to observe. */
   readonly selector: InventoryStockSelector;
-  /** Exact bucket selected by the absolute-count planner, independent of application metadata. */
-  readonly absolutePosition?: InventoryStockPositionKey;
   /** Time count work started. */
   readonly startedAtEpochMs: number;
   /** Actor responsible for this count. */
@@ -191,8 +195,6 @@ export interface StartInventoryCountInput {
   readonly sourceReference?: string;
   /** Extra application facts. */
   readonly metadata?: InventoryMetadata;
-  /** Kernel-owned binding between prepared start metadata and exact discrepancy effects. */
-  readonly preparedDiscrepancyFingerprint?: string;
 }
 
 /** Open one count at the exact current durable event-stream sequence. */
@@ -224,13 +226,11 @@ export function startInventoryCount(
     input.operationId,
     item.revisionId,
     inventoryStockSelectorIdentity(selector),
-    input.absolutePosition === undefined ? null : inventoryStockPositionIdentity(input.absolutePosition),
     input.startedAtEpochMs,
     String(input.projection.lastRecordSequence),
     input.actorId ?? null,
     input.sourceReference ?? null,
     inventoryMetadataFingerprint(input.metadata),
-    input.preparedDiscrepancyFingerprint ?? null,
   ]);
   const replay = findCountOperationReplay(
     input.book,
@@ -248,10 +248,6 @@ export function startInventoryCount(
     operationId: input.operationId,
     itemRevisionId: item.revisionId,
     selector,
-    ...(input.absolutePosition === undefined ? {} : {
-      /** Retain the planner-owned exact bucket through materialization and every later lifecycle state. */
-      absolutePosition: input.absolutePosition,
-    }),
     startedAtEpochMs: input.startedAtEpochMs,
     snapshotRecordSequence: input.projection.lastRecordSequence,
     status: InventoryCountStatus.Started,
@@ -261,10 +257,6 @@ export function startInventoryCount(
       ? {}
       : { sourceReference: input.sourceReference }),
     ...(input.metadata === undefined ? {} : { metadata: cloneInventoryRetainedData(input.metadata) }),
-    ...(input.preparedDiscrepancyFingerprint === undefined ? {} : {
-      /** Retain the kernel preparation binding through every later count lifecycle state. */
-      preparedDiscrepancyFingerprint: input.preparedDiscrepancyFingerprint,
-    }),
   };
   const book = replaceCountWithOperation(input.book, count, {
     operationId: input.operationId,
@@ -391,12 +383,8 @@ export function createInventoryCountReconciliationPlan(
 }
 
 /** Only an indexed planner can establish a direct balance and the complete suffix at one head. */
-export type InventoryCountEvidence = Pick<CreateInventoryCountReconciliationPlanInput, "catalog" | "events"> | {
-  /** Definitions needed by the observed and current positions. */
-  readonly catalog: InventoryCatalogLookup;
-  /** Every eligible direct balance at the physical cut, including rows omitted by the operator. */
-  readonly expectedByPosition: ReadonlyMap<string, InventoryStockPosition>;
-};
+export type InventoryCountEvidence = Pick<CreateInventoryCountReconciliationPlanInput, "catalog" | "events"> |
+  (Pick<CreateInventoryCountReconciliationPlanInput, "catalog"> & InventoryCountBalances);
 
 /** Both evidence sources use identical lifecycle, discrepancy and idempotency semantics. */
 export function planInventoryCountReconciliation(
@@ -527,7 +515,7 @@ interface InventoryCountBalances {
   /** Index by full identity so unobserved positions also produce discrepancies in constant time per row. */
   readonly expectedByPosition: ReadonlyMap<string, InventoryStockPosition>;
   /** Only subtree selectors need topology to validate observation membership. */
-  readonly placement?: InventoryProjectionState["placement"];
+  readonly placement?: InventoryPlacementScope;
 }
 
 /** Direct non-serialized flows have no carrier, transfer or FIFO edges to resolve at the cut. */
@@ -677,6 +665,14 @@ export function completeInventoryCount(
   if (count.observedAtEpochMs === undefined || input.completedAtEpochMs < count.observedAtEpochMs) {
     throw new Error("Count completion cannot happen before the observation.");
   }
+  return recordInventoryCountCompletion(input, count);
+}
+
+/** Store one completed observation, either from a staff session or from an immediate exact count. */
+export function recordInventoryCountCompletion(
+  input: CompleteInventoryCountInput,
+  count: InventoryCount
+): InventoryCountBookResult {
   const value: InventoryCount = {
     ...count,
     status: InventoryCountStatus.Completed,
@@ -688,7 +684,7 @@ export function completeInventoryCount(
   const book = replaceCountWithOperation(input.book, value, {
     operationId: input.operationId,
     countId: input.countId,
-    kind: InventoryCountOperationKind.Complete,
+    kind: count.absolutePosition === undefined ? InventoryCountOperationKind.Complete : InventoryCountOperationKind.Absolute,
     intentFingerprint: input.intentFingerprint,
   });
   return { book, count: value, replayed: false };
@@ -761,7 +757,7 @@ export function abandonInventoryCount(
 }
 
 /** Validate frozen row scope and measurements before retaining a complete observation. */
-function normalizeCountObservations(
+export function normalizeCountObservations(
   catalog: InventoryCatalogLookup,
   count: InventoryCount,
   observations: readonly InventoryCountObservationLine[]

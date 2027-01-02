@@ -122,6 +122,7 @@ function visitInventoryWhereaboutsPositions(
       visit(transfer.to);
     }
     for (const override of retained.positiveLayerProvenanceOverrides ?? []) visit(override.position);
+    for (const { key } of retained.historicalImpact?.restatedPositions ?? []) visit(key);
   };
   visitDirect(event);
   for (const assertion of event.historicalRepair?.assertions ?? []) visitDirect(assertion.event);

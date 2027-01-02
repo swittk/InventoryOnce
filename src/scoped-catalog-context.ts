@@ -1,3 +1,5 @@
+import { readAfterInventoryFailure } from "./read-after-failure.js";
+import type { InventoryOperationRead } from "./storage.js";
 import { extendInventoryCatalog, inventoryCatalogFromSnapshot, inventoryCatalogSnapshot, type InventoryCatalog, type InventoryCatalogSnapshot, type InventoryCompositionDefinitionRevision } from "./catalog.js";
 import { prepareInventoryExtensibleCatalogLookup, type InventoryCatalogLookup } from "./catalog-lookup.js";
 import { INVENTORY_EMPTY_CATALOG_ROOT, prepareInventoryCatalogDelta } from "./keyed-catalog-admission.js";
@@ -22,7 +24,7 @@ import { compareCompositionRevision } from "./ordering.js";
 /** Exact catalogue reads and their constant-size publication head. */
 export interface InventoryKeyedCatalogStorageCapability extends InventoryCatalogKeyedReader {
   /** Read the current shared revision, journal sequence and catalogue commitment. */
-  readSegmentedStockHead(): InventorySegmentedResult<InventorySegmentedStockHead>;
+  readSegmentedStockHead(capture?: InventoryOperationRead): InventorySegmentedResult<InventorySegmentedStockHead>;
 }
 
 /** Discover the complete current keyed catalogue reader without materializing any state. */
@@ -33,7 +35,7 @@ export function inventoryStorageSupportsKeyedCatalog(storage: InventoryDurableSt
 }
 
 /** Definition requirements for one public command or selected read. */
-export interface PrepareInventoryScopedCatalogInput {
+export interface PrepareInventoryScopedCatalogInput extends InventoryOperationRead {
   /** Durable adapter supplying keyed catalogue reads or an explicitly configured canonical context. */
   readonly storage: InventoryDurableStorage;
   /** Deliberate complete bootstrap/canonical catalogue, never synthesized for a keyed runtime. */
@@ -107,10 +109,15 @@ export async function captureInventoryScopedCatalog(input: CaptureInventoryScope
     };
   }
   for (let attempt = 0; attempt < 8; attempt += 1) {
-    const head = await storage.readSegmentedStockHead();
+    // Reuse the opening command cut for all closure batches. A retry must open a new cut.
+    const capture: InventoryOperationRead = attempt === 0 && input.snapshot ? { snapshot: input.snapshot } : {};
+    const head = capture.snapshot
+      ? await capture.snapshot.readSegmentedStockHead()
+      : await storage.readSegmentedStockHead(input.requireStockFence ? undefined : capture);
+    const reader: InventoryKeyedCatalogStorageCapability = capture.snapshot ?? storage;
     try {
       if (inventoryCatalogBootstrapIsAvailable(head.catalogRoot, head.recordSequence) && input.configuredCatalog !== undefined) {
-        const after = await storage.readSegmentedStockHead();
+        const after = input.snapshot && attempt === 0 ? head : await storage.readSegmentedStockHead();
         // Eventless stock revisions may advance while the same configured genesis remains available.
         if (!inventoryCatalogBootstrapIsAvailable(after.catalogRoot, after.recordSequence) ||
             (input.requireStockFence && !inventoryPublicationHeadsMatch(head, after))) continue;
@@ -127,20 +134,26 @@ export async function captureInventoryScopedCatalog(input: CaptureInventoryScope
       }
       // Apply the same admission rules as catalog.extend without advancing the published root.
       const delta = input.proposedExtension && await prepareInventoryCatalogDelta({
-        reader: storage, catalogRoot: head.catalogRoot, extension: input.proposedExtension,
+        reader, catalogRoot: head.catalogRoot, extension: input.proposedExtension,
       });
       const prepared = await prepareInventoryExtensibleCatalogLookup({
         ...(delta && { admittedRecords: delta.records }),
-        reader: storage, catalogRoot: head.catalogRoot, keys: input.keys,
+        reader, catalogRoot: head.catalogRoot, keys: input.keys,
         ...(input.indexes === undefined ? {} : { indexes: input.indexes }),
       });
-      const after = await storage.readSegmentedStockHead();
+      const after = input.snapshot && attempt === 0 ? head : await storage.readSegmentedStockHead();
       // Immutable catalogue rows remain valid through a stock-only publication at the same root.
       if (after.catalogRoot !== head.catalogRoot ||
           (input.requireStockFence && !inventoryPublicationHeadsMatch(head, after))) continue;
       return { catalog: prepared.catalog, catalogForKeys: prepared.catalogForKeys, head };
     } catch (error) {
+      if (input.snapshot) throw error;
       if (error instanceof InventoryCatalogRevisionConflictError) continue;
+      if (reader !== storage) {
+        const current = await readAfterInventoryFailure(error, /** Recheck the publication that supplied this lookup. */
+          async () => storage.readSegmentedStockHead());
+        if (current.worldRevision !== head.worldRevision) continue;
+      }
       throw error;
     }
   }
@@ -312,6 +325,7 @@ export function inventoryCatalogKeysForEvents(events: readonly InventoryEventDra
       addPositionKeys(transfer.from);
       addPositionKeys(transfer.to);
     }
+    for (const row of current.historicalImpact?.restatedPositions ?? []) addPositionKeys(row.key);
     for (const override of current.positiveLayerProvenanceOverrides ?? []) addPositionKeys(override.position);
     for (const lot of current.lotDefinitions ?? []) addCatalogKey(keys, InventoryCatalogRecordKind.ActiveItem, lot.itemId);
     for (const node of current.placementNodeDefinitions ?? []) {

@@ -622,13 +622,11 @@ describe("segmented inventory event journal", () => {
       }],
     });
     expect(inventoryEventResourceKeys(asserted.event)).toContain("assertion:" + assertionId);
-    expect(inventoryEventDependencyIndexKeys(asserted.event)).toContain("dep:assertion:" + assertionId);
+    expect(inventoryEventDependencyIndexKeys(asserted.event)).toContain("assertion:" + assertionId);
     expect((await inventory.read.positions({ itemId: "item-a" }))[0]?.measurements.primary.quantity.amountMinor).toBe(2);
-    for (const resourceKey of ["assertion:" + assertionId, "dep:assertion:" + assertionId]) {
-      const page = await storage.queryInventoryEventsByResourceKeys({ resourceKeys: [resourceKey] });
-      expect(page.events).toEqual([asserted.event]);
-      expect(page.throughRecordSequence).toBe(asserted.event.recordSequence);
-    }
+    const retained = await storage.queryInventoryEventsByResourceKeys({ resourceKeys: ["assertion:" + assertionId] });
+    expect(retained.events).toEqual([asserted.event]);
+    expect(retained.throughRecordSequence).toBe(asserted.event.recordSequence);
 
     const omitted = await inventory.stock.recordHistorical({
       operationId: "journal-posting-omit",
@@ -639,7 +637,7 @@ describe("segmented inventory event journal", () => {
     });
     expect(omitted.event.historicalRepair?.omittedAssertionIds).toEqual([assertionId]);
     expect((await inventory.read.positions({ itemId: "item-a" }))[0]?.measurements.primary.quantity.amountMinor).toBe(3);
-    const page = await storage.queryInventoryEventsByResourceKeys({ resourceKeys: ["dep:assertion:" + assertionId] });
+    const page = await storage.queryInventoryEventsByResourceKeys({ resourceKeys: ["assertion:" + assertionId] });
     expect(page.events).toEqual([asserted.event, omitted.event]);
     expect(page.throughRecordSequence).toBe(omitted.event.recordSequence);
   });

@@ -329,6 +329,8 @@ export interface InventoryPolicyWorkingPool extends Omit<InventoryScopedStockPoo
 export interface PlanWorkingInventoryAllocationInput extends Omit<PlanInventoryAllocationInPoolInput, "pool"> {
   /** Complete physical pool with any preceding requests' unpublished debits. */
   readonly pool: InventoryPolicyWorkingPool;
+  /** A quote reuses the selected published rows when validating the complete issue. */
+  readonly quotedPositions?: Map<string, InventoryStockPosition>;
   /** A physical attempt defers measured residuals until the witness plan is chosen. */
   readonly recordingAttempt?: "prefer-unheld" | "all-physical";
   /** Record mode can keep a compatible partial witness and post the measured remainder. */
@@ -394,6 +396,7 @@ export function planWorkingInventoryAllocation({
   reservationId,
   allowAllocatedStock = false,
   recordingAttempt,
+  quotedPositions,
   allowMeasuredShortfall = false,
   checkSourceBalance,
   transferDestinations,
@@ -528,6 +531,12 @@ export function planWorkingInventoryAllocation({
     );
   }
   if (lines === undefined) throw new InventoryPolicyTrialUnstorableError("Accepted allocation cannot store its measured lines.");
+  // A later request can see a working balance. Only the original row belongs in the publication trial.
+  if (quotedPositions) for (const line of lines) {
+    const id = inventoryStockPositionIdentity(line.position);
+    const row = candidateResult.rowsById.get(id)?.position;
+    if (row && "measurements" in row) quotedPositions.set(id, row);
+  }
   if (recordingAttempt === undefined) {
     assertInventoryPolicyCanPickAroundIndependentHold(candidateResult.selectedIndependentHold, allocated.shortfall);
   }

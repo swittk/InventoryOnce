@@ -3,9 +3,9 @@ import type { InventoryTransfer } from "./transfers.js";
 import type { InventoryCatalogDelta } from "./keyed-catalog-contract.js";
 import type { InventoryScopedTransformationRelationDelta } from "./scoped-transformation-admission.js";
 import type { InventoryCatalogSnapshot } from "./catalog.js";
-import type { InventoryCommittedEvent, InventoryEventDraft } from "./events.js";
+import type { InventoryCommittedEvent } from "./events.js";
 import type { InventoryCountBookDelta, InventoryReservationBookDelta } from "./integrity.js";
-import type { InventoryDeficitPolicy, InventoryProjectedLotDefinition } from "./projection.js";
+import type { InventoryDeficitPolicy, InventoryLotChange } from "./projection.js";
 import type { InventoryOperationReceipt } from "./storage.js";
 
 /** Compact immutable indexed operation plan retained while normal staged repair is incomplete. */
@@ -33,13 +33,11 @@ export interface InventorySegmentedOperationPlan {
   /** Touched metadata, serial bindings and final topology, frozen for planner-free repair. */
   readonly embodiment?: InventorySegmentedEmbodimentPlan;
   /** Touched lot assertions validated by the shared metadata owner. */
-  readonly lots?: readonly InventoryProjectedLotDefinition[];
+  readonly lots?: readonly InventoryLotChange[];
   /** Validated touched genealogy replacements/deletions published with the stock event. */
   readonly traceability?: readonly InventoryScopedTransformationRelationDelta[];
   /** Committed physical or catalogue fact, absent for eventless lifecycle/declaration receipts. */
   readonly event?: InventoryCommittedEvent;
   /** Frozen result published with the indexed facts and optional event. */
   readonly receipt: InventoryOperationReceipt;
-  /** Start-stage discrepancy evidence available to the adapter's costing owner. */
-  readonly preflightEvent?: InventoryEventDraft;
 }

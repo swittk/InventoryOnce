@@ -118,125 +118,15 @@ describe("indexed physical count lifecycle", () => {
     expect(world).toHaveBeenCalled();
   });
 
-  it.each([false, true])("rejects a mismatched absolute observation before it becomes durable (canonical=%s)", async (canonical) => {
-    const storage = createInMemoryInventoryDurableStorage();
-    const inventory = createTestInventory(canonical ? canonicalForwardingStorage(storage) : storage);
-    await inventory.stock.receive({
-      /** Public receipt owning the future transfer bucket. */
-      operationId: "observed-bucket-stock",
-      /** Record stock before preparing its real transfer. */
-      occurredAtEpochMs: time0,
-      /** The ordinary source position has no transfer identity. */
-      to: loosePosition("A"),
-      /** One piece becomes the exact counted transit bucket. */
-      amount: stockAmount("1", "piece"),
-    });
-    await inventory.transfers.prepare({
-      /** Retain the real transfer preparation independently of the count. */
-      operationId: "observed-bucket-prepare",
-      /** Public transfer identity absent from the ordinary selector. */
-      transferId: "OBSERVED-BUCKET",
-      /** Preparation precedes dispatch and observation. */
-      occurredAtEpochMs: time1,
-      /** The selected count location holds transit stock. */
-      transitPlacementNodeId: "B",
-      /** Eventual destination remains outside the observation. */
-      destinationPlacementNodeId: "C",
-      /** Select the genuine public source row. */
-      lines: [{
-        /** Stable selected transfer line. */
-        lineId: "stock",
-        /** The received ordinary source position. */
-        from: loosePosition("A"),
-        /** Dispatch the complete single-piece bucket. */
-        amount: stockAmount("1", "piece"),
-      }],
-    });
-    await inventory.transfers.dispatch({
-      /** Publish the transfer-bound stock before starting the count. */
-      operationId: "observed-bucket-dispatch",
-      /** Dispatch the preparation above. */
-      transferId: "OBSERVED-BUCKET",
-      /** Physical dispatch precedes the count. */
-      occurredAtEpochMs: time2,
-    });
-    /** The supported absolute producer freezes the sole real B position. */
-    const command = {
-      /** The original command will resume after observation admission fails. */
-      operationId: "absolute-observation-admission",
-      /** Keep one retained count throughout interruption and retry. */
-      countId: "absolute-observation-admission",
-      /** The selector alone cannot distinguish transit from ordinary B stock. */
-      selector: {
-        /** Exact item whose two physical partitions are compared. */
-        itemId: "item-a",
-        /** The common placement for both real stock rows. */
-        placementNodeIds: ["B"],
-      },
-      /** The physical observation agrees with the genuine transfer bucket. */
-      observedMeasurements: observed("1"),
-      /** The observation follows dispatch. */
-      occurredAtEpochMs: time2 + 1,
-    };
-    /** Capture the genuine public observation after the absolute producer publishes Started. */
-    let observation: Parameters<typeof inventory.counts.observe>[0] | undefined;
-    const interruption = vi.spyOn(inventory.counts, "observe").mockImplementationOnce(async () => {
-      throw new Error("Stopped before the absolute observation.");
-    });
-    try {
-      await expect(inventory.counts.replaceAbsolute(command)).rejects.toThrow("Stopped before the absolute observation.");
-      observation = interruption.mock.calls[0]?.[0];
-    } finally {
-      interruption.mockRestore();
-    }
-    if (observation === undefined) throw new Error("Expected the actual public absolute observation.");
-    const started = await inventory.read.count(command.countId);
-    expect(started?.status).toBe(InventoryCountStatus.Started);
-    expect(started?.absolutePosition).toEqual(observation.observations[0]?.position);
-    await inventory.stock.receive({
-      /** A second real row now matches the ordinary selector. */
-      operationId: "observed-bucket-ordinary-stock",
-      /** Keep this receipt in the physical observation cut. */
-      occurredAtEpochMs: time1 + 1,
-      /** This public receipt creates ordinary B stock, without transfer ownership. */
-      to: loosePosition("B"),
-      /** Keep both physical rows at one piece. */
-      amount: stockAmount("1", "piece"),
-    });
-    const beforeRows = await inventory.read.positions(command.selector);
-    expect(beforeRows).toHaveLength(2);
-    const ordinary = beforeRows.find((position) => position.key.transferId === undefined);
-    if (ordinary === undefined) throw new Error("Expected the publicly received ordinary B row.");
-    const beforeHead = storage.readSegmentedStockHead();
-    await expect(inventory.counts.observe({
-      ...observation,
-      /** A typed public observation names a real selector-matching, but unfrozen, bucket. */
-      observations: [{
-        /** Use the adapter's actual published key, without fabricating count state. */
-        position: ordinary.key,
-        /** The complete physical measurement is otherwise valid. */
-        measurements: observed("1"),
-      }],
-    })).rejects.toThrow("Inventory count observation differs from its frozen exact bucket.");
-    expect(await inventory.read.count(command.countId)).toEqual(started);
-    expect(storage.readSegmentedStockHead()).toEqual(beforeHead);
-    expect(await storage.readOperation(observation.operationId)).toBeUndefined();
-    const completed = await inventory.counts.replaceAbsolute(command);
-    expect(completed.count.status).toBe(InventoryCountStatus.Completed);
-    expect(completed.event).toBeUndefined();
-    expect(await inventory.read.positions(command.selector)).toEqual(beforeRows);
-  });
-
   it.each([false, true].flatMap(
-    /** Exercise discrepancy, eventless, zero-observation and retained direct lifecycle behavior on both routes. */
+    /** Exercise discrepancy, eventless, zero-observation and replay on both routes. */
     (canonical) => [
-      { canonical, quantity: "8", direct: false },
-      { canonical, quantity: "10", direct: false },
-      { canonical, quantity: undefined, direct: false },
-      { canonical, quantity: "8", direct: true },
+      { canonical, quantity: "8" },
+      { canonical, quantity: "10" },
+      { canonical, quantity: undefined },
     ]))(
-    "keeps an absolute count in its retained exact bucket beside historical transit stock (canonical=$canonical, quantity=$quantity, direct=$direct)",
-    async ({ canonical, quantity, direct }) => {
+    "keeps an absolute count in its retained exact bucket beside historical transit stock (canonical=$canonical, quantity=$quantity)",
+    async ({ canonical, quantity }) => {
       const storage = createInMemoryInventoryDurableStorage();
       const route = canonical ? canonicalForwardingStorage(storage) : storage;
       const inventory = createTestInventory(route);
@@ -263,27 +153,9 @@ describe("indexed physical count lifecycle", () => {
       const broad = vi.spyOn(storage, "queryInventoryEvents");
       const world = canonical ? undefined : vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Exact count requested a complete world."));
       try {
-        /** A supported public-method interruption retains the genuine start and observation before cold direct reconciliation. */
-        let directInput: Parameters<typeof inventory.counts.reconcile>[0] | undefined;
-        if (direct) {
-          const interruption = vi.spyOn(inventory.counts, "reconcile").mockImplementationOnce(async () => {
-            throw new Error("Interrupted before exact count reconciliation.");
-          });
-          try {
-            await expect(inventory.counts.replaceAbsolute(command)).rejects.toThrow("Interrupted before exact count reconciliation.");
-            directInput = interruption.mock.calls[0]?.[0];
-            if (directInput === undefined) throw new Error("Expected the actual public reconciliation input.");
-          } finally {
-            interruption.mockRestore();
-          }
-          expect((await inventory.read.count(command.countId))?.status).toBe(InventoryCountStatus.Observed);
-          expect(storage.readSegmentedStockHead()).toEqual({ ...before, worldRevision: before.worldRevision + 2 });
-          expect((await inventory.read.positions({ itemId: "item-a", placementNodeIds: ["B"] }))[0]?.measurements).toEqual(observed("10"));
-        }
         const reopened = createTestInventory(route);
-        const first = directInput === undefined
-          ? await reopened.counts.replaceAbsolute(command)
-          : await reopened.counts.reconcile(directInput);
+        const first = await reopened.counts.replaceAbsolute(command);
+
         expect(first.count.status).toBe(InventoryCountStatus.Completed);
         expect((await storage.readOperation(first.receipt.operationId))?.state).toBe(InventoryDurableOperationState.Completed);
         if (quantity === "10") {
@@ -302,7 +174,7 @@ describe("indexed physical count lifecycle", () => {
           ...(quantity === undefined ? [] : [{ key: { itemId: "item-a", itemRevisionId: "item-a-v2", placementNodeId: "B" }, measurements: observed(quantity) }]),
         ]));
         const accepted = storage.readSegmentedStockHead();
-        expect(accepted).toEqual({ ...before, worldRevision: before.worldRevision + 3,
+        expect(accepted).toEqual({ ...before, worldRevision: before.worldRevision + 1,
           recordSequence: before.recordSequence + (quantity === "10" ? 0 : 1) });
         expect(await createTestInventory(route).counts.replaceAbsolute(command)).toEqual({ ...first, replayed: true });
         expect(storage.readSegmentedStockHead()).toEqual(accepted);
@@ -349,7 +221,7 @@ describe("indexed physical count lifecycle", () => {
       expect(completed.count.observations).toEqual([{ position, measurements: observed("5") }]);
       expect(completed.event).toBeUndefined();
       const accepted = storage.readSegmentedStockHead();
-      expect(accepted).toEqual({ ...before, worldRevision: before.worldRevision + 3 });
+      expect(accepted).toEqual({ ...before, worldRevision: before.worldRevision + 1 });
       expect(await inventory.read.positions({ itemId: "item-a" })).toEqual(beforeRows);
       expect(await createTestInventory(route).counts.replaceAbsolute(command)).toEqual({ ...completed, replayed: true });
       expect(storage.readSegmentedStockHead()).toEqual(accepted);
@@ -377,20 +249,10 @@ describe("indexed physical count lifecycle", () => {
     /** The observation covers the sole current B bucket, which still belongs to the real transfer. */
     const command = { operationId: "reopened-absolute-count", countId: "reopened-absolute-count",
       selector: { itemId: "item-a", placementNodeIds: ["B"] }, observedMeasurements: observed("1"), occurredAtEpochMs: time2 + 1 };
-    /** Preserve the actual public reconcile request when the caller stops after durable observation. */
-    let reconcileInput: Parameters<typeof inventory.counts.reconcile>[0] | undefined;
-    const interruption = vi.spyOn(inventory.counts, "reconcile").mockImplementationOnce(async () => {
-      throw new Error("Stopped after the absolute observation.");
-    });
-    try {
-      await expect(inventory.counts.replaceAbsolute(command)).rejects.toThrow("Stopped after the absolute observation.");
-      reconcileInput = interruption.mock.calls[0]?.[0];
-    } finally {
-      interruption.mockRestore();
-    }
-    if (reconcileInput === undefined) throw new Error("Expected the actual absolute reconciliation request.");
-    expect((await inventory.read.count(command.countId))?.status).toBe(InventoryCountStatus.Observed);
-    // This later recorded receipt belongs to the observation-time cut, but its ordinary bucket was never counted.
+    const completed = await inventory.counts.replaceAbsolute(command);
+    expect(completed.count.status).toBe(InventoryCountStatus.Completed);
+    // An ordinary receipt in B must leave the exact transit bucket unchanged.
+
     await inventory.stock.receive({ operationId: "reopened-count-backdated-stock", occurredAtEpochMs: time1 + 1,
       to: loosePosition("B"), amount: stockAmount("1", "piece") });
     const beforeRows = await inventory.read.positions({ itemId: "item-a", placementNodeIds: ["B"] });
@@ -404,7 +266,11 @@ describe("indexed physical count lifecycle", () => {
     const world = canonical ? undefined : vi.spyOn(resumedStorage, "readWorld").mockRejectedValue(new Error("Reopened exact count requested a whole world."));
     const broad = vi.spyOn(resumedStorage, "queryInventoryEvents");
     try {
-      const result = await resumed.counts.reconcile(reconcileInput);
+      // A world-only import has the completed row but no durable operation receipts.
+      // Retry against the original receipt owner. Both stores must retain the exact same bucket.
+      const result = await inventory.counts.replaceAbsolute(command);
+      expect(result).toEqual({ ...completed, replayed: true });
+      expect(await resumed.read.count(command.countId)).toEqual(completed.count);
       const afterRows = await resumed.read.positions({ itemId: "item-a", placementNodeIds: ["B"] });
       expect(result.count.status).toBe(InventoryCountStatus.Completed);
       expect({ event: result.event, rows: afterRows }).toEqual({ event: undefined, rows: beforeRows });
@@ -424,14 +290,8 @@ describe("indexed physical count lifecycle", () => {
     await inventory.stock.receive({ operationId: "ordinary-receive", occurredAtEpochMs: time0, to: loosePosition("store"), amount: stockAmount("10", "piece") });
     await inventory.stock.receive({ operationId: "other-count-receive", occurredAtEpochMs: time0,
       to: loosePosition("other-store"), amount: stockAmount("4", "piece") });
-    const other = await inventory.counts.replaceAbsolute({
-      operationId: "other-absolute-count", countId: "other-absolute-count", occurredAtEpochMs: time0 + 1,
-      selector: { itemId: "item-a", placementNodeIds: ["other-store"] }, observedMeasurements: observed("4"),
-    });
-    /** Even well-formed replay evidence belongs to its real absolute-count start, not this ordinary declaration. */
-    const metadata = other.count.metadata;
-    expect(metadata?.inventoryOnceAbsoluteCount).toBeDefined();
-    if (metadata === undefined) throw new Error("Expected retained absolute-count replay evidence.");
+    const metadata = { countedBy: "staff", lot: "other-store" };
+
     await inventory.counts.start({
       operationId: "ordinary-start", countId: "ordinary-count", startedAtEpochMs: time0 + 1,
       selector: { itemId: "item-a", placementNodeIds: ["store"] }, metadata,
@@ -440,7 +300,7 @@ describe("indexed physical count lifecycle", () => {
       operationId: "ordinary-observe", countId: "ordinary-count", observedAtEpochMs: time1,
       observations: [{ position: { ...loosePosition("store"), itemRevisionId: "item-a-v2" }, measurements: observed("9") }],
     });
-    /** Ordinary selector scope also survives reopening; copied application metadata never grants absolute ownership. */
+    /** Ordinary selector scope also survives reopening; application metadata never grants absolute ownership. */
     const resumedStorage = reopen
       ? createInMemoryInventoryDurableStorage({ initialWorld: await storage.readWorld() })
       : storage;
@@ -568,8 +428,8 @@ describe("indexed physical count lifecycle", () => {
         { key: { ...firstAtStore, placementNodeId: "later" }, measurements: observed("1") },
       ]);
       expect(await inventory.read.positions({ itemId: "item-a", serialIds: ["S2"] })).toEqual([]);
-      expect(selectedKeys.has("dep:serial:" + inventorySerialIdentity("item-a", "S1"))).toBe(true);
-      expect(selectedKeys.has("dep:serial:" + inventorySerialIdentity("item-a", "S2"))).toBe(true);
+      expect(selectedKeys.has("serial:" + inventorySerialIdentity("item-a", "S1"))).toBe(true);
+      expect(selectedKeys.has("serial:" + inventorySerialIdentity("item-a", "S2"))).toBe(true);
       expect(resourceEvents.has(firstReceipt.event.eventId)).toBe(true);
       expect(resourceEvents.has(secondReceipt.event.eventId)).toBe(true);
       expect(resourceEvents.has(unrelated.event.eventId)).toBe(false);
@@ -626,7 +486,7 @@ describe("indexed physical count lifecycle", () => {
       { key: position, measurements: observed(quantity) },
     ]);
     expect((await inventory.read.positions({ itemId: "item-a", placementNodeIds: ["unrelated"] }))[0]?.measurements).toEqual(observed("7"));
-    expect(selectedKeys.has("dep:position:" + inventoryStockPositionIdentity(position))).toBe(true);
+    expect(selectedKeys.has("position:" + inventoryStockPositionIdentity(position))).toBe(true);
     expect(selectedEvents.has(unrelated.event.eventId)).toBe(false);
     const head = storage.readSegmentedStockHead();
     expect(await createTestInventory(storage).counts.replaceAbsolute(command)).toEqual({ ...result, replayed: true });
@@ -709,7 +569,7 @@ describe("indexed physical count lifecycle", () => {
     expect((await inventory.read.positions({ itemId: carrier.itemId, serialIds: ["cart"] }))[0]?.measurements).toEqual(observed("1"));
     expect(selectedKeys.has("dep:placement-contents:root")).toBe(true);
     expect(selectedKeys.has("dep:placement-edge:bin")).toBe(true);
-    expect(selectedKeys.has("dep:serial:" + inventorySerialIdentity(carrier.itemId, "cart"))).toBe(true);
+    expect(selectedKeys.has("serial:" + inventorySerialIdentity(carrier.itemId, "cart"))).toBe(true);
     expect(selectedEvents.has(carrierReceipt.event.eventId)).toBe(true);
     expect(selectedEvents.has(payloadReceipt.event.eventId)).toBe(true);
     expect(selectedEvents.has(unrelated.event.eventId)).toBe(false);
@@ -867,7 +727,7 @@ describe("indexed physical count lifecycle", () => {
     const result = await inventory.counts.replaceAbsolute(command);
     expect(result.count.status).toBe(InventoryCountStatus.Completed);
     expect(result.event?.stockEffects[0]?.measurementsDelta.primary.quantity).toEqual(parseQuantity("-2", "piece"));
-    expect(result.receipt.worldRevision).toBe(4);
+    expect(result.receipt.worldRevision).toBe(2);
     /** The original completion must publish the live count, complete stock row and head before any retry. */
     const completedCount = await inventory.read.count("count");
     expect(completedCount).toEqual(result.count);
@@ -877,7 +737,7 @@ describe("indexed physical count lifecycle", () => {
       measurements: scalarInventoryMeasurements("pieces", parseQuantity("8", "piece")),
     }]);
     const completedHead = storage.readSegmentedStockHead();
-    expect(completedHead.worldRevision).toBe(4);
+    expect(completedHead.worldRevision).toBe(2);
     const reopened = createTestInventory(storage);
     expect((await reopened.counts.replaceAbsolute(command)).replayed).toBe(true);
     expect((await reopened.read.count("count"))?.status).toBe(InventoryCountStatus.Completed);
@@ -960,7 +820,8 @@ describe("indexed physical count lifecycle", () => {
           await inventory.stock.recordHistorical({ operationId: "edit", occurredAtEpochMs: time1, reason: "Restate digits.",
             omittedAssertionIds: ["first"], assertions: [assertion("second", corrected!)] });
         }
-        await inventory.counts.start({ countId: "sheet", operationId: "open", selector: { itemId: "item-a" }, startedAtEpochMs: time1 });
+        const selector = later ? { itemId: "item-a", withinPlacementNodeIds: ["store"] } : { itemId: "item-a" };
+        await inventory.counts.start({ countId: "sheet", operationId: "open", selector, startedAtEpochMs: time1 });
         await inventory.counts.observe({ countId: "sheet", operationId: "observe", observedAtEpochMs: time1,
           observations: [{ position: { ...to, itemRevisionId: "item-a-v2" }, measurements: observed("1") }] });
         if (!canonical) vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("A rewritten direct count loaded unrelated history."));
@@ -1018,7 +879,8 @@ describe("indexed physical count lifecycle", () => {
   });
 
   it("matches subtree replay for dense direct receipts, zero balances and unobserved lots", async () => {
-    const inventory = createTestInventory();
+    const storage = createInMemoryInventoryDurableStorage();
+    const inventory = createTestInventory(storage);
     const store = loosePosition("store");
     for (let index = 0; index < 48; index += 1) {
       await inventory.stock.receive({ operationId: "receipt-" + index, occurredAtEpochMs: time0,
@@ -1029,6 +891,7 @@ describe("indexed physical count lifecycle", () => {
     const [position] = await inventory.read.positions({ itemId: "item-a", lotIds: ["lot-1"] });
     if (!position) throw new Error("Expected an observed lot.");
     const results = [];
+    vi.spyOn(storage, "queryInventoryEventsByResourceKeys").mockRejectedValue(new Error("A current count replayed receipts."));
     for (const countId of ["direct", "subtree"]) {
       const selector = countId === "direct" ? { itemId: "item-a", placementNodeIds: ["store"] }
         : { itemId: "item-a", withinPlacementNodeIds: ["store"] };
@@ -1092,7 +955,7 @@ describe("indexed physical count lifecycle", () => {
     expect(row?.measurements).toEqual(observed("3"));
   });
 
-  it("publishes a matching count as three eventless lifecycle receipts", async () => {
+  it("publishes a matching count with one eventless receipt", async () => {
     const storage = createInMemoryInventoryDurableStorage();
     const inventory = createTestInventory(storage);
     await inventory.stock.receive({ operationId: "receive", occurredAtEpochMs: time0, to: loosePosition("store"), amount: stockAmount("10", "piece") });
@@ -1100,7 +963,7 @@ describe("indexed physical count lifecycle", () => {
     const command = { operationId: "same", countId: "same", selector: { itemId: "item-a", placementNodeIds: ["store"] }, observedMeasurements: observed("10"), occurredAtEpochMs: time1 };
     const result = await inventory.counts.replaceAbsolute(command);
     expect(result.event).toBeUndefined();
-    expect(result.receipt.worldRevision).toBe(4);
+    expect(result.receipt.worldRevision).toBe(2);
     expect(storage.readSegmentedStockHead().recordSequence).toBe(1);
     expect((await inventory.counts.replaceAbsolute(command)).replayed).toBe(true);
     expect(world).not.toHaveBeenCalled();
@@ -1267,7 +1130,7 @@ describe("indexed physical count lifecycle", () => {
       /** Caller-authored total participates in intent before adapter-derived frozenCost. */
       metadata: { declaredTotal: 12 },
     };
-    /** Starting the count may publish lifecycle state but must not append a stock discrepancy. */
+    /** A failed staging write leaves both the count and its stock change invisible. */
     const before = storage.readSegmentedStockHead();
     await expect(inventory.counts.replaceAbsolute(command)).rejects.toThrow("Interrupted start.");
     /** Repair must publish the exact cost already retained by the interrupted start. */
@@ -1284,9 +1147,9 @@ describe("indexed physical count lifecycle", () => {
     await repairInventoryDurableOperations({ storage });
     expect((await storage.readOperation("costed"))?.state).toBe(InventoryDurableOperationState.Completed);
     const started = await inventory.read.count("costed");
-    expect(started?.status).toBe(InventoryCountStatus.Started);
+    expect(started?.status).toBe(InventoryCountStatus.Completed);
     expect(started?.metadata?.frozenCost).toEqual(frozenCost);
-    expect(storage.readSegmentedStockHead().recordSequence).toBe(before.recordSequence);
+    expect(storage.readSegmentedStockHead().recordSequence).toBe(before.recordSequence + 1);
     const result = await createTestInventory(storage).counts.replaceAbsolute(command);
     expect(result.count.status).toBe(InventoryCountStatus.Completed);
     expect(result.event?.stockEffects.map(
@@ -1330,7 +1193,7 @@ describe("indexed physical count lifecycle", () => {
     expect(world).not.toHaveBeenCalled();
   });
 
-  /** A late physical receipt may change the retained observation's original discrepancy. */
+  /** Verify lost-response replay after movements that would change a fresh calculation. */
   interface RetainedCountRaceCase {
     /** Physical relationship exercised by this case. */
     readonly scenario: string;
@@ -1342,23 +1205,22 @@ describe("indexed physical count lifecycle", () => {
     readonly receiptOccurredAtEpochMs: number;
     /** An equal earlier issue preserves the signed discrepancy while changing its computed scale. */
     readonly cancellingIssueQuantity?: string;
-    /** A changed original discrepancy must reject retained derived metadata. */
-    readonly expectRejection: boolean;
+
   }
   /** Keep before-observation changes separate from later movements that preserve the discrepancy. */
   const retainedCountRaceCases: readonly RetainedCountRaceCase[] = [
-    { scenario: "signed discrepancy changes", observedQuantity: "11", lateReceiptQuantity: "2", receiptOccurredAtEpochMs: time1, expectRejection: true },
-    { scenario: "a discrepancy appears", observedQuantity: "10", lateReceiptQuantity: "1", receiptOccurredAtEpochMs: time1, expectRejection: true },
-    { scenario: "the discrepancy disappears", observedQuantity: "11", lateReceiptQuantity: "1", receiptOccurredAtEpochMs: time1, expectRejection: true },
-    { scenario: "later movement preserves the discrepancy", observedQuantity: "8", lateReceiptQuantity: "1", receiptOccurredAtEpochMs: time2, expectRejection: false },
+    { scenario: "signed discrepancy changes", observedQuantity: "11", lateReceiptQuantity: "2", receiptOccurredAtEpochMs: time1 },
+    { scenario: "a discrepancy appears", observedQuantity: "10", lateReceiptQuantity: "1", receiptOccurredAtEpochMs: time1 },
+    { scenario: "the discrepancy disappears", observedQuantity: "11", lateReceiptQuantity: "1", receiptOccurredAtEpochMs: time1 },
+    { scenario: "later movement preserves the discrepancy", observedQuantity: "8", lateReceiptQuantity: "1", receiptOccurredAtEpochMs: time2 },
     { scenario: "cancelling earlier movements change only scale", observedQuantity: "9", lateReceiptQuantity: "1.0",
-      cancellingIssueQuantity: "1.0", receiptOccurredAtEpochMs: time1, expectRejection: false },
+      cancellingIssueQuantity: "1.0", receiptOccurredAtEpochMs: time1 },
   ];
   it.each(retainedCountRaceCases)("binds retained derived metadata when $scenario", async ({
     observedQuantity: quantity, lateReceiptQuantity: lateQuantity,
-    receiptOccurredAtEpochMs: lateOccurredAtEpochMs, expectRejection: reject, cancellingIssueQuantity,
+    receiptOccurredAtEpochMs: lateOccurredAtEpochMs, cancellingIssueQuantity,
   }) => {
-    /** Lose one response after the first stage has durably retained its prepared metadata. */
+    /** Lose one response after the count and price have been published. */
     let interrupted = false;
     /** Derive application metadata from the core preflight without an adapter-specific discrepancy guard. */
     class DerivedMetadataStorage extends InMemoryInventoryDurableStorage {
@@ -1398,7 +1260,7 @@ describe("indexed physical count lifecycle", () => {
     const command = {
       /** Stable start identity whose prepared metadata is retained before interruption. */
       operationId: "derived-start",
-      /** One count shared by the one-call and direct lifecycle entry points. */
+      /** One count shared by publication and replay. */
       countId: "derived-count",
       /** Select the one physical bucket used by both receipts. */
       selector: { itemId: "item-a", placementNodeIds: ["store"] },
@@ -1421,55 +1283,20 @@ describe("indexed physical count lifecycle", () => {
       await inventory.stock.issue({ operationId: "derived-late-issue", occurredAtEpochMs: lateOccurredAtEpochMs,
         from: loosePosition("store"), amount: stockAmount(cancellingIssueQuantity, "piece") });
     }
-    /** Reopening must use the retained start instead of preparing metadata from the new head. */
+    /** Reopening must use the retained result instead of preparing metadata from the new head. */
     const reopened = createTestInventory(storage);
     const beforePositions = await reopened.read.positions({ itemId: "item-a" });
-    const directReconcile = {
-      /** Direct lifecycle completion must use the same discrepancy check as replaceAbsolute. */
-      operationId: "derived-direct-reconcile",
-      /** Resume the count whose metadata was already durably prepared. */
-      countId: command.countId,
-      /** A legitimate later completion time is not part of the discrepancy fingerprint. */
-      completedAtEpochMs: time3,
-    };
-    if (reject) {
-      /** The rejected one-call retry may retain only its eventless observation. */
-      const beforeAbsoluteRetry = storage.readSegmentedStockHead();
-      await expect(reopened.counts.replaceAbsolute(command)).rejects.toThrow("discrepancy changed after start metadata was prepared");
-      expect(storage.readSegmentedStockHead()).toEqual({ ...beforeAbsoluteRetry, worldRevision: beforeAbsoluteRetry.worldRevision + 1 });
-      const observedCount = await reopened.read.count(command.countId);
-      expect(observedCount?.status).toBe(InventoryCountStatus.Observed);
-      expect(observedCount?.metadata).toEqual(frozenMetadata);
-      expect(observedCount?.observations).toEqual([{
-        /** The rejected retry must retain the complete original counted bucket. */
-        position: { itemId: "item-a", itemRevisionId: "item-a-v2", placementNodeId: "store" },
-        /** Preserve the exact authored observation, not a replacement that hides the changed discrepancy. */
-        measurements: observed(quantity),
-      }]);
-      expect(await reopened.read.positions({ itemId: "item-a" })).toEqual(beforePositions);
-      /** Only the observation is retained; neither completion path may publish the changed discrepancy. */
-      const beforeDirectReconcile = storage.readSegmentedStockHead();
-      await expect(reopened.counts.reconcile(directReconcile)).rejects.toThrow("discrepancy changed after start metadata was prepared");
-      expect(storage.readSegmentedStockHead()).toEqual(beforeDirectReconcile);
-      expect(await storage.readOperation(directReconcile.operationId)).toBeUndefined();
-      expect(await reopened.read.count(command.countId)).toEqual(observedCount);
-      expect(await reopened.read.positions({ itemId: "item-a" })).toEqual(beforePositions);
-    } else {
-      const position = beforePositions[0]?.key;
-      if (position === undefined) throw new Error("Expected the retained count position.");
-      await reopened.counts.observe({ operationId: "derived-direct-observe", countId: command.countId, observedAtEpochMs: time1, observations: [{ position, measurements: observed(quantity) }] });
-      const completed = await reopened.counts.reconcile(directReconcile);
-      expect(completed.event?.stockEffects[0]?.measurementsDelta.primary.quantity).toEqual(
-        parseQuantity(cancellingIssueQuantity === undefined ? "-2" : "-1.0", "piece"));
-      expect(completed.count.metadata).toEqual(frozenMetadata);
-      expect(completed.count.status).toBe(InventoryCountStatus.Completed);
-      expect((await reopened.read.positions({ itemId: "item-a" }))[0]?.measurements.primary.quantity).toEqual(
-        parseQuantity(cancellingIssueQuantity === undefined ? "9" : "9.0", "piece"));
-      /** Changed observation-through sequence and completion time still allow an exact semantic discrepancy. */
-      const completedHead = storage.readSegmentedStockHead();
-      expect(await reopened.counts.reconcile(directReconcile)).toEqual({ ...completed, replayed: true });
-      expect(storage.readSegmentedStockHead()).toEqual(completedHead);
-    }
+    // A lost response cannot reopen the count or reprice it against a later receipt.
+    const beforeRetry = storage.readSegmentedStockHead();
+    const replay = await reopened.counts.replaceAbsolute(command);
+    expect(replay.replayed).toBe(true);
+    expect(replay.count.status).toBe(InventoryCountStatus.Completed);
+    expect(replay.count.metadata).toEqual(frozenMetadata);
+    expect(replay.event?.stockEffects[0]?.measurementsDelta.primary.quantity).toEqual(
+      quantity === "10" ? undefined : parseQuantity(String(Number(quantity) - 10), "piece"));
+    expect(storage.readSegmentedStockHead()).toEqual(beforeRetry);
+    expect(await reopened.read.positions({ itemId: "item-a" })).toEqual(beforePositions);
+
     expect(storage.preparations).toBe(1);
     expect(world).not.toHaveBeenCalled();
   });
@@ -1508,7 +1335,7 @@ describe("indexed physical count lifecycle", () => {
       const read = storage.queryInventoryEventsByResourceKeys.bind(storage);
       vi.spyOn(storage, "queryInventoryEventsByResourceKeys").mockImplementation(async (input) => {
         expect(input.resourceKeys).not.toHaveLength(0);
-        for (const key of input.resourceKeys) expect(key).toContain("dep:position:");
+        for (const key of input.resourceKeys) expect(key).toMatch(/^position:/);
         const page = await read(input);
         returnedRows += page.events.length;
         return page;
@@ -1664,6 +1491,9 @@ describe("indexed physical count lifecycle", () => {
         /** Preserve both complete measurement vectors and real physical keys. */
         observations: before.map(({ key, measurements }) => ({ position: key, measurements })),
       });
+      // Make this a historical cut so the reader has to reconstruct the earlier carrier route.
+      await inventory.stock.receive({ operationId: "later-receipt", occurredAtEpochMs: time2 + 1,
+        to: loosePosition("outside"), amount: stockAmount("1", "piece") });
       /** Count real parent-field accesses while forwarding every immutable adapter value unchanged. */
       let reads = 0;
       const keys = new Set<string>();
@@ -2082,9 +1912,9 @@ describe("indexed physical count lifecycle", () => {
       const peerHead = storage.readSegmentedStockHead();
       const peerCount = await inventory.read.count(command.countId);
       expect(peerHead.worldRevision).toBe(before.worldRevision + 1);
-      expect(peerHead.recordSequence).toBe(before.recordSequence);
-      expect(peerCount?.status).toBe(InventoryCountStatus.Started);
-      expect(peerCount?.observations).toEqual([]);
+      expect(peerHead.recordSequence).toBe(before.recordSequence + (matchingIntent ? 0 : 1));
+      expect(peerCount?.status).toBe(InventoryCountStatus.Completed);
+      expect(peerCount?.observations[0]?.measurements).toEqual(peerCommand.observedMeasurements);
       expect((await storage.readOperation(command.operationId))?.state).toBe(InventoryDurableOperationState.Completed);
       releaseFirstPreparation();
       if (matchingIntent) {
@@ -2327,10 +2157,8 @@ describe("indexed physical count lifecycle", () => {
         /** Read the true shared head after the peer publishes its eventless start. */
         async () => { await waitForPeer(); return readHead(); },
       );
-      /** A second public facade publishes a valid start before observation is interrupted. */
       const peer = createTestInventory(storage);
-      /** Stop at the next public lifecycle call without constructing or changing retained records. */
-      const peerObserve = vi.spyOn(peer.counts, "observe").mockRejectedValueOnce(new Error("Peer stopped after publishing count start."));
+
       /** Begin the original caller before the peer can publish. */
       const first = inventory.counts.replaceAbsolute(command);
       try {
@@ -2341,8 +2169,8 @@ describe("indexed physical count lifecycle", () => {
             () => { throw new Error("Count settled before reaching its gated snapshot read."); },
           ),
         ]);
-        await expect(peer.counts.replaceAbsolute(peerCommand)).rejects.toThrow(retainedApplying
-          ? "Peer stopped with an Applying count start." : "Peer stopped after publishing count start.");
+        if (retainedApplying) await expect(peer.counts.replaceAbsolute(peerCommand)).rejects.toThrow("Peer stopped with an Applying count start.");
+        else await peer.counts.replaceAbsolute(peerCommand);
         /** The published count remains absent while the peer's complete plan is only Applying. */
         const publishedPeerCount = await inventory.read.count(command.countId);
         /** Read the genuine operation retained by the public peer, without constructing its plan. */
@@ -2357,21 +2185,22 @@ describe("indexed physical count lifecycle", () => {
         const peerCount = retainedApplying ? retainedPlan?.countDelta?.count : publishedPeerCount;
         if (peerCount === undefined) throw new Error("Missing the peer's retained count start.");
         if (retainedApplying) expect(publishedPeerCount).toBeUndefined();
-        /** Capture the complete eventless publication cut for the changed-intent rejection control. */
         const peerHead = readHead();
         expect(peerHead).toEqual({ ...before,
-          /** Only a published start advances the shared revision; staging stays invisible. */
           worldRevision: before.worldRevision + (retainedApplying ? 0 : 1),
+          recordSequence: before.recordSequence + (retainedApplying ? 0 : 1),
         });
-        expect(peerCount.status).toBe(InventoryCountStatus.Started);
-        expect(peerCount.observations).toEqual([]);
+        expect(peerCount.status).toBe(InventoryCountStatus.Completed);
+        expect(peerCount.observations[0]?.measurements).toEqual(peerCommand.observedMeasurements);
+
         expect(peerOperation?.state).toBe(retainedApplying
           ? InventoryDurableOperationState.Applying : InventoryDurableOperationState.Completed);
         if (!retainedApplying) {
           expect(storage.acceptedNativeStarts).toBe(canonical ? 0 : 1);
           expect(storage.acceptedCanonicalStarts).toBe(canonical ? 1 : 0);
         }
-        expect(await inventory.read.positions(command.selector)).toEqual(beforePositions);
+        const peerPositions = retainedApplying ? beforePositions : [{ ...position, measurements: peerCommand.observedMeasurements }];
+        expect(await inventory.read.positions(command.selector)).toEqual(peerPositions);
         expect(storage.preparations).toBe(1);
         if (preparedMetadata) expect(peerCount.metadata?.frozenCost).toEqual({
           /** The peer freezes the actual two-piece surplus before the waiting caller continues. */
@@ -2387,7 +2216,7 @@ describe("indexed physical count lifecycle", () => {
           expect(readHead()).toEqual(peerHead);
           expect(await inventory.read.count(command.countId)).toEqual(publishedPeerCount);
           expect(await storage.readOperation(command.operationId)).toEqual(peerOperation);
-          expect(await inventory.read.positions(command.selector)).toEqual(beforePositions);
+          expect(await inventory.read.positions(command.selector)).toEqual(peerPositions);
         }
         /** The matching caller or an exact peer retry must finish the retained lifecycle. */
         const completed = matchingIntent ? await first : await createTestInventory(storage).counts.replaceAbsolute(peerCommand);
@@ -2406,7 +2235,7 @@ describe("indexed physical count lifecycle", () => {
         const completedHead = readHead();
         expect(completedHead).toEqual({ ...before,
           /** Start, observation and reconciliation publish exactly once each. */
-          worldRevision: before.worldRevision + 3,
+          worldRevision: before.worldRevision + 1,
           /** Only the final positive discrepancy appends a physical event. */
           recordSequence: before.recordSequence + 1,
         });
@@ -2421,7 +2250,6 @@ describe("indexed physical count lifecycle", () => {
       } finally {
         releaseRead();
         await Promise.allSettled([first]);
-        peerObserve.mockRestore();
         headRead?.mockRestore();
         world.mockRestore();
         declinedReader?.mockRestore();
@@ -2522,7 +2350,7 @@ describe("indexed physical count lifecycle", () => {
     /** The peer independently executes the same public declaration. */
     const peer = createTestInventory(storage);
     /** Interrupt after the peer's real start, without constructing or editing any retained record. */
-    const peerObserve = vi.spyOn(peer.counts, "observe").mockRejectedValueOnce(new Error("Peer stopped after retaining start."));
+
     /** Native preparation and replay must retain the original indexed route. */
     const world = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Fresh count overlap requested the complete world."));
     /** Start the losing caller before allowing the peer to publish. */
@@ -2536,13 +2364,13 @@ describe("indexed physical count lifecycle", () => {
         ),
       ]);
       expect(storage.preparations).toHaveLength(0);
-      await expect(peer.counts.replaceAbsolute(command)).rejects.toThrow("Peer stopped after retaining start.");
+      await peer.counts.replaceAbsolute(command);
       /** Freeze the actual winner before releasing the already captured absent read. */
       const retainedStart = await readOperation(command.operationId);
       expect(retainedStart?.state).toBe(InventoryDurableOperationState.Completed);
       /** The winner has published only its Started count and original policy quote. */
       const retainedCount = await inventory.read.count(command.countId);
-      expect(retainedCount?.status).toBe(InventoryCountStatus.Started);
+      expect(retainedCount?.status).toBe(InventoryCountStatus.Completed);
       expect(retainedCount?.metadata?.pricingQuote).toBe("unchanged-preflight");
       expect(storage.preparations).toHaveLength(1);
       // A real policy change distinguishes the losing preparation from the retained winner.
@@ -2574,7 +2402,7 @@ describe("indexed physical count lifecycle", () => {
       expect((await inventory.read.positions(command.selector))[0]?.measurements).toEqual(observed("8"));
       expect(storage.readSegmentedStockHead()).toMatchObject({
         /** Receipt, start, observation and reconciliation each publish once. */
-        worldRevision: 4,
+        worldRevision: 2,
         /** Only the receipt and physical discrepancy append journal events. */
         recordSequence: 2,
       });
@@ -2597,7 +2425,6 @@ describe("indexed physical count lifecycle", () => {
         () => undefined,
       );
       world.mockRestore();
-      peerObserve.mockRestore();
       operations.mockRestore();
       bounds.mockRestore();
     }
@@ -2611,7 +2438,7 @@ describe("indexed physical count lifecycle", () => {
     const command = { operationId: "count", countId: "count", selector: { itemId: "item-a", placementNodeIds: ["store"] }, observedMeasurements: observed("8"), occurredAtEpochMs: time1 };
     const [first, retry] = await Promise.all([inventory.counts.replaceAbsolute(command), inventory.counts.replaceAbsolute(command)]);
     expect(retry.receipt).toEqual(first.receipt);
-    expect(first.event?.eventId).toBe("inventory:event:count%3Areconcile");
+    expect(first.event?.eventId).toBe("inventory:event:count");
     expect(retry.event).toEqual(first.event);
     expect(first.event?.stockEffects.map(
       /** Compare every physical effect without deriving expectations from a replayed result. */
@@ -2621,7 +2448,7 @@ describe("indexed physical count lifecycle", () => {
       /** Live indexed quantities must agree with the one retained discrepancy. */
       (row) => row.measurements.primary.quantity
     )).toEqual([parseQuantity("8", "piece")]);
-    expect(storage.readSegmentedStockHead()).toMatchObject({ worldRevision: 4, recordSequence: 2 });
+    expect(storage.readSegmentedStockHead()).toMatchObject({ worldRevision: 2, recordSequence: 2 });
     expect(world).not.toHaveBeenCalled();
   });
 

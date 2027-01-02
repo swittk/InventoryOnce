@@ -1,8 +1,9 @@
 import { InventoryAmountKind } from "./amounts.js";
 import type { InventoryCatalog } from "./catalog.js";
 import type { InventoryCatalogLookup } from "./catalog-lookup.js";
-import { resumeInventoryDurableOperation, type InventoryClock } from "./coordinator.js";
+import { replayInventoryOperation, resumeInventoryDurableOperation, type InventoryClock } from "./coordinator.js";
 import { inventoryEventIdForOperation } from "./commands.js";
+import { inventoryRelatedEventKey } from "./event-query.js";
 import {
   assertInventoryEpochMilliseconds, commitInventoryEvent, InventoryTransferLifecycleAction,
   type InventoryCommittedEvent, type InventoryEventDraft,
@@ -24,7 +25,7 @@ import { applyInventoryReservationStockEvent, readInventoryReservationDependenci
 import { inventoryStorageSupportsSegmentedStockEventCommit, type InventorySegmentedStockEventCommitCapability } from "./segmented-state.js";
 import {
   inventoryStorageSupportsEventQuery, InventoryApplyingOperationConflictError, InventoryWorldRevisionConflictError,
-  type InventoryDurableOperation, type InventoryDurableStorage, type InventoryOperationReceipt,
+  type InventoryOperationRead, type InventoryDurableOperation, type InventoryDurableStorage, type InventoryOperationReceipt,
 } from "./storage.js";
 import {
   applyInventoryTransferLifecycleEvent, assertInventoryTransferPrepareRetainedIntent, createInventoryTransferPrepareEvent, createInventoryTransferDispatchEvent, createInventoryTransferReceiveEvent,
@@ -93,7 +94,7 @@ export interface InventoryScopedTransferResult {
 }
 
 /** Captured Prepare inputs supplied to the existing shared reservation semantic owners. */
-interface InventoryScopedTransferProtectionInput {
+interface InventoryScopedTransferProtectionInput extends InventoryOperationRead {
   /** Indexed claim, stock and metadata readers sharing one accepted publication head. */
   readonly storage: InventoryReservationDependencyStorage;
   /** Extensible catalogue lookup bound to that accepted head. */
@@ -145,14 +146,15 @@ export async function commitInventoryScopedTransferOperation(
     return transfer;
   };
   /** Look up durable or journal-only identity separately from authoritative intent and repair. */
-  const readRetained = async (): Promise<InventoryDurableOperation | undefined | null> => {
+  const readRetained = async (capture?: InventoryOperationRead): Promise<InventoryDurableOperation | undefined | null> => {
     /** A matching receipt can appear while the exact journal lookup observes a peer publication. */
-    let retained = await storage.readOperation(operationId);
+    let retained = await storage.readOperation(operationId, capture);
     if (retained === undefined) {
       // Without exact journal identity lookup, new native work cannot be distinguished from a kernel retry.
       if (eventQuery === undefined) return null;
-      const fact = await eventQuery.queryInventoryEventsByResourceKeys({
-        resourceKeys: ["event:" + inventoryEventIdForOperation(operationId)], limit: 1,
+      const reader = capture?.snapshot?.queryInventoryEventsByResourceKeys ? capture.snapshot : eventQuery;
+      const fact = await reader.queryInventoryEventsByResourceKeys!({
+        resourceKeys: [inventoryRelatedEventKey(inventoryEventIdForOperation(operationId))], limit: 1,
       });
       if (fact.events.length === 0) return undefined;
       retained = await storage.readOperation(operationId);
@@ -167,23 +169,23 @@ export async function commitInventoryScopedTransferOperation(
     if (retained.intentFingerprint !== intentFingerprint) throw new Error("Inventory operationId was retried with changed intent.");
     if (command.action === InventoryTransferLifecycleAction.Prepare) assertInventoryTransferPrepareRetainedIntent(
       command.input, retained.event ?? retained.plan?.event ?? retained.segmentedPlan?.event);
-    const receipt = await resumeInventoryDurableOperation(storage, operationId);
-    const completed = await storage.readOperation(operationId);
-    const event = completed?.event ?? retained.event;
+    const { receipt, event } = await replayInventoryOperation(storage, retained);
     if (event === undefined) throw new Error("Inventory transfer operation completed without an event.");
     return { receipt, event, transfer: await currentTransfer(), replayed: true };
   };
 
   for (let attempt = 0; attempt < 8; attempt += 1) {
-    const retained = await replay(await readRetained());
+    const capture: InventoryOperationRead = {};
+    const retained = await replay(await readRetained(capture));
     if (retained === null) return undefined;
     if (retained !== undefined) return retained;
-    const head = await storage.readSegmentedStockHead();
+    const head = await (capture.snapshot ?? storage).readSegmentedStockHead();
     /** Once storage begins publication, non-conflict failures remain visible for explicit repair. */
     let publicationAttempted = false;
     try {
-      const transfer = await storage.readSegmentedTransfer(transferId);
+      const transfer = await (capture.snapshot?.readSegmentedTransfer ? capture.snapshot : storage).readSegmentedTransfer!(transferId);
       const context = await prepareInventoryScopedCatalog({
+        ...capture,
         storage,
         ...(input.catalog === undefined ? {} : { configuredCatalog: input.catalog }),
         keys: inventoryScopedTransferCatalogKeys(command, transfer),
@@ -193,13 +195,13 @@ export async function commitInventoryScopedTransferOperation(
       assertInventoryEpochMilliseconds(recordedAtEpochMs, "inventory durable record time");
       const event = createInventoryScopedTransferEvent(command, context.catalog, transfer);
       if (protectPrepare !== undefined) await protectPrepare({
-        context, event, recordedAtEpochMs, ...(transfer === undefined ? {} : { transfer }),
+        ...capture, context, event, recordedAtEpochMs, ...(transfer === undefined ? {} : { transfer }),
       });
-      if (!inventoryPublicationHeadsMatch(head, await storage.readSegmentedStockHead())) continue;
-
+      // The native commit compares both captured clocks before admission.
       publicationAttempted = true;
       let needsWorldProjection = false;
       const committed = await storage.commitSegmentedStockEvent({
+        ...capture,
         operationId, intentFingerprint, recordedAtEpochMs,
         catalogRoot: head.catalogRoot,
         ...(context.initialCatalog === undefined ? {} : { initialCatalog: context.initialCatalog }),
@@ -316,7 +318,7 @@ async function protectScopedInventoryTransferPrepare(input: InventoryScopedTrans
     if (effect.measurementsDelta.primary.quantity.amountMinor < 0) positions.push(effect.position);
   }
   const dependencies = await readInventoryReservationDependencies({
-    storage, context, state: {}, needsStock: true, initialPositions,
+    storage, context, ...(input.snapshot && { snapshot: input.snapshot }), state: {}, needsStock: true, initialPositions,
     atEpochMs: recordedAtEpochMs, recordedAtEpochMs,
   });
   const committed = commitInventoryEvent(event, recordedAtEpochMs, context.head.recordSequence + 1);

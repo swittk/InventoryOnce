@@ -47,6 +47,8 @@ export function inventoryTransferRevisionDependencyKeys(transfer: InventoryTrans
 
 /** Exact metadata and explicitly requested master lists, independent of complete stock or journal state. */
 export interface InventorySegmentedMetadataStorageCapability extends Pick<InventorySegmentedCompositionStorageCapability, "readSegmentedLotDefinition"> {
+  /** Resolve a retained definition owner even when the latest correction removed its row. */
+  readSegmentedMetadataRoot?(kind: "lot" | "placement", identity: string): InventorySegmentedResult<string | undefined>;
   /** Read one current placement definition and retained lifetime state by identity. */
   readSegmentedPlacementNode(nodeId: string): InventorySegmentedResult<InventoryProjectedPlacementNodeDefinition | undefined>;
   /** Read the exact retained serial binding, including a retired node identity. */
@@ -54,7 +56,7 @@ export interface InventorySegmentedMetadataStorageCapability extends Pick<Invent
   /** List only the requested placement metadata masters in increasing node identity order. */
   listSegmentedPlacementNodes(): InventorySegmentedResult<readonly InventoryProjectedPlacementNodeDefinition[]>;
   /** List lot masters for one item, or explicitly all lot masters, in increasing item/lot order. */
-  listSegmentedLots(itemId?: string): InventorySegmentedResult<readonly InventoryProjectedLotDefinition[]>;
+  listSegmentedLots(itemId?: string, lotIds?: readonly string[]): InventorySegmentedResult<readonly InventoryProjectedLotDefinition[]>;
   /** Read one current first-class transfer lifecycle row. */
   readSegmentedTransfer(transferId: string): InventorySegmentedResult<InventoryTransfer | undefined>;
   /** Read unordered current revision memberships from exact postings; the shared planner orders its results. */

@@ -46,6 +46,8 @@ export interface InventoryOnceJournalPostingQuery {
 
 /** Indexed SQL/document read seam for the portable journal. */
 export interface InventoryOnceIndexedJournalPort extends InventoryOnceImmutableDocumentPort {
+  /** Both state and posting queries fill the requested limit unless the range ends. */
+  readonly fillsPages?: true;
   /**
    * Primary read of matching namespace/keys within both inclusive sequence bounds.
    * Return a contiguous prefix in requested sequence order, with duplicates adjacent; limit counts raw postings.
@@ -79,6 +81,8 @@ export interface InventoryOnceStateRecordQuery {
   readonly lotIdentities?: readonly string[];
   /** Only definitions with an explicit lot or placement cutoff. */
   readonly hasUseBy?: true;
+  /** Only live, embodied placement nodes that accept stock. */
+  readonly activeHolder?: true;
   /** Direct children of any selected placement parent. */
   readonly parentNodeIds?: readonly string[];
   /** Selected retained item revisions. */
@@ -87,14 +91,14 @@ export interface InventoryOnceStateRecordQuery {
   readonly placementNodeIds?: readonly string[];
   /** One parent whose immediate children are requested. */
   readonly parentNodeId?: string;
-  /** One serial within the supplied item namespace. */
-  readonly serialId?: string;
+  /** Serial union within the supplied item namespace. */
+  readonly serialIds?: readonly string[];
   /** Exact held positions; an empty string selects broad claim postings. */
   readonly positionIds?: readonly string[];
   /** Complete core source-node identity for an outgoing genealogy lookup. */
   readonly genealogyFromNodeIdentity?: string;
-  /** Exact catalogue relationship bucket; record keys retain revision order within the bucket. */
-  readonly catalogIndexBucket?: string;
+  /** Exact item and count source pair, excluding counts with no source reference. */
+  readonly countSourceKey?: string;
   /** Claim activity interval containing this authority time: activeFrom inclusive, activeThrough exclusive. */
   readonly activeAt?: number;
   /** Exclusive last identity from the previous page. */
