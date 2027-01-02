@@ -149,7 +149,7 @@ it('posts an ordinary receipt once under every key that selects it', async () =>
   const day = Math.floor(time0 / 86_400_000);
   expect([...store.family('journal-posting').values()].map(/** Read the indexed key. */ row => row.resourceKey).sort()).toEqual([
     'event:' + event.eventId, 'identity:event:' + event.eventId, 'identity:operation:opening', 'filter:kind:receipt',
-    'item:item-a', 'revision:item-a-v2', 'position:' + position,
+    'item:item-a', 'revision:item-a-v2', 'position:r:' + position,
     'placement:shelf', 'dep:placement-contents:shelf', 'dep:pool:["item-a-v2","shelf",null]',
     'occurred-day:' + day, 'occurred-block:' + Math.floor(day / 1024),
     'recorded-day:' + Math.floor(time2 / 86_400_000), 'recorded-block:' + Math.floor(time2 / 86_400_000 / 1024),

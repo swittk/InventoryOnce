@@ -39,7 +39,7 @@ import {
 } from "./model.js";
 import { emptyInventoryPlacementState } from "./placement.js";
 import {
-  inventoryMeasuredPositionKey,
+  inventoryMeasuredPositionKey, inventoryPositionHistoryKey, inventoryPositionHistoryKeys,
   inventoryStorageSupportsPositionHistory,
   type InventoryPositionHistoryEntry,
   type InventoryPositionHistoryStorageCapability,
@@ -133,11 +133,12 @@ export async function replayInventoryHistoricalBalances({
     storage, entries, evidence, root, changesFromEpochMs, settledThroughSequence: settled,
   })) return undefined;
   for (const complete of settled === 0 ? [true] : [false, true]) {
+    const opening: BalanceLayers | undefined = complete && settled && positions.size === 1 ? new Map() : undefined;
     if (complete && settled) {
       for (const [positionId, later] of entries) {
         // A shared transfer can carry an age from another selected position across a local empty point.
-        const earlier = positions.size === 1
-          ? await readBackToOpening(storage, positionId, later, published.get(positionId), settled, changesFromEpochMs, head.recordSequence)
+        const earlier = opening
+          ? await readBackToOpening(storage, positionId, later, published.get(positionId), settled, changesFromEpochMs, head.recordSequence, opening)
           : await readPositionEntries(storage, positionId, { after: 0, through: settled }, head.recordSequence);
         if (earlier === undefined) return undefined;
         entries.set(positionId, [...earlier, ...later]);
@@ -151,7 +152,7 @@ export async function replayInventoryHistoricalBalances({
     if (ordered === undefined) continue;
     const replayed = await compareBalanceHistories({
       ...ordered, storage, change, positions, published, evidence, changesFromEpochMs, deficitPolicy,
-      complete, tied: !complete && tied, nextRecordSequence: head.recordSequence + 1,
+      complete, opening, tied: !complete && tied, nextRecordSequence: head.recordSequence + 1,
     });
     if (replayed === undefined) continue;
     // A concurrent publication may have separated the rows from their movements.
@@ -322,13 +323,14 @@ async function readPositionEntries(
  * A retained edit can cross the boundary, so let the ordinary history planner resolve it.
  */
 async function readBackToOpening(
-  storage: InventoryPositionHistoryStorageCapability,
+  storage: InventoryPositionHistoryStorageCapability & InventoryEventQueryStorageCapability,
   positionId: string,
   later: readonly InventoryPositionHistoryEntry[],
   published: InventoryStockPosition | undefined,
   settled: number,
   changesFromEpochMs: number,
   head: number,
+  opening: BalanceLayers,
 ): Promise<InventoryPositionHistoryEntry[] | undefined> {
   const balance = rewindFrom(published);
   let earliest = changesFromEpochMs;
@@ -345,9 +347,27 @@ async function readBackToOpening(
     const bound = await storage.readInventoryOccurrenceBound(settled);
     if (bound !== undefined && bound < earliest) return earlier;
   }
+  // Before the first non-receipt, the rewind gives an exact whole quantity and the
+  // first receipt gives its age. Even thousands of top-ups add no further information.
+  const exception = ordinary ? (await storage.queryInventoryEventsByResourceKeys({
+    resourceKeys: inventoryPositionHistoryKeys(positionId).slice(1), limit: 1,
+  })).events[0] : undefined;
+  let receiptsThrough = ordinary ? Math.min(settled, (exception?.recordSequence ?? head + 1) - 1) : 0;
   let through = settled;
   for (let width = 8; through > 0; width *= 4) {
-    const after = ordinary ? Math.max(0, through - width) : 0;
+    if (ordinary && through === receiptsThrough) {
+      const bound = await storage.readInventoryOccurrenceBound(through);
+      if (bound !== undefined && bound <= earliest) {
+        if (inventoryMeasurementTotalsAreZero(balance)) return earlier.reverse();
+        const layer = await receiptOpening(storage, positionId, through, balance);
+        if (layer) {
+          opening.set(positionId, layer);
+          return earlier.reverse();
+        }
+      }
+      receiptsThrough = 0;
+    }
+    const after = ordinary ? Math.max(receiptsThrough, through - width) : 0;
     const page = await readPositionEntries(storage, positionId, { after, through }, head);
     if (page === undefined) return undefined;
     for (let index = page.length - 1; index >= 0; index--) {
@@ -362,6 +382,30 @@ async function readBackToOpening(
     through = after;
   }
   return earlier.reverse();
+}
+
+/** A positive balance made entirely of whole receipts has its first receipt's age and no fractional axes. */
+async function receiptOpening(
+  storage: InventoryEventQueryStorageCapability,
+  positionId: string,
+  through: number,
+  balance: InventoryMeasurementTotals,
+): Promise<BalanceLayer | undefined> {
+  const first = (await storage.queryInventoryEventsByResourceKeys({
+    resourceKeys: [inventoryPositionHistoryKey(positionId, undefined, InventoryEventKind.Receipt)], limit: 1,
+  })).events[0];
+  if (!first || first.recordSequence > through) return undefined;
+  const axis = first.stockEffects.find(
+    /** Select the matching line of a batch receipt. */
+    effect => inventoryStockPositionIdentity(effect.position) === positionId
+  )?.measurementsDelta.primary.axisId;
+  if (axis === undefined) return undefined;
+  const total = balance.get(axis);
+  if (!total) return undefined;
+  const units = 10n ** BigInt(total.decimals);
+  if (total.minor <= 0n || total.minor % units !== 0n) return undefined;
+  const whole = new Map([[axis, { ...total, minor: total.minor / units, decimals: 0 }]]);
+  return { balance: materializeInventoryMeasurementTotals(whole, axis), start: first.occurredAtEpochMs };
 }
 
 /** One edit and the movements already read for its balances. */
@@ -413,7 +457,7 @@ async function lateAssertionMovesConnectedFacts({
     for (const key of inventoryEventDependencyKeys(event)) {
       if (resourceKeys.has(key)) continue;
       resourceKeys.add(key);
-      if (!key.startsWith("position:m:")) pendingKeys.add(inventoryDisplacedDependencyKey(key));
+      if (!key.startsWith("position:m:") && !key.startsWith("position:r:")) pendingKeys.add(inventoryDisplacedDependencyKey(key));
     }
   };
   for (const event of changed) include(event);
@@ -621,7 +665,9 @@ interface CompareBalanceHistoriesInput extends InventoryBalanceHistory {
   readonly changesFromEpochMs: number;
   /** Whether newly exposed fungible shortage may become current truth. */
   readonly deficitPolicy: InventoryDeficitPolicy;
-  /** True when no earlier movement was left out. */
+  /** Exact opening after an uninterrupted run of whole receipts. Otherwise a complete walk starts empty. */
+  readonly opening: BalanceLayers | undefined;
+  /** True when the opening is known, including its age and scale. */
   readonly complete: boolean;
   /** Earlier movements at the same instant may hide an existing temporary shortage. */
   readonly tied: boolean;
@@ -649,7 +695,7 @@ async function compareBalanceHistories(
 
 /** Derive the exact current difference and consequences, throwing a genuine history conflict. */
 async function replayBalanceHistories({
-  storage, change, ordered, compact, positions, published, evidence, changesFromEpochMs, deficitPolicy, complete, tied, nextRecordSequence,
+  storage, change, ordered, compact, positions, published, evidence, changesFromEpochMs, deficitPolicy, complete, opening: knownOpening, tied, nextRecordSequence,
 }: CompareBalanceHistoriesInput): Promise<InventoryHistoricalOutcome | undefined> {
   const { rootReplacement } = change;
   const assertions = change.assertions?.map(
@@ -679,10 +725,13 @@ async function replayBalanceHistories({
   /** Balance immediately before the loaded movements, in either order. */
   const openings = new Map<string, InventoryMeasurementVector | undefined>();
   /** Balance immediately before the first event which differs. */
-  let start: BalanceLayers = new Map();
+  const start: BalanceLayers = new Map();
   if (complete) {
-    for (const positionId of positions.keys()) openings.set(positionId, undefined);
-    start = new Map([...positions.keys()].map(/** Complete history starts empty. */ (positionId) => [positionId, {}]));
+    for (const positionId of positions.keys()) {
+      const layer = knownOpening?.get(positionId) ?? {};
+      openings.set(positionId, layer.balance);
+      start.set(positionId, layer);
+    }
   } else {
     /** Published balances rewound past every loaded movement, past the edit's time, and past the first difference. */
     const rewound = new Map<string, RewoundBalance>();

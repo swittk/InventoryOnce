@@ -489,7 +489,7 @@ export class InventoryOnceIndexedJournal {
     // An exact position posting also answers balance questions without a second row or event read.
     const movements = new Map<string, string>();
     for (const [positionId, movement] of inventoryEventPositionMovements(event))
-      movements.set(inventoryPositionHistoryKey(positionId, movement.measurementsDelta), JSON.stringify(movement));
+      movements.set(inventoryPositionHistoryKey(positionId, movement.measurementsDelta, movement.kind), JSON.stringify(movement));
     if (event.correction || event.historicalRepair) combinePositionHistoryKeys(keys);
     // Keep bounded parallel writes for independent postings from the same event.
     const postings: Promise<void>[] = [];

@@ -6,21 +6,27 @@ import type { InventorySegmentedResult } from "./segmented-state.js";
 /** Select only movements that can introduce extra digits or measured axes. */
 export const inventoryMeasuredPositionKey = (positionId: string): string => "position:m:" + positionId;
 
-/** Partition the existing posting instead of writing a second index row for measured stock. */
-export function inventoryPositionHistoryKey(positionId: string, delta?: InventoryMeasurementVector): string {
-  return delta && (delta.primary.quantity.decimals !== 0 || delta.independent.length !== 0)
-    ? inventoryMeasuredPositionKey(positionId) : "position:" + positionId;
+/** Use one posting per movement. Only a run of ordinary whole receipts proves its opening by itself. */
+export function inventoryPositionHistoryKey(positionId: string, delta?: InventoryMeasurementVector, kind?: InventoryEventKind): string {
+  if (delta && (delta.primary.quantity.decimals !== 0 || delta.independent.length !== 0)) return inventoryMeasuredPositionKey(positionId);
+  return (kind === InventoryEventKind.Receipt ? "position:r:" : "position:") + positionId;
 }
 
-/** Exact balance reads merge both kinds of movement in durable order. */
+/** Exact balance reads merge plain receipts, measured movements and all other changes in durable order. */
 export function inventoryPositionHistoryKeys(positionId: string): readonly string[] {
-  return [inventoryPositionHistoryKey(positionId), inventoryMeasuredPositionKey(positionId)];
+  return ["position:r:" + positionId, inventoryMeasuredPositionKey(positionId), inventoryPositionHistoryKey(positionId)];
 }
 
-/** Keep a single posting when a replacement and its original use different scales. */
+/** An edit is never an ordinary receipt. Preserve evidence of either side's measured quantities. */
 export function combinePositionHistoryKeys(keys: Set<string>): void {
   for (const key of keys) {
-    if (key.startsWith("position:m:")) keys.delete(inventoryPositionHistoryKey(key.slice("position:m:".length)));
+    if (key.startsWith("position:r:")) {
+      const id = key.slice("position:r:".length);
+      keys.delete(key);
+      if (!keys.has(inventoryMeasuredPositionKey(id))) keys.add(inventoryPositionHistoryKey(id));
+    } else if (key.startsWith("position:m:")) {
+      keys.delete(inventoryPositionHistoryKey(key.slice("position:m:".length)));
+    }
   }
 }
 

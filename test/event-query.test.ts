@@ -57,7 +57,7 @@ describe("indexed retained event history", () => {
       "occurred-day:" + Math.floor(time0 / 86_400_000), "occurred-block:" + Math.floor(time0 / (86_400_000 * 1024)),
       ...received.event.stockEffects.flatMap(/** Name both ordinary postings for each real receipt row. */ (effect) => [
         "placement:" + effect.position.placementNodeId,
-        "position:" + inventoryStockPositionIdentity(effect.position),
+        "position:r:" + inventoryStockPositionIdentity(effect.position),
       ]),
     ].sort());
     expect(keys.some(/** Placed receipts cannot discover a detached or missing cohort. */ (key) => key.startsWith("whereabouts"))).toBe(false);

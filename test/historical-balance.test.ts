@@ -613,6 +613,36 @@ describe("historical edits compared through their own balances", () => {
     expanded.mockRestore();
   });
 
+  it.each(["restore", "empty", "precision", "debt"])("recovers an uninterrupted opening without reading every top-up (%s)", async (scenario) => {
+    let postings = 0;
+    const storage = documentStorage((family, rows) => { if (family === "postings") postings += rows; });
+    const inventory = createInventoryOnce({ catalog, storage, deficitPolicy: InventoryDeficitPolicy.Record });
+    const to = { itemId: "cloth", placementNodeId: "shelf" };
+    const occurredAtEpochMs = time0 + 102;
+    for (let i = 0; i < 100; i++) await inventory.stock.receive({
+      operationId: "prior-" + i, occurredAtEpochMs: time0 + i, to, amount: stockAmount("1", "piece"),
+    });
+    if (scenario === "debt") await inventory.stock.issue({
+      operationId: "debt", occurredAtEpochMs: time0 + 101, from: to, amount: stockAmount("103", "piece"),
+    });
+    const issue = scenario === "restore" || scenario === "empty";
+    const { event } = issue ? await inventory.stock.issue({
+      operationId: "sale", occurredAtEpochMs, from: to, amount: stockAmount(scenario === "empty" ? "99" : "100", "piece"),
+    }) : await inventory.stock.receive({
+      operationId: "receipt", occurredAtEpochMs, to, amount: stockAmount(scenario === "precision" ? "4.1" : "4", "piece"),
+    });
+    postings = 0;
+    await inventory.stock.correct({
+      operationId: "edit", occurredAtEpochMs: time0 + 103, correctsEventId: event.eventId, reason: "Incorrect quantity",
+      replaceWith: plans => issue
+        ? plans.issue({ occurredAtEpochMs, from: to, amount: stockAmount(scenario === "empty" ? "100" : "99", "piece") })
+        : plans.receive({ occurredAtEpochMs, to, amount: stockAmount("3", "piece") }),
+    });
+    expect(postings).toBeLessThan(15);
+    const { published, replayed } = await publishedAndReplayed(storage);
+    expect(published).toEqual(replayed);
+  });
+
   it("finds the start of an open shortage without crossing the previous empty shelf", async () => {
     let postings = 0;
     const storage = documentStorage((family, rows) => { if (family === "postings") postings += rows; });

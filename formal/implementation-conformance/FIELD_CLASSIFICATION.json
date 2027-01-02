@@ -82968,7 +82968,7 @@
       "optional": false,
       "rationale": "Exact identity, revision, token, sequence, digest, or replay field selects/fences a modeled fact and prevents changed-intent aliasing."
     },
-    "anonymous@src/position-history.ts:46:45.recordSequence": {
+    "anonymous@src/position-history.ts:52:45.recordSequence": {
       "allowsNull": false,
       "allowsUndefined": false,
       "callSignatures": [],
@@ -82991,7 +82991,7 @@
       "optional": false,
       "rationale": "Exact identity, revision, token, sequence, digest, or replay field selects/fences a modeled fact and prevents changed-intent aliasing."
     },
-    "anonymous@src/position-history.ts:49:6.event": {
+    "anonymous@src/position-history.ts:55:6.event": {
       "allowsNull": false,
       "allowsUndefined": true,
       "callSignatures": [],
@@ -83014,7 +83014,7 @@
       "optional": true,
       "rationale": "This field changes or observes the abstract catalogue, resource, reservation, count, traceability, migration, authority, or publication state."
     },
-    "anonymous@src/position-history.ts:49:6.movement": {
+    "anonymous@src/position-history.ts:55:6.movement": {
       "allowsNull": false,
       "allowsUndefined": false,
       "callSignatures": [],
@@ -83037,7 +83037,7 @@
       "optional": false,
       "rationale": "This field changes or observes the abstract catalogue, resource, reservation, count, traceability, migration, authority, or publication state."
     },
-    "anonymous@src/position-history.ts:54:5.event": {
+    "anonymous@src/position-history.ts:60:5.event": {
       "allowsNull": false,
       "allowsUndefined": false,
       "callSignatures": [],
@@ -83060,7 +83060,7 @@
       "optional": false,
       "rationale": "This field changes or observes the abstract catalogue, resource, reservation, count, traceability, migration, authority, or publication state."
     },
-    "anonymous@src/position-history.ts:54:5.movement": {
+    "anonymous@src/position-history.ts:60:5.movement": {
       "allowsNull": false,
       "allowsUndefined": true,
       "callSignatures": [],
@@ -83977,5 +83977,5 @@
     ],
     "truncatedTypes": []
   },
-  "surfaceSha256": "8ca99bc2d021c4867dd3a111dc6aa2b2d94a992c9eebd21e81869011f9baee52"
+  "surfaceSha256": "df8a5f7acc7c1894bca61bdddf9a5a0177eaa82abb59253f3a60f166174064a5"
 }
