@@ -38,6 +38,7 @@ import {
 } from "./model.js";
 import { emptyInventoryPlacementState } from "./placement.js";
 import {
+  inventoryMeasuredPositionKey,
   inventoryStorageSupportsPositionHistory,
   type InventoryPositionHistoryEntry,
   type InventoryPositionHistoryStorageCapability,
@@ -72,6 +73,8 @@ export interface ReplayInventoryHistoricalBalancesInput {
 
 /** A finished comparison and the retained events naming the edited assertions. */
 export interface InventoryHistoricalBalanceReplay {
+  /** Last publication that precedes the compared movements. */
+  readonly afterRecordSequence: number;
   /** Corrected root and its earlier corrections, or the envelopes whose assertions are omitted. */
   readonly historyEvents: readonly InventoryCommittedEvent[];
   /** Current-state result, or the conflict which event creation must report. */
@@ -116,7 +119,7 @@ export async function replayInventoryHistoricalBalances({
     /** Corrections of this root follow it in durable order. */
     (event) => event.eventId === rootReplacement.rootEventId
   );
-  const settled = await settledSequence(storage, changesFromEpochMs,
+  const { settled, tied } = await settledSequence(storage, changesFromEpochMs,
     root === undefined ? head.recordSequence : root.recordSequence - 1);
   /** Later movements are kept when an ambiguous opening needs the earlier ones too. */
   const entries = new Map<string, readonly InventoryPositionHistoryEntry[]>();
@@ -139,12 +142,12 @@ export async function replayInventoryHistoricalBalances({
     if (ordered === undefined) continue;
     const replayed = await compareBalanceHistories({
       ...ordered, storage, change, positions, published, evidence, changesFromEpochMs, deficitPolicy,
-      complete: window.after === 0, nextRecordSequence: head.recordSequence + 1,
+      complete: window.after === 0, tied: window.after !== 0 && tied, nextRecordSequence: head.recordSequence + 1,
     });
     if (replayed === undefined) continue;
     // A concurrent publication may have separated the rows from their movements.
     if (!inventoryPublicationHeadsMatch(head, await storage.readSegmentedStockHead())) return undefined;
-    return { historyEvents: evidence.events, replayed };
+    return { historyEvents: evidence.events, replayed, afterRecordSequence: window.after };
   }
   return undefined;
 }
@@ -254,18 +257,21 @@ function isPlainStockAssertion(event: InventoryEventDraft): boolean {
   return true;
 }
 
-/** Find the longest journal prefix whose facts all occurred before the edit can matter. */
+/** Ordinary facts at the same instant precede the edit. Keep the tie for the shortage comparison. */
 async function settledSequence(
   storage: InventoryPositionHistoryStorageCapability,
   changesFromEpochMs: number,
   limit: number,
-): Promise<number> {
+) {
+  let tied = false;
   /** The bound includes every replacement and late assertion retained in the prefix. */
   const isSettled = async (sequence: number): Promise<boolean> => {
     const latest = await storage.readInventoryOccurrenceBound(sequence);
-    return latest !== undefined && latest < changesFromEpochMs;
+    if (latest === undefined || latest > changesFromEpochMs) return false;
+    tied = latest === changesFromEpochMs;
+    return true;
   };
-  if (limit === 0 || await isSettled(limit)) return limit;
+  if (limit === 0 || await isSettled(limit)) return { settled: limit, tied };
   let low = 0;
   let high = limit;
   while (high - low > 1) {
@@ -273,7 +279,7 @@ async function settledSequence(
     if (await isSettled(middle)) low = middle;
     else high = middle;
   }
-  return low;
+  return { settled: low, tied };
 }
 
 /** Read one position's movements in a durable window, or undefined after a concurrent publication. */
@@ -350,7 +356,7 @@ async function lateAssertionMovesConnectedFacts({
     for (const key of inventoryEventDependencyKeys(event)) {
       if (resourceKeys.has(key)) continue;
       resourceKeys.add(key);
-      pendingKeys.add(inventoryDisplacedDependencyKey(key));
+      if (!key.startsWith("position:m:")) pendingKeys.add(inventoryDisplacedDependencyKey(key));
     }
   };
   for (const event of changed) include(event);
@@ -560,6 +566,8 @@ interface CompareBalanceHistoriesInput extends InventoryBalanceHistory {
   readonly deficitPolicy: InventoryDeficitPolicy;
   /** True when no earlier movement was left out. */
   readonly complete: boolean;
+  /** Earlier movements at the same instant may hide an existing temporary shortage. */
+  readonly tied: boolean;
   /** Durable order the proposed envelope will receive. */
   readonly nextRecordSequence: number;
 }
@@ -571,7 +579,11 @@ async function compareBalanceHistories(
   try {
     return await replayBalanceHistories(input);
   } catch (error) {
-    if (error instanceof InventoryHistoricalReplayConflictError) return error;
+    if (error instanceof InventoryHistoricalReplayConflictError) {
+      // A shortage during a tie must also be compared with the earlier peak at that instant.
+      if (input.tied && error.conflict.code === "negative-stock") return undefined;
+      return error;
+    }
     // Only connected replay can decide whether an unstorable intermediate balance is invalid history.
     if (error instanceof InventoryQuantityRepresentationError) return undefined;
     throw error;
@@ -580,7 +592,7 @@ async function compareBalanceHistories(
 
 /** Derive the exact current difference and consequences, throwing a genuine history conflict. */
 async function replayBalanceHistories({
-  storage, change, ordered, compact, positions, published, evidence, changesFromEpochMs, deficitPolicy, complete, nextRecordSequence,
+  storage, change, ordered, compact, positions, published, evidence, changesFromEpochMs, deficitPolicy, complete, tied, nextRecordSequence,
 }: CompareBalanceHistoriesInput): Promise<InventoryHistoricalOutcome | undefined> {
   const { rootReplacement } = change;
   const assertions = change.assertions?.map(
@@ -666,9 +678,16 @@ async function replayBalanceHistories({
     deficitPolicy,
     openings: { balances: openings, changesFromEpochMs: complete ? -Infinity : changesFromEpochMs },
   });
-  // Shortage evidence keeps the scale accumulated since the balance was last empty.
-  if (!complete && (consequences.deficits.length !== 0 ||
-      scaleNeedsEarlierHistory({ evidence, start, actual: actualLayers, proposed: proposedLayers }))) return undefined;
+  if (!complete && scaleNeedsEarlierHistory({ evidence, start, actual: actualLayers, proposed: proposedLayers })) return undefined;
+  if (!complete && consequences.deficits.length) {
+    // Earlier peaks sharing the edit time and explicitly measured quantities can affect shortage evidence.
+    // A whole-unit position has no earlier digits or secondary axes to reconstruct.
+    if (tied) return undefined;
+    const measured = await storage.queryInventoryEventsByResourceKeys({
+      resourceKeys: [...positions.keys()].map(inventoryMeasuredPositionKey), limit: 1,
+    });
+    if (measured.events.length) return undefined;
+  }
   const actualState = balanceProjection();
   const proposedState = balanceProjection();
   for (const [positionId, key] of positions) {

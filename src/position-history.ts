@@ -3,8 +3,26 @@ import type { InventoryMeasurementVector } from "./measurements.js";
 import { inventoryStockPositionIdentity } from "./model.js";
 import type { InventorySegmentedResult } from "./segmented-state.js";
 
-/** Journal key shared by every retained event that names one exact stock position. */
-export const inventoryPositionHistoryKey = (positionId: string): string => "position:" + positionId;
+/** Select only movements that can introduce extra digits or measured axes. */
+export const inventoryMeasuredPositionKey = (positionId: string): string => "position:m:" + positionId;
+
+/** Partition the existing posting instead of writing a second index row for measured stock. */
+export function inventoryPositionHistoryKey(positionId: string, delta?: InventoryMeasurementVector): string {
+  return delta && (delta.primary.quantity.decimals !== 0 || delta.independent.length !== 0)
+    ? inventoryMeasuredPositionKey(positionId) : "position:" + positionId;
+}
+
+/** Exact balance reads merge both kinds of movement in durable order. */
+export function inventoryPositionHistoryKeys(positionId: string): readonly string[] {
+  return [inventoryPositionHistoryKey(positionId), inventoryMeasuredPositionKey(positionId)];
+}
+
+/** Keep a single posting when a replacement and its original use different scales. */
+export function combinePositionHistoryKeys(keys: Set<string>): void {
+  for (const key of keys) {
+    if (key.startsWith("position:m:")) keys.delete(inventoryPositionHistoryKey(key.slice("position:m:".length)));
+  }
+}
 
 /** The part of one ordinary event which can change one exact stock balance. */
 export interface InventoryPositionMovement {

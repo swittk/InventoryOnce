@@ -1127,6 +1127,42 @@ it('refreshes world projections after eventless counts and reservations', async 
   expect(await facts.value('test-summary', 'total')).toEqual({ counts: 1, reservations: 1 });
 });
 
+it('lets a history-aware projector borrow the edited root and the exact boundary without rebuilding', async () => {
+  const { port } = shortPagePort();
+  const catalog = defineInventoryCatalog({
+    itemRevisions: [defineScalarInventoryItem({ itemId: 'supply', revisionId: 'v1', unit: 'piece' })],
+    activeItemRevisionIds: { supply: 'v1' },
+  });
+  let projected = false;
+  const storage = createAtomicDocumentInventoryOnceDurableStorage({
+    namespaceId: 'edit-evidence', documents: port, extension: {
+      /** The current summary is unaffected by an edit. */
+      factKinds: ['summary'],
+      /** Accept edits under the planner's publication fence. */
+      projectsHistory: true,
+      projectWorld(world) {
+        if (world.projection.lastRecordSequence > 2) throw new Error('Unexpected complete reconstruction');
+        return [];
+      },
+      async projectEvent(event, _roots, _facts, _count, history) {
+        if (event.correction) {
+          expect(history?.events.map(row => row.eventId)).toEqual([event.correction.correctsEventId]);
+          expect(history?.afterRecordSequence).toBe(1);
+          projected = true;
+        }
+        return [];
+      },
+    },
+  });
+  const { stock } = createInventoryOnce({ storage, catalog });
+  const to = { itemId: 'supply', placementNodeId: 'store' };
+  await stock.receive({ operationId: 'first', occurredAtEpochMs: 1, to, amount: stockAmount('2', 'piece') });
+  const { event } = await stock.receive({ operationId: 'second', occurredAtEpochMs: 2, to, amount: stockAmount('2', 'piece') });
+  await stock.correct({ operationId: 'edit', occurredAtEpochMs: 3, correctsEventId: event.eventId, reason: 'Wrong count',
+    replaceWith: plans => plans.receive({ occurredAtEpochMs: 2, to, amount: stockAmount('1', 'piece') }) });
+  expect(projected).toBe(true);
+});
+
 it('reports failed asynchronous initialization through the first storage operation', async () => {
   const { port } = shortPagePort();
   const original = new Error('database schema is unavailable');

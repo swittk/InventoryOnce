@@ -11,7 +11,7 @@ import {
   inventoryPlacementContentsKey, inventoryRevisionEventKey, inventoryRewrittenRevisionEventKey, inventorySerialEventKey,
   inventoryTransferEventKey, type InventoryEventQuery,
 } from "./event-query.js";
-import { inventoryPositionHistoryKey } from "./position-history.js";
+import { inventoryMeasuredPositionKey, inventoryPositionHistoryKey } from "./position-history.js";
 import { createInventoryCountBookDelta, type InventoryCountBookDelta } from "./integrity.js";
 import { inventorySerialIdentity, inventoryStockPositionIdentity, type InventoryMetadata, type InventoryStockPosition, type InventoryStockPositionKey } from "./model.js";
 import { inventoryPlacementAncestry } from "./placement.js";
@@ -634,6 +634,7 @@ async function readScopedCountEvents({
     requiredStockKeys.add(key);
     activateDestination(key);
     enqueueKey(key);
+    if (key.startsWith("position:")) enqueueKey(inventoryMeasuredPositionKey(key.slice("position:".length)));
     const transfers = waitingTransfersByStockKey.get(key);
     waitingTransfersByStockKey.delete(key);
     for (const transferId of transfers ?? []) enqueueTransfer(transferId);

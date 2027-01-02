@@ -613,6 +613,33 @@ describe("historical edits compared through their own balances", () => {
     expanded.mockRestore();
   });
 
+  it.each(["same instant", "later shortage"])("leaves older receipts untouched for a %s", async (scenario) => {
+    let postings = 0;
+    const storage = documentStorage((family, rows) => { if (family === "postings") postings += rows; });
+    const inventory = createInventoryOnce({ catalog, storage, deficitPolicy: InventoryDeficitPolicy.Record });
+    const to = { itemId: "cloth", placementNodeId: "shelf" };
+    const occurredAtEpochMs = time0 + 201;
+    for (let index = 0; index < 200; index++) await inventory.stock.receive({
+      operationId: "prior-" + index, occurredAtEpochMs: scenario === "same instant" ? occurredAtEpochMs : time0 + index,
+      to, amount: stockAmount("1", "piece"),
+    });
+    const { event } = await inventory.stock.receive({
+      operationId: "receipt", occurredAtEpochMs, to, amount: stockAmount("4", "piece"),
+    });
+    if (scenario === "later shortage") await inventory.stock.issue({
+      operationId: "issue", occurredAtEpochMs: occurredAtEpochMs + 1, from: to, amount: stockAmount("204", "piece"),
+    });
+    postings = 0;
+    const result = await inventory.stock.correct({
+      operationId: "edit", occurredAtEpochMs: occurredAtEpochMs + 2, correctsEventId: event.eventId, reason: "Incorrect quantity",
+      replaceWith: (plans) => plans.receive({ occurredAtEpochMs, to, amount: stockAmount("3", "piece") }),
+    });
+    expect(postings).toBeLessThan(12);
+    expect(result.event.historicalImpact?.deficits ?? []).toHaveLength(scenario === "later shortage" ? 1 : 0);
+    const { published, replayed } = await publishedAndReplayed(storage);
+    expect(published).toEqual(replayed);
+  });
+
   it.each([20, 200])("edits the newest of %i shared receipts without rereading the others", async (receipts) => {
     /** Rows returned while planning, by document family. */
     const read = new Map<string, number>();

@@ -32,7 +32,9 @@ import type {
 import { inventoryOnceDurableDigest, inventoryOnceDurableObjectId } from './immutable-blob-store.js';
 import {
   inventoryEventPositionMovements,
+  combinePositionHistoryKeys,
   inventoryPositionHistoryKey,
+  inventoryPositionHistoryKeys,
   type InventoryPositionHistoryEntry,
   type InventoryPositionHistoryPage,
   type InventoryPositionHistoryQuery,
@@ -487,7 +489,8 @@ export class InventoryOnceIndexedJournal {
     // An exact position posting also answers balance questions without a second row or event read.
     const movements = new Map<string, string>();
     for (const [positionId, movement] of inventoryEventPositionMovements(event))
-      movements.set(inventoryPositionHistoryKey(positionId), JSON.stringify(movement));
+      movements.set(inventoryPositionHistoryKey(positionId, movement.measurementsDelta), JSON.stringify(movement));
+    if (event.correction || event.historicalRepair) combinePositionHistoryKeys(keys);
     // Keep bounded parallel writes for independent postings from the same event.
     const postings: Promise<void>[] = [];
     for (const key of keys) {
@@ -681,7 +684,7 @@ export class InventoryOnceIndexedJournal {
     let postings = this.movementPage?.key === key ? this.movementPage.rows : undefined;
     if (!postings) {
       const rows = afterRecordSequence >= through ? [] : await this.documents.readJournalPostings({
-        namespaceId: this.namespaceId, resourceKeys: [inventoryPositionHistoryKey(positionId)],
+        namespaceId: this.namespaceId, resourceKeys: inventoryPositionHistoryKeys(positionId),
         from: afterRecordSequence + 1, through, direction: 1, limit: POSITION_HISTORY_PAGE_SIZE,
       });
       postings = rows.map(/** Keep the compact evidence for this published range. */ row => readJournalPosting(row));

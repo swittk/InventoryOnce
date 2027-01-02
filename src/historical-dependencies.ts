@@ -48,6 +48,8 @@ interface InventoryHistoricalContext extends InventoryScopedCatalogContext {
 export interface InventoryHistoricalPlanningContext extends Omit<InventoryHistoricalContext, "projection"> {
   /** Complete published history, its transitive indexed component, or an already compared plain edit. */
   readonly history: InventoryHistoricalSource;
+  /** Present only when the planner compared compact balance movements after this sequence. */
+  readonly afterRecordSequence?: number;
 }
 
 /** Journal keys for the same declaration on preview, native commit and coordinator retry. */
@@ -117,7 +119,7 @@ export async function prepareInventoryHistoricalReplay(
       ]);
       if (!projection && (!inventoryStorageSupportsKeyedCatalog(storage) ||
           !inventoryPublicationHeadsMatch(head, await storage.readSegmentedStockHead()))) continue;
-      return { ...context, catalog, history: {
+      return { ...context, catalog, ...(balances && { afterRecordSequence: balances.afterRecordSequence }), history: {
         projection: { lastRecordSequence: head.recordSequence }, historyEvents: retainedEvents,
         ...(balances === undefined ? {} : { replayed: balances.replayed }),
       } };

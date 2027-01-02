@@ -1,7 +1,8 @@
 import { extendInventoryOccurrenceBound } from "./stock-age.js";
 import {
   inventoryEventPositionMovements,
-  inventoryPositionHistoryKey,
+  combinePositionHistoryKeys,
+  inventoryPositionHistoryKeys,
   type InventoryPositionHistoryEntry,
   type InventoryPositionHistoryPage,
   type InventoryPositionHistoryQuery,
@@ -507,7 +508,7 @@ export class InMemoryInventorySegmentedEventJournal
     positionId, afterRecordSequence, throughRecordSequence = this.lastSequence,
   }: InventoryPositionHistoryQuery): InventoryPositionHistoryPage {
     const page = this.queryEventsByResourceKeys({
-      resourceKeys: [inventoryPositionHistoryKey(positionId)], afterRecordSequence,
+      resourceKeys: inventoryPositionHistoryKeys(positionId), afterRecordSequence,
     });
     const entries: InventoryPositionHistoryEntry[] = [];
     for (const event of page.events) {
@@ -734,6 +735,7 @@ export class InMemoryInventorySegmentedEventJournal
       }),
     })) resourceKeys.add(key);
 
+    if (retained.correction || retained.historicalRepair) combinePositionHistoryKeys(resourceKeys);
     const kinds = inventoryEventEffectiveKinds(retained);
     return {
       retained,

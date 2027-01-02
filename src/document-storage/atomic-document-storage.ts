@@ -297,12 +297,15 @@ export type InventoryOnceDocumentExtension<CountEvidence = never> = InventoryOnc
       readonly factsChangeOnlyWithEvents?: boolean;
       /** Opt in only when projectEvent can maintain facts for a definition-only correction. */
       readonly projectsMetadataCorrections?: true;
+      /** Opt in when projectEvent can use the planner's evidence for a correction or historical insertion. */
+      readonly projectsHistory?: true;
       /** Return one final replacement or tombstone per changed (recordKind, recordKey); undefined requires projectWorld. */
       projectEvent?(
         event: InventoryCommittedEvent,
         roots: InventoryOnceStateRoots,
         facts: InventoryOnceDocumentFactReader,
         countEvidence?: CountEvidence,
+        history?: CommitInventorySegmentedStockEventInput["history"],
       ): Promise<readonly InventoryOnceStateFact[] | undefined>;
     }
   | {
@@ -316,6 +319,8 @@ export type InventoryOnceDocumentExtension<CountEvidence = never> = InventoryOnc
       readonly projectEvent?: never;
       /** No extension projection. */
       readonly projectsMetadataCorrections?: never;
+      /** No history projection. */
+      readonly projectsHistory?: never;
     }
 );
 
@@ -1115,13 +1120,14 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
     physical: InventoryOnceStatePlan,
     state = this.state,
     countEvidence?: CountEvidence,
+    history?: CommitInventorySegmentedStockEventInput["history"],
   ): Promise<InventoryOnceStatePlan | undefined> {
     const project = this.extension?.projectEvent;
     if (!project) return physical;
     const facts = await this.readEventPlan(
       baseRevision,
       /** Project host facts under the same optimistic read boundary as the core plan. */
-      () => project.call(this.extension, event, physical.roots, state, countEvidence)
+      () => project.call(this.extension, event, physical.roots, state, countEvidence, history)
     );
     if (facts === undefined) return undefined; // Rebuild from this extension's complete world definition.
     this.assertExtensionFacts(facts);
@@ -1342,12 +1348,12 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
       input.expectedRecordSequence !== head.recordSequence
     )
       return undefined;
-    // Historical impact belongs to one exact published cut. Host summaries must be rebuilt by
-    // their complete projector because an older assertion can change their entire interpretation.
+    // A historical projector can borrow the planner's evidence only under the same two publication fences.
     if ((input.event.correction !== undefined || input.event.historicalRepair !== undefined) &&
         (input.expectedWorldRevision === undefined || input.expectedRecordSequence === undefined ||
          (this.extension?.projectWorld !== undefined &&
-          !(input.metadataOnlyCorrection && this.extension.projectsMetadataCorrections)))) return undefined;
+          !(input.metadataOnlyCorrection && this.extension.projectsMetadataCorrections) &&
+          !(input.history && this.extension.projectsHistory)))) return undefined;
     // The core lifecycle reducer needs both captured fences for its exact pre-event sources.
     if (
       input.event.transferLifecycle !== undefined &&
@@ -1384,7 +1390,7 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
     const statePlan = await this.extendEventPlan(head.revision, event, {
       rows: [...genesis.rows, ...physical.rows],
       roots: physical.roots,
-    }, attempt?.state);
+    }, attempt?.state, undefined, input.history);
     if (!statePlan) {
       onWorldProjectionRequired?.();
       return undefined;

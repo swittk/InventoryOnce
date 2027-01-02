@@ -104,6 +104,13 @@ export interface CommitInventorySegmentedStockEventInput extends InventoryOperat
   readonly deficitPolicy: InventoryDeficitPolicy;
   /** Domain-validated stock or direct-contents placement event draft. */
   readonly event: InventoryEventDraft;
+  /** Borrowed evidence for optional historical projections. Never part of durable intent. */
+  readonly history?: {
+    /** Connected component, or only the retained edited assertions for a balance comparison. */
+    readonly events: readonly InventoryCommittedEvent[];
+    /** Present for a balance comparison. Load later dependencies from this exclusive lower bound. */
+    readonly afterRecordSequence?: number;
+  };
   /** Only a retained definition changed. The physical movement is identical. */
   readonly metadataOnlyCorrection?: true;
   /** Planner-owned genealogy context, independent of application event metadata. */

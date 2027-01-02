@@ -2539,7 +2539,12 @@ async function commitInventorySegmentedHistoricalEventIfEligible<Context extends
     try {
       const committed = await storage.commitSegmentedStockEvent({
         ...capture, catalogRoot: head.catalogRoot, operationId, intentFingerprint, recordedAtEpochMs, deficitPolicy, event,
-        ...(context.metadataOnlyCorrection ? { metadataOnlyCorrection: true } : {}),
+        ...(context.metadataOnlyCorrection ? { metadataOnlyCorrection: true } : context.history.historyEvents ? {
+          history: {
+            events: context.history.historyEvents,
+            ...(context.afterRecordSequence === undefined ? {} : { afterRecordSequence: context.afterRecordSequence }),
+          },
+        } : {}),
         ...(initialCatalog ? { initialCatalog } : {}),
         expectedWorldRevision: head.worldRevision,
         expectedRecordSequence: head.recordSequence,

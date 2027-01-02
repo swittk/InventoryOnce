@@ -19,7 +19,8 @@ import {
   type InventoryStockPositionKey,
   type InventoryTraceabilityNodeRef,
 } from "./model.js";
-import { inventoryPositionHistoryKey } from "./position-history.js";
+import type { InventoryMeasurementVector } from "./measurements.js";
+import { inventoryMeasuredPositionKey, inventoryPositionHistoryKey } from "./position-history.js";
 import { inventoryTraceabilityRelationIdentity } from "./traceability.js";
 import type { InventoryProjectionState } from "./projection.js";
 
@@ -612,10 +613,11 @@ function collectPositionResourceKeys(
   itemRevisionId: string,
   keys: Set<string>,
   query?: NormalizedInventoryEventQuery,
+  delta?: InventoryMeasurementVector,
 ): void {
   if (query === undefined || query.itemIds !== undefined) keys.add(inventoryItemEventKey(position.itemId));
   if (query === undefined || query.itemRevisionIds !== undefined) keys.add(inventoryRevisionEventKey(itemRevisionId));
-  if (query === undefined) keys.add(inventoryPositionHistoryKey(inventoryStockPositionIdentity(position)));
+  if (query === undefined) keys.add(inventoryPositionHistoryKey(inventoryStockPositionIdentity(position), delta));
   if ((query === undefined || query.serialIdentities !== undefined) && position.serialId !== undefined) {
     keys.add(inventorySerialEventKey(inventorySerialIdentity(position.itemId, position.serialId)));
   }
@@ -639,7 +641,7 @@ function collectOneEventResourceKeys(
   query?: NormalizedInventoryEventQuery,
 ): void {
   for (const effect of event.stockEffects) {
-    collectPositionResourceKeys(effect.position, effect.itemRevisionId, keys, query);
+    collectPositionResourceKeys(effect.position, effect.itemRevisionId, keys, query, effect.measurementsDelta);
   }
   for (const override of event.positiveLayerProvenanceOverrides ?? []) {
     collectPositionResourceKeys(override.position, override.position.itemRevisionId, keys, query);
@@ -743,7 +745,9 @@ export function inventoryDisplacedEventKeys({ event, occurrenceBound, root }: In
   const keys = new Set<string>();
   /** Post one displaced assertion with exactly the keys replay orders by. */
   const add = (asserted: InventoryEventDraft): void => {
-    for (const key of inventoryEventDependencyKeys(asserted)) keys.add(inventoryDisplacedDependencyKey(key));
+    // Reordering depends on the position, regardless of measurement scale.
+    for (const key of inventoryEventDependencyKeys(asserted))
+      if (!key.startsWith("position:m:")) keys.add(inventoryDisplacedDependencyKey(key));
   };
   if (event.historicalRepair !== undefined) {
     for (const assertion of event.historicalRepair.assertions) {
@@ -805,7 +809,8 @@ function inventoryEventDependencyKeysForMode(
         keys,
         effect.itemRevisionId,
         effect.position,
-        mode
+        mode,
+        effect.measurementsDelta
       );
     }
     if (mode === "index") {
@@ -882,9 +887,12 @@ function addInventoryStockPositionDependencyKeys(
   keys: Set<string>,
   itemRevisionId: string,
   position: InventoryStockPositionKey,
-  mode: "query" | "index"
+  mode: "query" | "index",
+  delta?: InventoryMeasurementVector,
 ): void {
-  keys.add(inventoryPositionHistoryKey(inventoryStockPositionIdentity(position)));
+  const identity = inventoryStockPositionIdentity(position);
+  keys.add(inventoryPositionHistoryKey(identity, mode === "query" ? undefined : delta));
+  if (mode === "query") keys.add(inventoryMeasuredPositionKey(identity));
   if (position.serialId !== undefined) {
     keys.add(inventorySerialEventKey(inventorySerialIdentity(position.itemId, position.serialId)));
   } else {

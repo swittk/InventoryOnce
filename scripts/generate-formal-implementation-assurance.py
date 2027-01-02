@@ -231,7 +231,7 @@ def storage_export_family(name):
  # Native publication applies the same retained transfer lifecycle reducer.
  if name == 'applyInventoryTransferLifecycleEvent': return 'transfer-lifecycle'
  # Posting helpers only name journal keys; the event query owns page results.
- if name in {'inventoryEventResourceKeys','inventoryEventDependencyIndexKeys','inventoryDisplacedEventKeys','inventoryWhereaboutsItemEventKey','inventoryOutgoingGenealogyEventKey','inventoryOutgoingLotEventKey','inventoryPositionHistoryKey'}: return 'journal-index-key'
+ if name in {'inventoryEventResourceKeys','inventoryEventDependencyIndexKeys','inventoryDisplacedEventKeys','inventoryWhereaboutsItemEventKey','inventoryOutgoingGenealogyEventKey','inventoryOutgoingLotEventKey','inventoryPositionHistoryKey','inventoryPositionHistoryKeys','inventoryMeasuredPositionKey','combinePositionHistoryKeys'}: return 'journal-index-key'
  if name == 'inventoryEventPositionMovements': return 'journal-position-movements'
  # Exact query matching and evidence selection are observations at one lifecycle cut.
  if name in {'inventoryReservationMatchesQuery','inventoryReservationExactEvidenceForPool'}: return 'read-current'
