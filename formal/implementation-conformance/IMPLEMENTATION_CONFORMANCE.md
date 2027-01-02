@@ -4,7 +4,7 @@ This file is generated from the exact TypeScript surface plus the checked API, f
 
 Use the repository `.nvmrc` when one exists; otherwise run the assurance command with a Node version permitted by `package.json#engines`. Edit only checked source/manifests, run `pnpm assurance:generate` when generated evidence must change, then run `pnpm assurance --write-report`.
 
-Surface SHA-256: `a437cb93e7f97b7745a09be367f2fe789e0d2042512333b903a47e3c8b2e4b63`
+Surface SHA-256: `5e3fa3eb9fed001505e8cc59db61a3db436729e65bd233710a78595460125cfa`
 
 ## Mechanically covered surface
 
@@ -15,7 +15,7 @@ Surface SHA-256: `a437cb93e7f97b7745a09be367f2fe789e0d2042512333b903a47e3c8b2e4b
 - Root callable exports: 114
 - Storage callable exports: 81
 - Migration callable exports: 15
-- Kernel callable exports: 231
+- Kernel callable exports: 232
 - Reachable public data types: 626
 - Classified public fields: 3468
 - Input-reachable fields: 2745
@@ -26,9 +26,9 @@ Surface SHA-256: `a437cb93e7f97b7745a09be367f2fe789e0d2042512333b903a47e3c8b2e4b
 - Optional fields: 1330
 - Explicit undefined-union fields: 26
 - Explicit nullable fields: 9
-- Public call/construct overload signatures: 779
+- Public call/construct overload signatures: 780
 - Directly executed public APIs: 380
-- Public APIs exercised through tested internal call chains: 395
+- Public APIs exercised through tested internal call chains: 396
 - Explicit-gap public APIs: 4
 - Unreferenced public APIs: 0
 - Explicit recursive type edges: 6
@@ -72,7 +72,7 @@ Any added/removed method, callable export, class method, type field, field type,
 | placement-command | 22 | PlacementGraph, ResourceDimensions, UseByReservation, CorrectionHistory, InventoryOperation | covered | — |
 | pure-exact-value | 92 | DualMeasure, PackagingIdentity | covered | — |
 | read-current | 59 | CatalogPublication, PublishedHeadCAS, ResourceDimensions, PlacementGraph, UseByReservation, ReservationScope, CollectionView, FungibilityPool, CorrectionHistory | covered | — |
-| read-history | 30 | HistoricalRepair, CorrectionHistory, PublishedHeadCAS | covered | — |
+| read-history | 31 | HistoricalRepair, CorrectionHistory, PublishedHeadCAS | covered | — |
 | read-snapshot | 27 | PublishedHeadCAS, PlacementGraph | covered | GAP-DB-IMPLEMENTATION-UNBOUNDED |
 | reservation | 21 | ReservationSafety, ReservationScope, UseByReservation, InventoryOperation | covered | — |
 | reviewed-revision-facade | 1 | PublishedHeadCAS | covered | GAP-DB-IMPLEMENTATION-UNBOUNDED |

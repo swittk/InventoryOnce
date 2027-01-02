@@ -833,6 +833,7 @@
         "entrypoint.kernel.createInventoryEventPage",
         "entrypoint.kernel.createInventoryHistoricalRepairEvent",
         "entrypoint.kernel.inventoryAssertionEventKey",
+        "entrypoint.kernel.inventoryDefinitionUsersKey",
         "entrypoint.kernel.inventoryDisplacedDependencyKey",
         "entrypoint.kernel.inventoryDisplacedEventKeys",
         "entrypoint.kernel.inventoryEventDayKeys",

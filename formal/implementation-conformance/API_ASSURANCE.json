@@ -1,18 +1,18 @@
 {
   "counts": {
     "authorityMethods": 14,
-    "callAndConstructSignatures": 779,
+    "callAndConstructSignatures": 780,
     "classMethods": 144,
-    "compilerCallGraphCallables": 9759,
-    "compilerCallGraphEdges": 29007,
+    "compilerCallGraphCallables": 9771,
+    "compilerCallGraphEdges": 29037,
     "compilerCallGraphTestRoots": 90,
     "compilerCallGraphUnresolvedApis": 0,
-    "compilerCallGraphWitnessedApis": 779,
+    "compilerCallGraphWitnessedApis": 780,
     "directExecutableApis": 380,
     "explicitGapApis": 4,
     "facadeMethods": 160,
-    "indirectCallChainApis": 395,
-    "kernelCallables": 231,
+    "indirectCallChainApis": 396,
+    "kernelCallables": 232,
     "maximumTypeDepth": 16,
     "migrationCallables": 15,
     "reachableFields": 3468,
@@ -1679,7 +1679,7 @@
           "path": "src/historical-balance.ts"
         },
         {
-          "occurrences": 1,
+          "occurrences": 4,
           "path": "src/historical-dependencies.ts"
         },
         {
@@ -7279,7 +7279,7 @@
           "path": "src/historical-balance.ts"
         },
         {
-          "occurrences": 1,
+          "occurrences": 4,
           "path": "src/historical-dependencies.ts"
         },
         {
@@ -12404,10 +12404,10 @@
               "column": 77,
               "file": "test/historical-repair.test.ts",
               "hasBody": true,
-              "id": "test/historical-repair.test.ts:142100:<anonymous@2455>",
+              "id": "test/historical-repair.test.ts:142202:<anonymous@2456>",
               "kind": "ArrowFunction",
-              "line": 2455,
-              "name": "<anonymous@2455>",
+              "line": 2456,
+              "name": "<anonymous@2456>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -14693,7 +14693,7 @@
           "path": "src/historical-balance.ts"
         },
         {
-          "occurrences": 1,
+          "occurrences": 2,
           "path": "src/historical-dependencies.ts"
         },
         {
@@ -14792,20 +14792,20 @@
               "column": 66,
               "file": "test/historical-balance.test.ts",
               "hasBody": true,
-              "id": "test/historical-balance.test.ts:6627:<anonymous@139>",
+              "id": "test/historical-balance.test.ts:6690:<anonymous@141>",
               "kind": "ArrowFunction",
-              "line": 139,
-              "name": "<anonymous@139>",
+              "line": 141,
+              "name": "<anonymous@141>",
               "reason": "external-callback-dispatch"
             },
             {
               "column": 109,
               "file": "test/historical-balance.test.ts",
               "hasBody": true,
-              "id": "test/historical-balance.test.ts:22852:<anonymous@376>",
+              "id": "test/historical-balance.test.ts:22915:<anonymous@378>",
               "kind": "ArrowFunction",
-              "line": 376,
-              "name": "<anonymous@376>",
+              "line": 378,
+              "name": "<anonymous@378>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -17430,10 +17430,10 @@
               "column": 3,
               "file": "test/historical-repair.test.ts",
               "hasBody": true,
-              "id": "test/historical-repair.test.ts:324690:<anonymous@6576>",
+              "id": "test/historical-repair.test.ts:324792:<anonymous@6577>",
               "kind": "ArrowFunction",
-              "line": 6576,
-              "name": "<anonymous@6576>",
+              "line": 6577,
+              "name": "<anonymous@6577>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -20595,7 +20595,7 @@
           "path": "src/historical-balance.ts"
         },
         {
-          "occurrences": 29,
+          "occurrences": 38,
           "path": "src/historical-dependencies.ts"
         },
         {
@@ -22074,20 +22074,20 @@
               "column": 66,
               "file": "test/historical-balance.test.ts",
               "hasBody": true,
-              "id": "test/historical-balance.test.ts:6627:<anonymous@139>",
+              "id": "test/historical-balance.test.ts:6690:<anonymous@141>",
               "kind": "ArrowFunction",
-              "line": 139,
-              "name": "<anonymous@139>",
+              "line": 141,
+              "name": "<anonymous@141>",
               "reason": "external-callback-dispatch"
             },
             {
               "column": 109,
               "file": "test/historical-balance.test.ts",
               "hasBody": true,
-              "id": "test/historical-balance.test.ts:22852:<anonymous@376>",
+              "id": "test/historical-balance.test.ts:22915:<anonymous@378>",
               "kind": "ArrowFunction",
-              "line": 376,
-              "name": "<anonymous@376>",
+              "line": 378,
+              "name": "<anonymous@378>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -25358,10 +25358,10 @@
               "column": 92,
               "file": "test/historical-repair.test.ts",
               "hasBody": true,
-              "id": "test/historical-repair.test.ts:129560:<anonymous@2134>",
+              "id": "test/historical-repair.test.ts:129662:<anonymous@2135>",
               "kind": "ArrowFunction",
-              "line": 2134,
-              "name": "<anonymous@2134>",
+              "line": 2135,
+              "name": "<anonymous@2135>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -28329,10 +28329,10 @@
               "column": 126,
               "file": "test/historical-repair.test.ts",
               "hasBody": true,
-              "id": "test/historical-repair.test.ts:205075:<anonymous@3951>",
+              "id": "test/historical-repair.test.ts:205177:<anonymous@3952>",
               "kind": "ArrowFunction",
-              "line": 3951,
-              "name": "<anonymous@3951>",
+              "line": 3952,
+              "name": "<anonymous@3952>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -30938,10 +30938,10 @@
               "column": 92,
               "file": "test/historical-repair.test.ts",
               "hasBody": true,
-              "id": "test/historical-repair.test.ts:129560:<anonymous@2134>",
+              "id": "test/historical-repair.test.ts:129662:<anonymous@2135>",
               "kind": "ArrowFunction",
-              "line": 2134,
-              "name": "<anonymous@2134>",
+              "line": 2135,
+              "name": "<anonymous@2135>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -33826,10 +33826,10 @@
               "column": 94,
               "file": "test/historical-repair.test.ts",
               "hasBody": true,
-              "id": "test/historical-repair.test.ts:123293:<anonymous@1964>",
+              "id": "test/historical-repair.test.ts:123395:<anonymous@1965>",
               "kind": "ArrowFunction",
-              "line": 1964,
-              "name": "<anonymous@1964>",
+              "line": 1965,
+              "name": "<anonymous@1965>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -34559,10 +34559,10 @@
               "column": 126,
               "file": "test/historical-repair.test.ts",
               "hasBody": true,
-              "id": "test/historical-repair.test.ts:205075:<anonymous@3951>",
+              "id": "test/historical-repair.test.ts:205177:<anonymous@3952>",
               "kind": "ArrowFunction",
-              "line": 3951,
-              "name": "<anonymous@3951>",
+              "line": 3952,
+              "name": "<anonymous@3952>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -42607,9 +42607,9 @@
               "column": 43,
               "file": "src/event-query.ts",
               "hasBody": true,
-              "id": "src/event-query.ts:40904:inventoryAssertionEventKey",
+              "id": "src/event-query.ts:41447:inventoryAssertionEventKey",
               "kind": "ArrowFunction",
-              "line": 956,
+              "line": 965,
               "name": "inventoryAssertionEventKey",
               "reason": "resolved-call"
             }
@@ -42618,9 +42618,9 @@
             "column": 43,
             "file": "src/event-query.ts",
             "hasBody": true,
-            "id": "src/event-query.ts:40904:inventoryAssertionEventKey",
+            "id": "src/event-query.ts:41447:inventoryAssertionEventKey",
             "kind": "ArrowFunction",
-            "line": 956,
+            "line": 965,
             "name": "inventoryAssertionEventKey"
           },
           "test": "test/event-query.test.ts"
@@ -42641,9 +42641,9 @@
           "column": 43,
           "file": "src/event-query.ts",
           "hasBody": true,
-          "id": "src/event-query.ts:40904:inventoryAssertionEventKey",
+          "id": "src/event-query.ts:41447:inventoryAssertionEventKey",
           "kind": "ArrowFunction",
-          "line": 956,
+          "line": 965,
           "name": "inventoryAssertionEventKey"
         }
       ],
@@ -43924,6 +43924,151 @@
       ],
       "status": "covered"
     },
+    "entrypoint.kernel.inventoryDefinitionUsersKey": {
+      "adapterCoverage": [
+        "memory",
+        "segmented-memory"
+      ],
+      "callChainWitnesses": [
+        {
+          "chain": [
+            {
+              "column": 1,
+              "file": "test/event-query.test.ts",
+              "hasBody": true,
+              "id": "test-root:test/event-query.test.ts",
+              "kind": "TestRoot",
+              "line": 1,
+              "name": "test/event-query.test.ts"
+            },
+            {
+              "column": 44,
+              "file": "test/event-query.test.ts",
+              "hasBody": true,
+              "id": "test/event-query.test.ts:1021:<anonymous@31>",
+              "kind": "ArrowFunction",
+              "line": 31,
+              "name": "<anonymous@31>",
+              "reason": "external-callback-dispatch"
+            },
+            {
+              "column": 116,
+              "file": "test/event-query.test.ts",
+              "hasBody": true,
+              "id": "test/event-query.test.ts:22342:<anonymous@528>",
+              "kind": "ArrowFunction",
+              "line": 528,
+              "name": "<anonymous@528>",
+              "reason": "external-callback-dispatch"
+            },
+            {
+              "column": 1,
+              "file": "src/historical-dependencies.ts",
+              "hasBody": true,
+              "id": "src/historical-dependencies.ts:10880:loadInventoryHistoricalDependencies",
+              "kind": "FunctionDeclaration",
+              "line": 216,
+              "name": "loadInventoryHistoricalDependencies",
+              "reason": "resolved-call"
+            },
+            {
+              "column": 1,
+              "file": "src/historical-dependencies.ts",
+              "hasBody": true,
+              "id": "src/historical-dependencies.ts:8407:findReorderedDefinitionUsers",
+              "kind": "FunctionDeclaration",
+              "line": 164,
+              "name": "findReorderedDefinitionUsers",
+              "reason": "resolved-call"
+            },
+            {
+              "column": 1,
+              "file": "src/event-query.ts",
+              "hasBody": true,
+              "id": "src/event-query.ts:30743:inventoryDefinitionUsersKey",
+              "kind": "FunctionDeclaration",
+              "line": 730,
+              "name": "inventoryDefinitionUsersKey",
+              "reason": "resolved-call"
+            }
+          ],
+          "target": {
+            "column": 1,
+            "file": "src/event-query.ts",
+            "hasBody": true,
+            "id": "src/event-query.ts:30743:inventoryDefinitionUsersKey",
+            "kind": "FunctionDeclaration",
+            "line": 730,
+            "name": "inventoryDefinitionUsersKey"
+          },
+          "test": "test/event-query.test.ts"
+        }
+      ],
+      "directExecutableEntrypoints": [],
+      "directExecutableEvidence": [],
+      "evidenceMode": "indirect-call-chain",
+      "executableEvidence": [
+        "test/formal-implementation-refinement.test.ts",
+        "test/event-query.test.ts",
+        "test/historical-repair-scale.test.ts"
+      ],
+      "family": "read-history",
+      "gaps": [],
+      "implementationTargets": [
+        {
+          "column": 1,
+          "file": "src/event-query.ts",
+          "hasBody": true,
+          "id": "src/event-query.ts:30743:inventoryDefinitionUsersKey",
+          "kind": "FunctionDeclaration",
+          "line": 730,
+          "name": "inventoryDefinitionUsersKey"
+        }
+      ],
+      "inputMapping": "Resource/time/kind/correction-lineage filters and a durable-sequence cursor map to one stable retained-event index query.",
+      "internalReferences": [
+        {
+          "occurrences": 3,
+          "path": "src/historical-dependencies.ts"
+        }
+      ],
+      "invariants": [
+        "OriginalHistoryIsNeverErased",
+        "HistoricalRepairIsAtomic",
+        "HeadReferencesCompleteWorld"
+      ],
+      "models": [
+        "HistoricalRepair",
+        "CorrectionHistory",
+        "PublishedHeadCAS"
+      ],
+      "rejectionRelation": "Empty/invalid filters, reversed ranges, malformed cursor/limit, corrupt index, or incoherent adapter head rejects/falls back without state change.",
+      "resultMapping": "Result is one ascending durable event page from one published head, including matching embedded historical assertions without rewriting event envelopes.",
+      "retryRelation": "Read-only query; repeated calls against one head and cursor are equal.",
+      "signature": {
+        "callSignatures": [
+          {
+            "parameters": [
+              {
+                "name": "dependencyKey",
+                "optional": false,
+                "type": "string"
+              }
+            ],
+            "result": "string | undefined"
+          }
+        ],
+        "callable": true,
+        "constructSignatures": [],
+        "constructable": false,
+        "declaration": "src/event-query.ts",
+        "name": "inventoryDefinitionUsersKey"
+      },
+      "stateProjection": [
+        "abstractInventoryState"
+      ],
+      "status": "covered"
+    },
     "entrypoint.kernel.inventoryDisplacedDependencyKey": {
       "adapterCoverage": [
         "memory",
@@ -43934,71 +44079,51 @@
           "chain": [
             {
               "column": 1,
-              "file": "test/segmented-journal.test.ts",
+              "file": "test/event-query.test.ts",
               "hasBody": true,
-              "id": "test-root:test/segmented-journal.test.ts",
+              "id": "test-root:test/event-query.test.ts",
               "kind": "TestRoot",
               "line": 1,
-              "name": "test/segmented-journal.test.ts"
+              "name": "test/event-query.test.ts"
             },
             {
-              "column": 47,
-              "file": "test/segmented-journal.test.ts",
+              "column": 44,
+              "file": "test/event-query.test.ts",
               "hasBody": true,
-              "id": "test/segmented-journal.test.ts:3097:<anonymous@104>",
+              "id": "test/event-query.test.ts:1021:<anonymous@31>",
               "kind": "ArrowFunction",
-              "line": 104,
-              "name": "<anonymous@104>",
+              "line": 31,
+              "name": "<anonymous@31>",
               "reason": "external-callback-dispatch"
             },
             {
-              "column": 80,
-              "file": "test/segmented-journal.test.ts",
+              "column": 116,
+              "file": "test/event-query.test.ts",
               "hasBody": true,
-              "id": "test/segmented-journal.test.ts:3184:<anonymous@105>",
+              "id": "test/event-query.test.ts:22342:<anonymous@528>",
               "kind": "ArrowFunction",
-              "line": 105,
-              "name": "<anonymous@105>",
+              "line": 528,
+              "name": "<anonymous@528>",
               "reason": "external-callback-dispatch"
             },
             {
-              "column": 3,
-              "file": "src/segmented-journal.ts",
+              "column": 1,
+              "file": "src/historical-dependencies.ts",
               "hasBody": true,
-              "id": "src/segmented-journal.ts:24271:append",
-              "kind": "MethodDeclaration",
-              "line": 533,
-              "name": "append",
-              "reason": "resolved-call"
-            },
-            {
-              "column": 3,
-              "file": "src/segmented-journal.ts",
-              "hasBody": true,
-              "id": "src/segmented-journal.ts:27105:prepareAppend",
-              "kind": "MethodDeclaration",
-              "line": 602,
-              "name": "prepareAppend",
+              "id": "src/historical-dependencies.ts:10880:loadInventoryHistoricalDependencies",
+              "kind": "FunctionDeclaration",
+              "line": 216,
+              "name": "loadInventoryHistoricalDependencies",
               "reason": "resolved-call"
             },
             {
               "column": 1,
-              "file": "src/event-query.ts",
+              "file": "src/historical-dependencies.ts",
               "hasBody": true,
-              "id": "src/event-query.ts:30803:inventoryDisplacedEventKeys",
+              "id": "src/historical-dependencies.ts:8407:findReorderedDefinitionUsers",
               "kind": "FunctionDeclaration",
-              "line": 733,
-              "name": "inventoryDisplacedEventKeys",
-              "reason": "resolved-call"
-            },
-            {
-              "column": 15,
-              "file": "src/event-query.ts",
-              "hasBody": true,
-              "id": "src/event-query.ts:31064:add",
-              "kind": "ArrowFunction",
-              "line": 736,
-              "name": "add",
+              "line": 164,
+              "name": "findReorderedDefinitionUsers",
               "reason": "resolved-call"
             },
             {
@@ -44021,7 +44146,7 @@
             "line": 727,
             "name": "inventoryDisplacedDependencyKey"
           },
-          "test": "test/segmented-journal.test.ts"
+          "test": "test/event-query.test.ts"
         }
       ],
       "directExecutableEntrypoints": [],
@@ -44054,6 +44179,10 @@
         {
           "occurrences": 2,
           "path": "src/historical-balance.ts"
+        },
+        {
+          "occurrences": 2,
+          "path": "src/historical-dependencies.ts"
         }
       ],
       "invariants": [
@@ -44154,9 +44283,9 @@
               "column": 1,
               "file": "src/event-query.ts",
               "hasBody": true,
-              "id": "src/event-query.ts:30803:inventoryDisplacedEventKeys",
+              "id": "src/event-query.ts:31346:inventoryDisplacedEventKeys",
               "kind": "FunctionDeclaration",
-              "line": 733,
+              "line": 742,
               "name": "inventoryDisplacedEventKeys",
               "reason": "resolved-call"
             }
@@ -44165,9 +44294,9 @@
             "column": 1,
             "file": "src/event-query.ts",
             "hasBody": true,
-            "id": "src/event-query.ts:30803:inventoryDisplacedEventKeys",
+            "id": "src/event-query.ts:31346:inventoryDisplacedEventKeys",
             "kind": "FunctionDeclaration",
-            "line": 733,
+            "line": 742,
             "name": "inventoryDisplacedEventKeys"
           },
           "test": "test/segmented-journal.test.ts"
@@ -44188,9 +44317,9 @@
           "column": 1,
           "file": "src/event-query.ts",
           "hasBody": true,
-          "id": "src/event-query.ts:30803:inventoryDisplacedEventKeys",
+          "id": "src/event-query.ts:31346:inventoryDisplacedEventKeys",
           "kind": "FunctionDeclaration",
-          "line": 733,
+          "line": 742,
           "name": "inventoryDisplacedEventKeys"
         }
       ],
@@ -44811,7 +44940,7 @@
           "path": "src/historical-balance.ts"
         },
         {
-          "occurrences": 3,
+          "occurrences": 6,
           "path": "src/historical-dependencies.ts"
         },
         {
@@ -45029,10 +45158,10 @@
               "column": 94,
               "file": "test/historical-repair.test.ts",
               "hasBody": true,
-              "id": "test/historical-repair.test.ts:123293:<anonymous@1964>",
+              "id": "test/historical-repair.test.ts:123395:<anonymous@1965>",
               "kind": "ArrowFunction",
-              "line": 1964,
-              "name": "<anonymous@1964>",
+              "line": 1965,
+              "name": "<anonymous@1965>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -46875,9 +47004,9 @@
               "column": 38,
               "file": "src/event-query.ts",
               "hasBody": true,
-              "id": "src/event-query.ts:39654:inventoryItemEventKey",
+              "id": "src/event-query.ts:40197:inventoryItemEventKey",
               "kind": "ArrowFunction",
-              "line": 938,
+              "line": 947,
               "name": "inventoryItemEventKey",
               "reason": "resolved-call"
             }
@@ -46886,9 +47015,9 @@
             "column": 38,
             "file": "src/event-query.ts",
             "hasBody": true,
-            "id": "src/event-query.ts:39654:inventoryItemEventKey",
+            "id": "src/event-query.ts:40197:inventoryItemEventKey",
             "kind": "ArrowFunction",
-            "line": 938,
+            "line": 947,
             "name": "inventoryItemEventKey"
           },
           "test": "test/event-query.test.ts"
@@ -46909,9 +47038,9 @@
           "column": 38,
           "file": "src/event-query.ts",
           "hasBody": true,
-          "id": "src/event-query.ts:39654:inventoryItemEventKey",
+          "id": "src/event-query.ts:40197:inventoryItemEventKey",
           "kind": "ArrowFunction",
-          "line": 938,
+          "line": 947,
           "name": "inventoryItemEventKey"
         }
       ],
@@ -47351,9 +47480,9 @@
               "column": 37,
               "file": "src/event-query.ts",
               "hasBody": true,
-              "id": "src/event-query.ts:40068:inventoryLotEventKey",
+              "id": "src/event-query.ts:40611:inventoryLotEventKey",
               "kind": "ArrowFunction",
-              "line": 944,
+              "line": 953,
               "name": "inventoryLotEventKey",
               "reason": "resolved-call"
             }
@@ -47362,9 +47491,9 @@
             "column": 37,
             "file": "src/event-query.ts",
             "hasBody": true,
-            "id": "src/event-query.ts:40068:inventoryLotEventKey",
+            "id": "src/event-query.ts:40611:inventoryLotEventKey",
             "kind": "ArrowFunction",
-            "line": 944,
+            "line": 953,
             "name": "inventoryLotEventKey"
           },
           "test": "test/event-query.test.ts"
@@ -47385,16 +47514,16 @@
           "column": 37,
           "file": "src/event-query.ts",
           "hasBody": true,
-          "id": "src/event-query.ts:40068:inventoryLotEventKey",
+          "id": "src/event-query.ts:40611:inventoryLotEventKey",
           "kind": "ArrowFunction",
-          "line": 944,
+          "line": 953,
           "name": "inventoryLotEventKey"
         }
       ],
       "inputMapping": "Resource/time/kind/correction-lineage filters and a durable-sequence cursor map to one stable retained-event index query.",
       "internalReferences": [
         {
-          "occurrences": 5,
+          "occurrences": 6,
           "path": "src/event-query.ts"
         }
       ],
@@ -49849,9 +49978,9 @@
               "column": 1,
               "file": "src/event-query.ts",
               "hasBody": true,
-              "id": "src/event-query.ts:32102:inventoryEventDependencyKeysForMode",
+              "id": "src/event-query.ts:32645:inventoryEventDependencyKeysForMode",
               "kind": "FunctionDeclaration",
-              "line": 757,
+              "line": 766,
               "name": "inventoryEventDependencyKeysForMode",
               "reason": "resolved-call"
             },
@@ -49859,9 +49988,9 @@
               "column": 46,
               "file": "src/event-query.ts",
               "hasBody": true,
-              "id": "src/event-query.ts:40247:inventoryPlacementContentsKey",
+              "id": "src/event-query.ts:40790:inventoryPlacementContentsKey",
               "kind": "ArrowFunction",
-              "line": 946,
+              "line": 955,
               "name": "inventoryPlacementContentsKey",
               "reason": "resolved-call"
             }
@@ -49870,9 +49999,9 @@
             "column": 46,
             "file": "src/event-query.ts",
             "hasBody": true,
-            "id": "src/event-query.ts:40247:inventoryPlacementContentsKey",
+            "id": "src/event-query.ts:40790:inventoryPlacementContentsKey",
             "kind": "ArrowFunction",
-            "line": 946,
+            "line": 955,
             "name": "inventoryPlacementContentsKey"
           },
           "test": "test/event-query.test.ts"
@@ -49893,9 +50022,9 @@
           "column": 46,
           "file": "src/event-query.ts",
           "hasBody": true,
-          "id": "src/event-query.ts:40247:inventoryPlacementContentsKey",
+          "id": "src/event-query.ts:40790:inventoryPlacementContentsKey",
           "kind": "ArrowFunction",
-          "line": 946,
+          "line": 955,
           "name": "inventoryPlacementContentsKey"
         }
       ],
@@ -50008,9 +50137,9 @@
               "column": 43,
               "file": "src/event-query.ts",
               "hasBody": true,
-              "id": "src/event-query.ts:40405:inventoryPlacementEventKey",
+              "id": "src/event-query.ts:40948:inventoryPlacementEventKey",
               "kind": "ArrowFunction",
-              "line": 948,
+              "line": 957,
               "name": "inventoryPlacementEventKey",
               "reason": "resolved-call"
             }
@@ -50019,9 +50148,9 @@
             "column": 43,
             "file": "src/event-query.ts",
             "hasBody": true,
-            "id": "src/event-query.ts:40405:inventoryPlacementEventKey",
+            "id": "src/event-query.ts:40948:inventoryPlacementEventKey",
             "kind": "ArrowFunction",
-            "line": 948,
+            "line": 957,
             "name": "inventoryPlacementEventKey"
           },
           "test": "test/event-query.test.ts"
@@ -50042,16 +50171,16 @@
           "column": 43,
           "file": "src/event-query.ts",
           "hasBody": true,
-          "id": "src/event-query.ts:40405:inventoryPlacementEventKey",
+          "id": "src/event-query.ts:40948:inventoryPlacementEventKey",
           "kind": "ArrowFunction",
-          "line": 948,
+          "line": 957,
           "name": "inventoryPlacementEventKey"
         }
       ],
       "inputMapping": "Resource/time/kind/correction-lineage filters and a durable-sequence cursor map to one stable retained-event index query.",
       "internalReferences": [
         {
-          "occurrences": 9,
+          "occurrences": 10,
           "path": "src/event-query.ts"
         }
       ],
@@ -51519,9 +51648,9 @@
               "column": 41,
               "file": "src/event-query.ts",
               "hasBody": true,
-              "id": "src/event-query.ts:38924:inventoryRelatedEventKey",
+              "id": "src/event-query.ts:39467:inventoryRelatedEventKey",
               "kind": "ArrowFunction",
-              "line": 928,
+              "line": 937,
               "name": "inventoryRelatedEventKey",
               "reason": "resolved-call"
             }
@@ -51530,9 +51659,9 @@
             "column": 41,
             "file": "src/event-query.ts",
             "hasBody": true,
-            "id": "src/event-query.ts:38924:inventoryRelatedEventKey",
+            "id": "src/event-query.ts:39467:inventoryRelatedEventKey",
             "kind": "ArrowFunction",
-            "line": 928,
+            "line": 937,
             "name": "inventoryRelatedEventKey"
           },
           "test": "test/event-query.test.ts"
@@ -51553,9 +51682,9 @@
           "column": 41,
           "file": "src/event-query.ts",
           "hasBody": true,
-          "id": "src/event-query.ts:38924:inventoryRelatedEventKey",
+          "id": "src/event-query.ts:39467:inventoryRelatedEventKey",
           "kind": "ArrowFunction",
-          "line": 928,
+          "line": 937,
           "name": "inventoryRelatedEventKey"
         }
       ],
@@ -51978,9 +52107,9 @@
               "column": 1,
               "file": "src/event-query.ts",
               "hasBody": true,
-              "id": "src/event-query.ts:48556:matchesResourceGroup",
+              "id": "src/event-query.ts:49099:matchesResourceGroup",
               "kind": "FunctionDeclaration",
-              "line": 1142,
+              "line": 1151,
               "name": "matchesResourceGroup",
               "reason": "resolved-call"
             },
@@ -51988,9 +52117,9 @@
               "column": 42,
               "file": "src/event-query.ts",
               "hasBody": true,
-              "id": "src/event-query.ts:39790:inventoryRevisionEventKey",
+              "id": "src/event-query.ts:40333:inventoryRevisionEventKey",
               "kind": "ArrowFunction",
-              "line": 940,
+              "line": 949,
               "name": "inventoryRevisionEventKey",
               "reason": "callback-dispatch"
             }
@@ -51999,9 +52128,9 @@
             "column": 42,
             "file": "src/event-query.ts",
             "hasBody": true,
-            "id": "src/event-query.ts:39790:inventoryRevisionEventKey",
+            "id": "src/event-query.ts:40333:inventoryRevisionEventKey",
             "kind": "ArrowFunction",
-            "line": 940,
+            "line": 949,
             "name": "inventoryRevisionEventKey"
           },
           "test": "test/event-query.test.ts"
@@ -52022,9 +52151,9 @@
           "column": 42,
           "file": "src/event-query.ts",
           "hasBody": true,
-          "id": "src/event-query.ts:39790:inventoryRevisionEventKey",
+          "id": "src/event-query.ts:40333:inventoryRevisionEventKey",
           "kind": "ArrowFunction",
-          "line": 940,
+          "line": 949,
           "name": "inventoryRevisionEventKey"
         }
       ],
@@ -52269,9 +52398,9 @@
               "column": 1,
               "file": "src/event-query.ts",
               "hasBody": true,
-              "id": "src/event-query.ts:32102:inventoryEventDependencyKeysForMode",
+              "id": "src/event-query.ts:32645:inventoryEventDependencyKeysForMode",
               "kind": "FunctionDeclaration",
-              "line": 757,
+              "line": 766,
               "name": "inventoryEventDependencyKeysForMode",
               "reason": "resolved-call"
             },
@@ -52428,9 +52557,9 @@
               "column": 40,
               "file": "src/event-query.ts",
               "hasBody": true,
-              "id": "src/event-query.ts:39933:inventorySerialEventKey",
+              "id": "src/event-query.ts:40476:inventorySerialEventKey",
               "kind": "ArrowFunction",
-              "line": 942,
+              "line": 951,
               "name": "inventorySerialEventKey",
               "reason": "resolved-call"
             }
@@ -52439,9 +52568,9 @@
             "column": 40,
             "file": "src/event-query.ts",
             "hasBody": true,
-            "id": "src/event-query.ts:39933:inventorySerialEventKey",
+            "id": "src/event-query.ts:40476:inventorySerialEventKey",
             "kind": "ArrowFunction",
-            "line": 942,
+            "line": 951,
             "name": "inventorySerialEventKey"
           },
           "test": "test/event-query.test.ts"
@@ -52462,9 +52591,9 @@
           "column": 40,
           "file": "src/event-query.ts",
           "hasBody": true,
-          "id": "src/event-query.ts:39933:inventorySerialEventKey",
+          "id": "src/event-query.ts:40476:inventorySerialEventKey",
           "kind": "ArrowFunction",
-          "line": 942,
+          "line": 951,
           "name": "inventorySerialEventKey"
         }
       ],
@@ -54325,9 +54454,9 @@
               "column": 42,
               "file": "src/event-query.ts",
               "hasBody": true,
-              "id": "src/event-query.ts:39072:inventoryTransferEventKey",
+              "id": "src/event-query.ts:39615:inventoryTransferEventKey",
               "kind": "ArrowFunction",
-              "line": 930,
+              "line": 939,
               "name": "inventoryTransferEventKey",
               "reason": "resolved-call"
             }
@@ -54336,9 +54465,9 @@
             "column": 42,
             "file": "src/event-query.ts",
             "hasBody": true,
-            "id": "src/event-query.ts:39072:inventoryTransferEventKey",
+            "id": "src/event-query.ts:39615:inventoryTransferEventKey",
             "kind": "ArrowFunction",
-            "line": 930,
+            "line": 939,
             "name": "inventoryTransferEventKey"
           },
           "test": "test/event-query.test.ts"
@@ -54359,9 +54488,9 @@
           "column": 42,
           "file": "src/event-query.ts",
           "hasBody": true,
-          "id": "src/event-query.ts:39072:inventoryTransferEventKey",
+          "id": "src/event-query.ts:39615:inventoryTransferEventKey",
           "kind": "ArrowFunction",
-          "line": 930,
+          "line": 939,
           "name": "inventoryTransferEventKey"
         }
       ],
@@ -54611,9 +54740,9 @@
               "column": 45,
               "file": "src/event-query.ts",
               "hasBody": true,
-              "id": "src/event-query.ts:40744:inventoryWhereaboutsEventKey",
+              "id": "src/event-query.ts:41287:inventoryWhereaboutsEventKey",
               "kind": "ArrowFunction",
-              "line": 954,
+              "line": 963,
               "name": "inventoryWhereaboutsEventKey",
               "reason": "resolved-call"
             }
@@ -54622,9 +54751,9 @@
             "column": 45,
             "file": "src/event-query.ts",
             "hasBody": true,
-            "id": "src/event-query.ts:40744:inventoryWhereaboutsEventKey",
+            "id": "src/event-query.ts:41287:inventoryWhereaboutsEventKey",
             "kind": "ArrowFunction",
-            "line": 954,
+            "line": 963,
             "name": "inventoryWhereaboutsEventKey"
           },
           "test": "test/event-query.test.ts"
@@ -54645,9 +54774,9 @@
           "column": 45,
           "file": "src/event-query.ts",
           "hasBody": true,
-          "id": "src/event-query.ts:40744:inventoryWhereaboutsEventKey",
+          "id": "src/event-query.ts:41287:inventoryWhereaboutsEventKey",
           "kind": "ArrowFunction",
-          "line": 954,
+          "line": 963,
           "name": "inventoryWhereaboutsEventKey"
         }
       ],
@@ -56295,10 +56424,10 @@
               "column": 92,
               "file": "test/historical-repair.test.ts",
               "hasBody": true,
-              "id": "test/historical-repair.test.ts:129560:<anonymous@2134>",
+              "id": "test/historical-repair.test.ts:129662:<anonymous@2135>",
               "kind": "ArrowFunction",
-              "line": 2134,
-              "name": "<anonymous@2134>",
+              "line": 2135,
+              "name": "<anonymous@2135>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -60863,10 +60992,10 @@
               "column": 3,
               "file": "test/historical-repair.test.ts",
               "hasBody": true,
-              "id": "test/historical-repair.test.ts:324690:<anonymous@6576>",
+              "id": "test/historical-repair.test.ts:324792:<anonymous@6577>",
               "kind": "ArrowFunction",
-              "line": 6576,
-              "name": "<anonymous@6576>",
+              "line": 6577,
+              "name": "<anonymous@6577>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -62412,10 +62541,10 @@
               "column": 92,
               "file": "test/historical-repair.test.ts",
               "hasBody": true,
-              "id": "test/historical-repair.test.ts:129560:<anonymous@2134>",
+              "id": "test/historical-repair.test.ts:129662:<anonymous@2135>",
               "kind": "ArrowFunction",
-              "line": 2134,
-              "name": "<anonymous@2134>",
+              "line": 2135,
+              "name": "<anonymous@2135>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -65939,10 +66068,10 @@
               "column": 92,
               "file": "test/historical-repair.test.ts",
               "hasBody": true,
-              "id": "test/historical-repair.test.ts:129560:<anonymous@2134>",
+              "id": "test/historical-repair.test.ts:129662:<anonymous@2135>",
               "kind": "ArrowFunction",
-              "line": 2134,
-              "name": "<anonymous@2134>",
+              "line": 2135,
+              "name": "<anonymous@2135>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -76732,10 +76861,10 @@
               "column": 92,
               "file": "test/historical-repair.test.ts",
               "hasBody": true,
-              "id": "test/historical-repair.test.ts:129560:<anonymous@2134>",
+              "id": "test/historical-repair.test.ts:129662:<anonymous@2135>",
               "kind": "ArrowFunction",
-              "line": 2134,
-              "name": "<anonymous@2134>",
+              "line": 2135,
+              "name": "<anonymous@2135>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -80034,10 +80163,10 @@
               "column": 3,
               "file": "test/historical-repair.test.ts",
               "hasBody": true,
-              "id": "test/historical-repair.test.ts:324690:<anonymous@6576>",
+              "id": "test/historical-repair.test.ts:324792:<anonymous@6577>",
               "kind": "ArrowFunction",
-              "line": 6576,
-              "name": "<anonymous@6576>",
+              "line": 6577,
+              "name": "<anonymous@6577>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -81178,10 +81307,10 @@
               "column": 92,
               "file": "test/historical-repair.test.ts",
               "hasBody": true,
-              "id": "test/historical-repair.test.ts:129560:<anonymous@2134>",
+              "id": "test/historical-repair.test.ts:129662:<anonymous@2135>",
               "kind": "ArrowFunction",
-              "line": 2134,
-              "name": "<anonymous@2134>",
+              "line": 2135,
+              "name": "<anonymous@2135>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -81996,10 +82125,10 @@
               "column": 92,
               "file": "test/historical-repair.test.ts",
               "hasBody": true,
-              "id": "test/historical-repair.test.ts:129560:<anonymous@2134>",
+              "id": "test/historical-repair.test.ts:129662:<anonymous@2135>",
               "kind": "ArrowFunction",
-              "line": 2134,
-              "name": "<anonymous@2134>",
+              "line": 2135,
+              "name": "<anonymous@2135>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -82724,10 +82853,10 @@
               "column": 92,
               "file": "test/historical-repair.test.ts",
               "hasBody": true,
-              "id": "test/historical-repair.test.ts:129560:<anonymous@2134>",
+              "id": "test/historical-repair.test.ts:129662:<anonymous@2135>",
               "kind": "ArrowFunction",
-              "line": 2134,
-              "name": "<anonymous@2134>",
+              "line": 2135,
+              "name": "<anonymous@2135>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -84758,10 +84887,10 @@
               "column": 92,
               "file": "test/historical-repair.test.ts",
               "hasBody": true,
-              "id": "test/historical-repair.test.ts:129560:<anonymous@2134>",
+              "id": "test/historical-repair.test.ts:129662:<anonymous@2135>",
               "kind": "ArrowFunction",
-              "line": 2134,
-              "name": "<anonymous@2134>",
+              "line": 2135,
+              "name": "<anonymous@2135>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -87133,9 +87262,9 @@
               "column": 1,
               "file": "src/event-query.ts",
               "hasBody": true,
-              "id": "src/event-query.ts:30803:inventoryDisplacedEventKeys",
+              "id": "src/event-query.ts:31346:inventoryDisplacedEventKeys",
               "kind": "FunctionDeclaration",
-              "line": 733,
+              "line": 742,
               "name": "inventoryDisplacedEventKeys",
               "reason": "resolved-call"
             }
@@ -87144,9 +87273,9 @@
             "column": 1,
             "file": "src/event-query.ts",
             "hasBody": true,
-            "id": "src/event-query.ts:30803:inventoryDisplacedEventKeys",
+            "id": "src/event-query.ts:31346:inventoryDisplacedEventKeys",
             "kind": "FunctionDeclaration",
-            "line": 733,
+            "line": 742,
             "name": "inventoryDisplacedEventKeys"
           },
           "test": "test/segmented-journal.test.ts"
@@ -87167,9 +87296,9 @@
           "column": 1,
           "file": "src/event-query.ts",
           "hasBody": true,
-          "id": "src/event-query.ts:30803:inventoryDisplacedEventKeys",
+          "id": "src/event-query.ts:31346:inventoryDisplacedEventKeys",
           "kind": "FunctionDeclaration",
-          "line": 733,
+          "line": 742,
           "name": "inventoryDisplacedEventKeys"
         }
       ],
@@ -87635,20 +87764,20 @@
               "column": 66,
               "file": "test/historical-balance.test.ts",
               "hasBody": true,
-              "id": "test/historical-balance.test.ts:6627:<anonymous@139>",
+              "id": "test/historical-balance.test.ts:6690:<anonymous@141>",
               "kind": "ArrowFunction",
-              "line": 139,
-              "name": "<anonymous@139>",
+              "line": 141,
+              "name": "<anonymous@141>",
               "reason": "external-callback-dispatch"
             },
             {
               "column": 109,
               "file": "test/historical-balance.test.ts",
               "hasBody": true,
-              "id": "test/historical-balance.test.ts:22852:<anonymous@376>",
+              "id": "test/historical-balance.test.ts:22915:<anonymous@378>",
               "kind": "ArrowFunction",
-              "line": 376,
-              "name": "<anonymous@376>",
+              "line": 378,
+              "name": "<anonymous@378>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -88191,20 +88320,20 @@
               "column": 66,
               "file": "test/historical-balance.test.ts",
               "hasBody": true,
-              "id": "test/historical-balance.test.ts:6627:<anonymous@139>",
+              "id": "test/historical-balance.test.ts:6690:<anonymous@141>",
               "kind": "ArrowFunction",
-              "line": 139,
-              "name": "<anonymous@139>",
+              "line": 141,
+              "name": "<anonymous@141>",
               "reason": "external-callback-dispatch"
             },
             {
               "column": 109,
               "file": "test/historical-balance.test.ts",
               "hasBody": true,
-              "id": "test/historical-balance.test.ts:22852:<anonymous@376>",
+              "id": "test/historical-balance.test.ts:22915:<anonymous@378>",
               "kind": "ArrowFunction",
-              "line": 376,
-              "name": "<anonymous@376>",
+              "line": 378,
+              "name": "<anonymous@378>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -90038,20 +90167,20 @@
               "column": 66,
               "file": "test/historical-balance.test.ts",
               "hasBody": true,
-              "id": "test/historical-balance.test.ts:6627:<anonymous@139>",
+              "id": "test/historical-balance.test.ts:6690:<anonymous@141>",
               "kind": "ArrowFunction",
-              "line": 139,
-              "name": "<anonymous@139>",
+              "line": 141,
+              "name": "<anonymous@141>",
               "reason": "external-callback-dispatch"
             },
             {
               "column": 109,
               "file": "test/historical-balance.test.ts",
               "hasBody": true,
-              "id": "test/historical-balance.test.ts:22852:<anonymous@376>",
+              "id": "test/historical-balance.test.ts:22915:<anonymous@378>",
               "kind": "ArrowFunction",
-              "line": 376,
-              "name": "<anonymous@376>",
+              "line": 378,
+              "name": "<anonymous@378>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -95614,7 +95743,7 @@
           "path": "src/document-storage/record-contract.ts"
         },
         {
-          "occurrences": 27,
+          "occurrences": 30,
           "path": "src/event-query.ts"
         },
         {
@@ -96239,7 +96368,7 @@
           "path": "src/document-storage/record-contract.ts"
         },
         {
-          "occurrences": 27,
+          "occurrences": 30,
           "path": "src/event-query.ts"
         },
         {
@@ -98164,7 +98293,7 @@
           "path": "src/document-storage/record-contract.ts"
         },
         {
-          "occurrences": 27,
+          "occurrences": 30,
           "path": "src/event-query.ts"
         },
         {
@@ -102414,7 +102543,7 @@
           "path": "src/historical-balance.ts"
         },
         {
-          "occurrences": 29,
+          "occurrences": 38,
           "path": "src/historical-dependencies.ts"
         },
         {
@@ -102808,7 +102937,7 @@
           "path": "src/historical-balance.ts"
         },
         {
-          "occurrences": 7,
+          "occurrences": 8,
           "path": "src/historical-dependencies.ts"
         },
         {
@@ -103785,7 +103914,7 @@
           "path": "src/document-storage/record-contract.ts"
         },
         {
-          "occurrences": 14,
+          "occurrences": 18,
           "path": "src/event-query.ts"
         },
         {
@@ -103803,6 +103932,10 @@
         {
           "occurrences": 7,
           "path": "src/historical-balance.ts"
+        },
+        {
+          "occurrences": 2,
+          "path": "src/historical-dependencies.ts"
         },
         {
           "occurrences": 1,
@@ -111531,7 +111664,7 @@
           "path": "src/historical-balance.ts"
         },
         {
-          "occurrences": 29,
+          "occurrences": 38,
           "path": "src/historical-dependencies.ts"
         },
         {
@@ -111921,7 +112054,7 @@
           "path": "src/historical-balance.ts"
         },
         {
-          "occurrences": 7,
+          "occurrences": 8,
           "path": "src/historical-dependencies.ts"
         },
         {
@@ -112615,7 +112748,7 @@
           "path": "src/document-storage/record-contract.ts"
         },
         {
-          "occurrences": 14,
+          "occurrences": 18,
           "path": "src/event-query.ts"
         },
         {
@@ -112633,6 +112766,10 @@
         {
           "occurrences": 7,
           "path": "src/historical-balance.ts"
+        },
+        {
+          "occurrences": 2,
+          "path": "src/historical-dependencies.ts"
         },
         {
           "occurrences": 1,
@@ -118792,6 +118929,10 @@
         },
         {
           "occurrences": 1,
+          "path": "src/historical-dependencies.ts"
+        },
+        {
+          "occurrences": 1,
           "path": "src/reservations.ts"
         },
         {
@@ -123383,7 +123524,7 @@
           "path": "src/document-storage/record-contract.ts"
         },
         {
-          "occurrences": 27,
+          "occurrences": 30,
           "path": "src/event-query.ts"
         },
         {
@@ -131060,5 +131201,5 @@
     ],
     "truncatedTypes": []
   },
-  "surfaceSha256": "a437cb93e7f97b7745a09be367f2fe789e0d2042512333b903a47e3c8b2e4b63"
+  "surfaceSha256": "5e3fa3eb9fed001505e8cc59db61a3db436729e65bd233710a78595460125cfa"
 }
